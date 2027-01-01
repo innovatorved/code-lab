@@ -3766,6 +3766,87 @@ async function runTier4() {
 
   await registerTest(
     'tier4',
+    'T4.SCM.2b',
+    'SCM Merge State & Stash Conflict UI: Opens conflicted stash file, persists mergeHead, and aborts in-progress merge',
+    () => {
+      const { container, workbench } = createTestLab({
+        files: { 'app.js': 'const x = "base";\n' },
+        entry: 'app.js'
+      });
+
+      workbench._initGitRepoInScm();
+      workbench.stageAllGitFiles();
+      assert.ok(workbench.commitGitChanges('init'));
+      workbench.setSidebarView('scm', { ensureOpen: true });
+
+      // 1. Stash conflict opens conflicted file and keeps stash entry
+      workbench.files['app.js'] = 'const x = "stashed";\n';
+      workbench._syncFilesToShellVfs({ keepGitDir: true });
+      const stashed = workbench.stashGitChanges('wip', false);
+      assert.equal(stashed.ok, true);
+      assert.equal(stashed.created, true);
+
+      workbench.files['app.js'] = 'const x = "pulled";\n';
+      workbench._syncFilesToShellVfs({ keepGitDir: true });
+      workbench.stageAllGitFiles();
+      assert.ok(workbench.commitGitChanges('remote update'));
+
+      const popRes = workbench.applyGitStash(0, true);
+      assert.equal(popRes.ok, false);
+      assert.deepEqual(popRes.conflicts, ['app.js']);
+      assert.equal(workbench.activeFile, 'app.js');
+      assert.equal(workbench.listGitStashes().length, 1);
+
+      // Clean up stash conflict before testing branch merge state
+      workbench.files['app.js'] = 'const x = "pulled";\n';
+      workbench._syncFilesToShellVfs({ keepGitDir: true });
+      workbench.dropGitStash(0);
+
+      // 2. Conflicted branch merge sets mergeHead, serializes/restores it, renders Abort Merge button, and aborts cleanly
+      assert.equal(workbench.createGitBranch('feature', true), true);
+      workbench.files['app.js'] = 'const x = "feature";\n';
+      workbench._syncFilesToShellVfs({ keepGitDir: true });
+      workbench.stageAllGitFiles();
+      assert.ok(workbench.commitGitChanges('feature edit'));
+
+      assert.equal(workbench.checkoutGitBranch('main'), true);
+      workbench.files['app.js'] = 'const x = "main";\n';
+      workbench._syncFilesToShellVfs({ keepGitDir: true });
+      workbench.stageAllGitFiles();
+      assert.ok(workbench.commitGitChanges('main edit'));
+
+      const mergeRes = workbench.mergeGitBranch('feature');
+      assert.equal(mergeRes.ok, false);
+      assert.deepEqual(mergeRes.conflicts, ['app.js']);
+
+      const serialized = workbench._serializeGitState();
+      assert.ok(serialized.mergeHead, 'Serialized git state must include mergeHead');
+      assert.equal(serialized.mergeSource, 'feature');
+      assert.ok(serialized.mergePreState, 'Serialized git state must include mergePreState');
+
+      // Round-trip restore preserves merge state
+      workbench._restoreSavedGitState(serialized);
+      const gs = workbench._getGitState();
+      assert.equal(gs.mergeHead, serialized.mergeHead);
+      assert.equal(gs.mergeSource, 'feature');
+
+      workbench._renderScmSidebar();
+      const abortBtn = container.querySelector('#cl-scm-abort-merge-btn');
+      assert.ok(abortBtn, 'Abort Merge button must render while merge is in progress');
+      abortBtn.click();
+
+      assert.equal(gs.mergeHead, null);
+      assert.equal(workbench.files['app.js'], 'const x = "main";\n');
+      assert.equal(
+        container.querySelector('#cl-scm-merge-in-progress'),
+        null,
+        'Merge-in-progress banner should disappear after aborting'
+      );
+    }
+  );
+
+  await registerTest(
+    'tier4',
     'T4.SCM.3',
     'SCM Validation: Invalid branch name shows inline error and error toast',
     () => {

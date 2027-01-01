@@ -212,6 +212,235 @@ async function main() {
     assert.equal(scm.hasMergeConflictMarkers(allIncoming), false);
   });
 
+  await test('stashApply performs 3-way merge after pull, preserving newly added files and merging non-overlapping edits', () => {
+    const workspaceFiles = { 'app.ts': 'line1\nline2\nline3\nline4\n' };
+    const { vfs, sh } = makeShellWithFiles(workspaceFiles);
+    scm.initRepository(sh, { snapshotExisting: true });
+    const gs = sh.gitState;
+
+    // Local edit to bottom of app.ts, then stash
+    vfs.writeFileSync('/workspace/app.ts', 'line1\nline2\nline3\nline4-local\n');
+    workspaceFiles['app.ts'] = 'line1\nline2\nline3\nline4-local\n';
+    const pushed = scm.stashPush(sh, 'local bottom edit', false, workspaceFiles);
+    assert.equal(pushed.ok, true);
+    assert.equal(pushed.created, true);
+    assert.deepEqual(gs.stashes[0].baseFiles, { 'app.ts': 'line1\nline2\nline3\nline4\n' });
+
+    // Simulate pulling a remote commit that adds remote-feature.ts and updates top of app.ts
+    vfs.writeFileSync('/workspace/app.ts', 'line1-remote\nline2\nline3\nline4\n');
+    vfs.writeFileSync('/workspace/remote-feature.ts', 'export const feature = true;\n');
+    workspaceFiles['app.ts'] = 'line1-remote\nline2\nline3\nline4\n';
+    workspaceFiles['remote-feature.ts'] = 'export const feature = true;\n';
+    scm.stageFile(gs, 'app.ts', workspaceFiles['app.ts']);
+    scm.stageFile(gs, 'remote-feature.ts', workspaceFiles['remote-feature.ts']);
+    scm.commitChanges(gs, 'remote pull commit');
+
+    // Pop stash: remote-feature.ts must survive and app.ts must contain both edits
+    const popped = scm.stashApply(sh, 0, true, workspaceFiles);
+    assert.equal(popped.ok, true);
+    assert.deepEqual(popped.conflicts, []);
+    assert.equal(gs.stashes.length, 0);
+    assert.equal(
+      vfs.readFileSync('/workspace/remote-feature.ts', 'utf8'),
+      'export const feature = true;\n'
+    );
+    assert.equal(workspaceFiles['remote-feature.ts'], 'export const feature = true;\n');
+    assert.equal(
+      vfs.readFileSync('/workspace/app.ts', 'utf8'),
+      'line1-remote\nline2\nline3\nline4-local\n'
+    );
+    assert.equal(workspaceFiles['app.ts'], 'line1-remote\nline2\nline3\nline4-local\n');
+  });
+
+  await test('stashApply falls back to entry.headCommit in gs.commits for legacy stashes without baseFiles', () => {
+    const workspaceFiles = { 'app.ts': 'top\nmid\nend\n' };
+    const { vfs, sh } = makeShellWithFiles(workspaceFiles);
+    scm.initRepository(sh, { snapshotExisting: false });
+    const gs = sh.gitState;
+    scm.stageFile(gs, 'app.ts', workspaceFiles['app.ts']);
+    const baseHash = scm.commitChanges(gs, 'initial commit');
+    assert.ok(baseHash);
+
+    vfs.writeFileSync('/workspace/app.ts', 'top\nmid\nend-stashed\n');
+    workspaceFiles['app.ts'] = 'top\nmid\nend-stashed\n';
+    scm.stashPush(sh, 'legacy stash', false, workspaceFiles);
+    assert.equal(gs.stashes[0].headCommit, baseHash);
+    // Simulate older persisted stash lacking baseFiles
+    delete gs.stashes[0].baseFiles;
+
+    // Pull new commit adding remote.ts and editing top of app.ts
+    vfs.writeFileSync('/workspace/app.ts', 'top-remote\nmid\nend\n');
+    vfs.writeFileSync('/workspace/remote.ts', 'export const r = 1;\n');
+    workspaceFiles['app.ts'] = 'top-remote\nmid\nend\n';
+    workspaceFiles['remote.ts'] = 'export const r = 1;\n';
+    scm.stageFile(gs, 'app.ts', workspaceFiles['app.ts']);
+    scm.stageFile(gs, 'remote.ts', workspaceFiles['remote.ts']);
+    scm.commitChanges(gs, 'pull remote');
+
+    const res = scm.stashApply(sh, 0, true, workspaceFiles);
+    assert.equal(res.ok, true);
+    assert.equal(vfs.readFileSync('/workspace/remote.ts', 'utf8'), 'export const r = 1;\n');
+    assert.equal(vfs.readFileSync('/workspace/app.ts', 'utf8'), 'top-remote\nmid\nend-stashed\n');
+  });
+
+  await test('stashApply writes conflict markers, reports conflicts, and retains stash even when dropAfter is true', () => {
+    const workspaceFiles = { 'app.ts': 'const v = "base";\n' };
+    const { vfs, sh } = makeShellWithFiles(workspaceFiles);
+    scm.initRepository(sh, { snapshotExisting: true });
+    const gs = sh.gitState;
+
+    vfs.writeFileSync('/workspace/app.ts', 'const v = "local-stash";\n');
+    workspaceFiles['app.ts'] = 'const v = "local-stash";\n';
+    scm.stashPush(sh, 'conflicting stash', false, workspaceFiles);
+
+    // Remote commit modifies same line
+    vfs.writeFileSync('/workspace/app.ts', 'const v = "remote-pull";\n');
+    workspaceFiles['app.ts'] = 'const v = "remote-pull";\n';
+    scm.stageFile(gs, 'app.ts', workspaceFiles['app.ts']);
+    scm.commitChanges(gs, 'remote edit');
+
+    const popRes = scm.stashApply(sh, 0, true, workspaceFiles);
+    assert.equal(popRes.ok, false);
+    assert.deepEqual(popRes.conflicts, ['app.ts']);
+    assert.equal(gs.stashes.length, 1, 'stash entry must be retained on conflict');
+    const content = vfs.readFileSync('/workspace/app.ts', 'utf8');
+    assert.equal(scm.hasMergeConflictMarkers(content), true);
+    assert.equal(workspaceFiles['app.ts'], content);
+  });
+
+  await test('stashApply refuses to overwrite an existing untracked file that differs from the stashed copy', () => {
+    const workspaceFiles = { 'app.ts': 'const a = 1;\n' };
+    const { vfs, sh } = makeShellWithFiles(workspaceFiles);
+    scm.initRepository(sh, { snapshotExisting: true });
+    const gs = sh.gitState;
+
+    vfs.writeFileSync('/workspace/notes.txt', 'stashed draft\n');
+    workspaceFiles['notes.txt'] = 'stashed draft\n';
+    scm.stashPush(sh, 'with untracked', true, workspaceFiles);
+    assert.equal(vfs.existsSync('/workspace/notes.txt'), false);
+
+    // Create a different untracked notes.txt in worktree
+    vfs.writeFileSync('/workspace/notes.txt', 'new local notes\n');
+    workspaceFiles['notes.txt'] = 'new local notes\n';
+
+    const res = scm.stashApply(sh, 0, true, workspaceFiles);
+    assert.equal(res.ok, false);
+    assert.match(res.error, /notes\.txt/);
+    assert.equal(gs.stashes.length, 1, 'stash must remain when untracked file blocks apply');
+    assert.equal(vfs.readFileSync('/workspace/notes.txt', 'utf8'), 'new local notes\n');
+    assert.equal(workspaceFiles['notes.txt'], 'new local notes\n');
+  });
+
+  await test('mergeBranch blocks dirty worktree edits on both fast-forward and 3-way merges', () => {
+    const workspaceFiles = { 'index.ts': 'const x = 1;\n', 'other.ts': 'const o = 1;\n' };
+    const { vfs, sh } = makeShellWithFiles(workspaceFiles);
+    scm.initRepository(sh, { snapshotExisting: true });
+    const gs = sh.gitState;
+
+    // Create feature branch modifying index.ts
+    gs.branches.add('feature');
+    scm.saveBranchTip(gs, 'feature');
+    scm.checkoutBranch(sh, 'feature', { workspaceFiles });
+    vfs.writeFileSync('/workspace/index.ts', 'const x = 2;\n');
+    workspaceFiles['index.ts'] = 'const x = 2;\n';
+    scm.stageFile(gs, 'index.ts', workspaceFiles['index.ts']);
+    scm.commitChanges(gs, 'feature update index');
+    scm.saveBranchTip(gs, 'feature');
+
+    // Switch to main and make uncommitted local edit in index.ts -> FF must block
+    scm.checkoutBranch(sh, 'main', { workspaceFiles });
+    vfs.writeFileSync('/workspace/index.ts', 'const x = 999;\n');
+    workspaceFiles['index.ts'] = 'const x = 999;\n';
+
+    const ffBlocked = scm.mergeBranch(sh, 'feature', workspaceFiles);
+    assert.equal(ffBlocked.ok, false);
+    assert.match(ffBlocked.message, /index\.ts/);
+    assert.equal(vfs.readFileSync('/workspace/index.ts', 'utf8'), 'const x = 999;\n');
+    assert.equal(workspaceFiles['index.ts'], 'const x = 999;\n');
+
+    // Commit a separate file on main so feature merge becomes a 3-way merge, keep index.ts dirty -> 3-way must block
+    vfs.writeFileSync('/workspace/other.ts', 'const o = 2;\n');
+    workspaceFiles['other.ts'] = 'const o = 2;\n';
+    scm.stageFile(gs, 'other.ts', workspaceFiles['other.ts']);
+    scm.commitChanges(gs, 'main update other');
+    scm.saveBranchTip(gs, 'main');
+
+    const threeWayBlocked = scm.mergeBranch(sh, 'feature', workspaceFiles);
+    assert.equal(threeWayBlocked.ok, false);
+    assert.match(threeWayBlocked.message, /index\.ts/);
+    assert.equal(vfs.readFileSync('/workspace/index.ts', 'utf8'), 'const x = 999;\n');
+    assert.equal(workspaceFiles['index.ts'], 'const x = 999;\n');
+    assert.equal(gs.mergeHead, null);
+  });
+
+  await test('conflicted mergeBranch records mergeHead, commitChanges attaches both parents, and git merge --abort restores worktree', async () => {
+    const workspaceFiles = { 'config.js': 'const mode = "base";\n' };
+    const { vfs, sh } = makeShellWithFiles(workspaceFiles);
+    scm.initRepository(sh, { snapshotExisting: true });
+    const gs = sh.gitState;
+
+    // Create feature branch with conflicting edit + new file
+    gs.branches.add('feature');
+    scm.saveBranchTip(gs, 'feature');
+    scm.checkoutBranch(sh, 'feature', { workspaceFiles });
+    vfs.writeFileSync('/workspace/config.js', 'const mode = "feature";\n');
+    vfs.writeFileSync('/workspace/feat-only.js', 'export const f = 1;\n');
+    workspaceFiles['config.js'] = 'const mode = "feature";\n';
+    workspaceFiles['feat-only.js'] = 'export const f = 1;\n';
+    scm.stageFile(gs, 'config.js', workspaceFiles['config.js']);
+    scm.stageFile(gs, 'feat-only.js', workspaceFiles['feat-only.js']);
+    const featureHash = scm.commitChanges(gs, 'feature commit');
+    scm.saveBranchTip(gs, 'feature');
+
+    // Back on main, commit conflicting edit
+    scm.checkoutBranch(sh, 'main', { workspaceFiles });
+    vfs.writeFileSync('/workspace/config.js', 'const mode = "main";\n');
+    workspaceFiles['config.js'] = 'const mode = "main";\n';
+    scm.stageFile(gs, 'config.js', workspaceFiles['config.js']);
+    const mainHash = scm.commitChanges(gs, 'main commit');
+    scm.saveBranchTip(gs, 'main');
+
+    // Start conflicted merge
+    const mergeRes = scm.mergeBranch(sh, 'feature', workspaceFiles);
+    assert.equal(mergeRes.ok, false);
+    assert.deepEqual(mergeRes.conflicts, ['config.js']);
+    assert.equal(gs.mergeHead, featureHash);
+    assert.equal(gs.mergeSource, 'feature');
+    assert.ok(gs.mergePreState);
+
+    // Abort via shell `git merge --abort`
+    const abortRes = await sh.execute('git merge --abort');
+    assert.equal(abortRes.code, 0);
+    assert.equal(gs.mergeHead, null);
+    assert.equal(gs.mergeSource, null);
+    assert.equal(gs.mergePreState, null);
+    assert.equal(vfs.readFileSync('/workspace/config.js', 'utf8'), 'const mode = "main";\n');
+    assert.equal(vfs.existsSync('/workspace/feat-only.js'), false);
+
+    // Aborting again fails cleanly
+    const abortAgain = await sh.execute('git merge --abort');
+    assert.equal(abortAgain.code, 1);
+
+    // Re-run merge, resolve conflict, and commit via commitChanges
+    workspaceFiles['config.js'] = 'const mode = "main";\n';
+    delete workspaceFiles['feat-only.js'];
+    const mergeRes2 = scm.mergeBranch(sh, 'feature', workspaceFiles);
+    assert.equal(mergeRes2.ok, false);
+    assert.equal(gs.mergeHead, featureHash);
+
+    const resolved = 'const mode = "resolved";\n';
+    vfs.writeFileSync('/workspace/config.js', resolved);
+    workspaceFiles['config.js'] = resolved;
+    scm.stageFile(gs, 'config.js', resolved);
+    scm.stageFile(gs, 'feat-only.js', 'export const f = 1;\n');
+    const mergeCommitHash = scm.commitChanges(gs, "Merge branch 'feature' into main");
+    assert.ok(mergeCommitHash);
+    assert.equal(gs.mergeHead, null);
+    assert.equal(gs.mergeSource, null);
+    assert.equal(gs.mergePreState, null);
+    assert.deepEqual(gs.commits[0].parents, [mainHash, featureHash]);
+  });
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
 }

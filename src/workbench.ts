@@ -5897,6 +5897,38 @@ class CodeLabWorkbench {
         }
       }
     }
+    const serializedStashes = Array.isArray(gs.stashes)
+      ? gs.stashes.slice(0, 50).map((s) => ({
+          id: Number(s.id || 0),
+          branch: String(s.branch || gs.branch || 'main'),
+          headCommit: String(s.headCommit || ''),
+          message: String(s.message || ''),
+          timestamp: Number(s.timestamp || 0),
+          ...(s.baseFiles && typeof s.baseFiles === 'object'
+            ? { baseFiles: { ...s.baseFiles } }
+            : {}),
+          worktreeFiles:
+            s.worktreeFiles && typeof s.worktreeFiles === 'object' ? { ...s.worktreeFiles } : {},
+          stagedEntries: Array.isArray(s.stagedEntries)
+            ? s.stagedEntries.map(([k, v]) => [k, v === null ? null : String(v)])
+            : [],
+          untrackedFiles:
+            s.untrackedFiles && typeof s.untrackedFiles === 'object' ? { ...s.untrackedFiles } : {}
+        }))
+      : [];
+    const serializedMergePreState =
+      gs.mergePreState && typeof gs.mergePreState === 'object'
+        ? {
+            headCommit: String(gs.mergePreState.headCommit || ''),
+            worktreeFiles:
+              gs.mergePreState.worktreeFiles && typeof gs.mergePreState.worktreeFiles === 'object'
+                ? { ...gs.mergePreState.worktreeFiles }
+                : {},
+            stagedEntries: Array.isArray(gs.mergePreState.stagedEntries)
+              ? gs.mergePreState.stagedEntries.map(([k, v]) => [k, v === null ? null : String(v)])
+              : []
+          }
+        : null;
     const headCopy = { ...(gs.headFiles || gs.headSnapshot || {}) };
     return {
       initialized: true,
@@ -5908,6 +5940,10 @@ class CodeLabWorkbench {
       stagedEntries,
       commits: Array.isArray(gs.commits) ? gs.commits.slice(0, 50) : [],
       branchHeads,
+      stashes: serializedStashes,
+      mergeHead: typeof gs.mergeHead === 'string' && gs.mergeHead ? gs.mergeHead : null,
+      mergeSource: typeof gs.mergeSource === 'string' && gs.mergeSource ? gs.mergeSource : null,
+      mergePreState: serializedMergePreState,
       remoteUrl: gs.remoteUrl || null,
       remotes: gs.remotes ? { ...gs.remotes } : {}
     };
@@ -5950,6 +5986,10 @@ class CodeLabWorkbench {
       if (gs.staged && typeof gs.staged.clear === 'function') gs.staged.clear();
       if (gs.stagedFiles && typeof gs.stagedFiles.clear === 'function') gs.stagedFiles.clear();
       gs.commits = [];
+      gs.stashes = [];
+      gs.mergeHead = null;
+      gs.mergeSource = null;
+      gs.mergePreState = null;
       gs.remoteUrl = null;
       gs.remotes = {};
       return;
@@ -6021,6 +6061,53 @@ class CodeLabWorkbench {
       }
     }
     gs.branchHeads = restoredBranchHeads;
+    gs.stashes = Array.isArray(savedGit.stashes)
+      ? savedGit.stashes
+          .filter((s) => s && typeof s === 'object')
+          .map((s) => ({
+            id: Number(s.id || 0),
+            branch: String(s.branch || branch),
+            headCommit: String(s.headCommit || ''),
+            message: String(s.message || ''),
+            timestamp: Number(s.timestamp || 0),
+            ...(s.baseFiles && typeof s.baseFiles === 'object'
+              ? { baseFiles: { ...s.baseFiles } }
+              : {}),
+            worktreeFiles:
+              s.worktreeFiles && typeof s.worktreeFiles === 'object' ? { ...s.worktreeFiles } : {},
+            stagedEntries: Array.isArray(s.stagedEntries)
+              ? s.stagedEntries
+                  .filter((e) => Array.isArray(e) && e.length >= 2)
+                  .map(([k, v]) => [String(k), v === null ? null : String(v)])
+              : [],
+            untrackedFiles:
+              s.untrackedFiles && typeof s.untrackedFiles === 'object'
+                ? { ...s.untrackedFiles }
+                : {}
+          }))
+      : [];
+    gs.mergeHead =
+      typeof savedGit.mergeHead === 'string' && savedGit.mergeHead ? savedGit.mergeHead : null;
+    gs.mergeSource =
+      typeof savedGit.mergeSource === 'string' && savedGit.mergeSource
+        ? savedGit.mergeSource
+        : null;
+    gs.mergePreState =
+      savedGit.mergePreState && typeof savedGit.mergePreState === 'object'
+        ? {
+            headCommit: String(savedGit.mergePreState.headCommit || ''),
+            worktreeFiles:
+              savedGit.mergePreState.worktreeFiles &&
+              typeof savedGit.mergePreState.worktreeFiles === 'object'
+                ? { ...savedGit.mergePreState.worktreeFiles }
+                : {},
+            stagedEntries: Array.isArray(savedGit.mergePreState.stagedEntries)
+              ? savedGit.mergePreState.stagedEntries
+                  .filter((e) => Array.isArray(e) && e.length >= 2)
+                  .map(([k, v]) => [String(k), v === null ? null : String(v)])
+              : []
+          }
+        : null;
     gs.remoteUrl = savedGit.remoteUrl || null;
     gs.remotes =
       savedGit.remotes && typeof savedGit.remotes === 'object' ? { ...savedGit.remotes } : {};
@@ -25498,6 +25585,8 @@ class CodeLabWorkbench {
           if (targetBranch) {
             this.mergeGitBranch(targetBranch);
           }
+        } else if (action === 'scm-merge-abort') {
+          this.abortGitMerge();
         } else if (action === 'scm-delete-branch-toggle') {
           this._scmDeletingBranch = !this._scmDeletingBranch;
           this._scmMergingBranch = false;
@@ -38441,6 +38530,13 @@ class CodeLabWorkbench {
             `/workspace/.git/refs/heads/${curBranch}`,
             `${committedHash}\n`
           );
+          if (
+            typeof this.shell.vfs.existsSync === 'function' &&
+            this.shell.vfs.existsSync('/workspace/.git/MERGE_HEAD') &&
+            typeof this.shell.vfs.unlinkSync === 'function'
+          ) {
+            this.shell.vfs.unlinkSync('/workspace/.git/MERGE_HEAD');
+          }
         } catch (_err) {
           void _err;
         }
@@ -38796,8 +38892,32 @@ class CodeLabWorkbench {
       Boolean(dropAfter),
       this.files
     );
+    if (res.conflicts && res.conflicts.length > 0) {
+      this._syncWorkspaceAfterGitMutation();
+      this._scmRemoteNotice = {
+        kind: 'error',
+        message: `Stash conflict in ${res.conflicts.join(', ')}. Resolve conflicts in Merge Changes; stash entry was kept.`
+      };
+      this._showToast(
+        `Stash conflict in ${res.conflicts.length} file(s). Stash entry kept.`,
+        'warning'
+      );
+      const firstConflict = res.conflicts[0];
+      if (firstConflict && Object.hasOwn(this.files, firstConflict)) {
+        this.closeScmDiff();
+        this.openFile(firstConflict);
+      }
+      this._renderScmSidebar();
+      this._updateStatusBar();
+      return res;
+    }
     if (!res.ok) {
+      this._scmRemoteNotice = {
+        kind: 'error',
+        message: res.error || 'Failed to apply stash.'
+      };
       this._showToast(res.error || 'Failed to apply stash.', 'error');
+      this._renderScmSidebar();
       return res;
     }
     this._syncWorkspaceAfterGitMutation();
@@ -38894,6 +39014,28 @@ class CodeLabWorkbench {
     }
     this._renderScmSidebar();
     this._updateStatusBar();
+    return res;
+  }
+
+  abortGitMerge() {
+    const gs = this._getGitState();
+    const scmMod = root.CodeLabScm;
+    if (!gs || !scmMod || typeof scmMod.abortMerge !== 'function') {
+      return { ok: false, error: 'Merge abort unavailable.', message: 'Merge abort unavailable.' };
+    }
+    this._syncFilesToShellVfs({ keepGitDir: true });
+    const res = scmMod.abortMerge(this.shell || { gitState: gs, cwd: '/workspace' }, this.files);
+    this._scmMergingBranch = false;
+    if (!res.ok) {
+      this._showToast(res.error || res.message || 'No merge in progress to abort.', 'error');
+      return res;
+    }
+    this._scmRemoteNotice = {
+      kind: 'info',
+      message: res.message || 'Merge aborted.'
+    };
+    this._syncWorkspaceAfterGitMutation();
+    this._showToast(res.message || 'Merge aborted.', 'info');
     return res;
   }
 
@@ -41401,7 +41543,23 @@ class CodeLabWorkbench {
       `
       : '';
 
-    const canCommitNow = stagedEntries.length > 0 && draftMsg.trim().length > 0;
+    const hasPendingMerge = Boolean(gs && typeof gs.mergeHead === 'string' && gs.mergeHead.trim());
+    const mergeInProgressHtml = hasPendingMerge
+      ? `
+        <div class="codelab-scm-status-banner codelab-scm-status-banner--warning" id="cl-scm-merge-in-progress" role="status">
+          <div class="codelab-scm-status-banner__content">
+            <div class="codelab-scm-status-banner__text">Merge in progress${gs && gs.mergeSource ? `: '${escapeHtml(gs.mergeSource)}' into '${escapeHtml(branch)}'` : ''}.</div>
+            <div class="codelab-scm-status-banner__actions">
+              <button type="button" class="codelab-btn codelab-btn--danger codelab-scm-mini-btn" id="cl-scm-abort-merge-btn" data-cl-action="scm-merge-abort" title="Abort in-progress merge and restore pre-merge worktree">Abort Merge</button>
+            </div>
+          </div>
+        </div>
+      `
+      : '';
+
+    const canCommitNow =
+      (stagedEntries.length > 0 || (hasPendingMerge && conflictedPaths.length === 0)) &&
+      draftMsg.trim().length > 0;
 
     bodyEl.innerHTML = `
         <div class="codelab-scm-branch-bar">
@@ -41420,6 +41578,7 @@ class CodeLabWorkbench {
         ${remoteToolbarHtml}
         ${prFormHtml}
         ${createdPrHtml}
+        ${mergeInProgressHtml}
         ${remoteNoticeHtml}
         <div class="codelab-sidebar-field codelab-scm-commit-box">
           <textarea id="cl-scm-commit-input" class="codelab-sidebar-input codelab-scm-commit-textarea" rows="2" placeholder="Message (${escapeHtml(this._formatShortcutKey('Mod+Enter'))} to commit on '${escapeHtml(branch)}')" aria-label="Commit message">${escapeHtml(draftMsg)}</textarea>
@@ -46222,6 +46381,9 @@ if (typeof HTMLElement !== 'undefined') {
     }
     mergeGitBranch(sourceBranch, opts) {
       return this._instance ? this._instance.mergeGitBranch(sourceBranch, opts) : null;
+    }
+    abortGitMerge() {
+      return this._instance ? this._instance.abortGitMerge() : null;
     }
     deleteGitBranch(name) {
       return this._instance ? this._instance.deleteGitBranch(name) : false;

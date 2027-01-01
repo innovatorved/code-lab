@@ -180,9 +180,16 @@ export interface GitStashEntry {
   headCommit: string;
   message: string;
   timestamp: number;
+  baseFiles?: Record<string, string>;
   worktreeFiles: Record<string, string>;
   stagedEntries: Array<[string, string | null]>;
   untrackedFiles: Record<string, string>;
+}
+
+export interface GitPendingMergePreState {
+  headCommit: string;
+  worktreeFiles: Record<string, string>;
+  stagedEntries: Array<[string, string | null]>;
 }
 
 export interface GitState {
@@ -193,6 +200,9 @@ export interface GitState {
   branchHeads?: Record<string, GitBranchTip>;
   tags?: Record<string, string>;
   stashes?: GitStashEntry[];
+  mergeHead?: string | null;
+  mergeSource?: string | null;
+  mergePreState?: GitPendingMergePreState | null;
   remoteUrl?: string | null;
   remotes?: Record<string, string>;
   remoteBaseCommitSha?: string | null;
@@ -732,6 +742,9 @@ export function createGitState(
       : {},
     tags: {} as Record<string, string>,
     stashes: [] as GitStashEntry[],
+    mergeHead: null as string | null,
+    mergeSource: null as string | null,
+    mergePreState: null as GitPendingMergePreState | null,
     remoteUrl: null as string | null,
     remotes: {} as Record<string, string>,
     remoteBaseCommitSha: null as string | null,
@@ -1334,7 +1347,12 @@ export function commitChanges(
   const stagedMap = ensureStagedMap(gitState);
   pruneStagedMapInPlace(gitState, stagedMap, newHeadFiles);
 
-  if (stagedMap.size === 0) {
+  const pendingMergeHead =
+    typeof gitState.mergeHead === 'string' && gitState.mergeHead.trim()
+      ? gitState.mergeHead.trim()
+      : null;
+
+  if (stagedMap.size === 0 && !pendingMergeHead) {
     throw new Error('Nothing to commit (staging area is empty)');
   }
   const diffSummaryParts: string[] = [];
@@ -1352,8 +1370,11 @@ export function commitChanges(
   const timestamp = Date.now();
   const commitSeq = Array.isArray(gitState.commits) ? gitState.commits.length : 0;
   const parentHashes = gitState.headCommit ? [gitState.headCommit] : [];
+  if (pendingMergeHead && !parentHashes.includes(pendingMergeHead)) {
+    parentHashes.push(pendingMergeHead);
+  }
   const hash = computeShortCommitHash(
-    `${gitState.headCommit}:${trimmed}:${timestamp}:${commitSeq}:${diffSummaryParts.join('|')}`
+    `${gitState.headCommit}:${pendingMergeHead ?? ''}:${trimmed}:${timestamp}:${commitSeq}:${diffSummaryParts.join('|')}`
   );
   const syncedHead = syncGitHead(gitState, newHeadFiles);
   const commit: GitCommitRecord = {
@@ -1372,6 +1393,9 @@ export function commitChanges(
   gitState.commits.unshift(commit);
   gitState.initialized = true;
   gitState.headCommit = hash;
+  gitState.mergeHead = null;
+  gitState.mergeSource = null;
+  gitState.mergePreState = null;
   stagedMap.clear();
   ensureBranchList(gitState, gitState.branch || 'main');
   saveBranchTip(gitState, gitState.branch || 'main');
@@ -1986,7 +2010,11 @@ export function resetToRef(
     stagedMap.clear();
   } else if (mode === 'hard') {
     stagedMap.clear();
+    gs.mergeHead = null;
+    gs.mergeSource = null;
+    gs.mergePreState = null;
     if (vfs) {
+      deleteVfsFileSafe(vfs, `${repoRoot === '/' ? '' : repoRoot}/.git/MERGE_HEAD`, shell);
       const liveFiles = readVfsTree(vfs, repoRoot);
       for (const rel of Object.keys(liveFiles)) {
         if (!Object.hasOwn(targetHead, rel)) {
@@ -2059,6 +2087,7 @@ export function stashPush(
     headCommit: gs.headCommit || '',
     message: summary,
     timestamp: Date.now(),
+    baseFiles: { ...headFiles },
     worktreeFiles: trackedWorktree,
     stagedEntries: Array.from(stagedMap.entries()),
     untrackedFiles: untrackedSnap
@@ -2084,43 +2113,149 @@ export function stashPush(
   return { ok: true, created: true, label: `Saved working directory and index state ${summary}` };
 }
 
+function resolveStashBaseFiles(
+  gs: GitState,
+  entry: GitStashEntry,
+  headFiles: Record<string, string>,
+  repoRoot: string
+): Record<string, string> {
+  if (entry.baseFiles && typeof entry.baseFiles === 'object') {
+    return cleanFileMap(entry.baseFiles, repoRoot);
+  }
+  const targetHash = typeof entry.headCommit === 'string' ? entry.headCommit.trim() : '';
+  if (targetHash) {
+    if (Array.isArray(gs.commits)) {
+      const found = gs.commits.find((c) => c && c.hash === targetHash);
+      if (found && found.files) {
+        return cleanFileMap(found.files, repoRoot);
+      }
+    }
+    if (gs.branchHeads && typeof gs.branchHeads === 'object') {
+      for (const tip of Object.values(gs.branchHeads)) {
+        if (!tip || !Array.isArray(tip.commits)) continue;
+        const found = tip.commits.find((c) => c && c.hash === targetHash);
+        if (found && found.files) {
+          return cleanFileMap(found.files, repoRoot);
+        }
+      }
+    }
+    if (targetHash === gs.headCommit) {
+      return { ...headFiles };
+    }
+  }
+  return {};
+}
+
 export function stashApply(
   shell: GitShellLike,
   stashIndex = 0,
   dropAfter = false,
   workspaceFiles?: Record<string, string>
-): { ok: boolean; error?: string; message?: string } {
+): { ok: boolean; error?: string; message?: string; conflicts?: string[] } {
   const gs = shell.gitState ?? null;
   if (!gs || !Array.isArray(gs.stashes) || gs.stashes.length === 0) {
-    return { ok: false, error: 'No stash entries found.' };
+    return { ok: false, conflicts: [], error: 'No stash entries found.' };
   }
   if (stashIndex < 0 || stashIndex >= gs.stashes.length) {
-    return { ok: false, error: `error: stash@{${stashIndex}} is not a valid reference` };
+    return {
+      ok: false,
+      conflicts: [],
+      error: `error: stash@{${stashIndex}} is not a valid reference`
+    };
   }
   const entry = gs.stashes[stashIndex];
   const repoRoot = (gs.repoRoot || shell.cwd || '/workspace').replace(/\/+$/, '') || '/';
   const vfs = shell.vfs ?? null;
   const headFiles = cleanFileMap(gs.headFiles || gs.headSnapshot || {}, repoRoot);
+  const liveFiles = vfs
+    ? readVfsTree(vfs, repoRoot)
+    : workspaceFiles
+      ? cleanFileMap(workspaceFiles, repoRoot)
+      : { ...headFiles };
   const stagedMap = ensureStagedMap(gs);
 
-  for (const rel of Object.keys(headFiles)) {
-    if (!Object.hasOwn(entry.worktreeFiles, rel)) {
+  const stashUntrackedFiles = cleanFileMap(entry.untrackedFiles || {}, repoRoot);
+  const untrackedCollisions: string[] = [];
+  for (const [rel, text] of Object.entries(stashUntrackedFiles)) {
+    if (Object.hasOwn(liveFiles, rel) && liveFiles[rel] !== text) {
+      untrackedCollisions.push(rel);
+    }
+  }
+  if (untrackedCollisions.length > 0) {
+    untrackedCollisions.sort();
+    return {
+      ok: false,
+      conflicts: [],
+      error:
+        untrackedCollisions.map((p) => `${p} already exists, no checkout`).join('\n') +
+        '\nCould not restore untracked files from stash entry'
+    };
+  }
+
+  const baseFiles = resolveStashBaseFiles(gs, entry, headFiles, repoRoot);
+  const stashTrackedFiles = cleanFileMap(entry.worktreeFiles || {}, repoRoot);
+  const { mergedFiles, conflicts } = merge3WayFileSnapshots(
+    baseFiles,
+    liveFiles,
+    stashTrackedFiles,
+    'Stashed changes'
+  );
+
+  // Only delete files that existed in the stash base and were deleted by the stash.
+  // Never delete files added to HEAD or the worktree after stash creation.
+  for (const rel of Object.keys(baseFiles)) {
+    if (!Object.hasOwn(mergedFiles, rel) && Object.hasOwn(liveFiles, rel)) {
       deleteVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, shell);
       if (workspaceFiles) delete workspaceFiles[rel];
     }
   }
-  for (const [rel, text] of Object.entries({ ...entry.worktreeFiles, ...entry.untrackedFiles })) {
-    writeVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, text, shell);
-    if (workspaceFiles) workspaceFiles[rel] = text;
+  for (const [rel, text] of Object.entries(mergedFiles)) {
+    if (!Object.hasOwn(liveFiles, rel) || liveFiles[rel] !== text) {
+      writeVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, text, shell);
+      if (workspaceFiles) workspaceFiles[rel] = text;
+    }
   }
-  for (const [rel, val] of entry.stagedEntries) {
-    applyStagedEntry(gs, stagedMap, rel, val, headFiles);
+  for (const [rel, text] of Object.entries(stashUntrackedFiles)) {
+    if (!Object.hasOwn(liveFiles, rel) || liveFiles[rel] !== text) {
+      writeVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, text, shell);
+      if (workspaceFiles) workspaceFiles[rel] = text;
+    }
   }
+
+  const conflictSet = new Set(conflicts);
+  if (Array.isArray(entry.stagedEntries)) {
+    for (const [rawRel, val] of entry.stagedEntries) {
+      const rel = normalizeScmRelPath(rawRel, repoRoot);
+      if (!rel || conflictSet.has(rel)) continue;
+      if (val === null) {
+        if (!Object.hasOwn(mergedFiles, rel)) {
+          applyStagedEntry(gs, stagedMap, rel, null, headFiles);
+        }
+      } else {
+        const nextVal = Object.hasOwn(mergedFiles, rel) ? mergedFiles[rel] : val;
+        applyStagedEntry(gs, stagedMap, rel, nextVal, headFiles);
+      }
+    }
+  }
+
+  if (conflicts.length > 0) {
+    const conflictMsg =
+      conflicts.map((c) => `CONFLICT (content): Merge conflict in ${c}`).join('\n') +
+      '\nThe stash entry is kept in case you need it again.';
+    return {
+      ok: false,
+      conflicts,
+      error: conflictMsg,
+      message: conflictMsg
+    };
+  }
+
   if (dropAfter) {
     gs.stashes.splice(stashIndex, 1);
   }
   return {
     ok: true,
+    conflicts: [],
     message: dropAfter
       ? `Dropped refs/stash@{${stashIndex}} (${entry.message})`
       : `Applied stash@{${stashIndex}}`
@@ -2468,6 +2603,15 @@ export function merge3WayFileSnapshots(
   return { mergedFiles, conflicts };
 }
 
+function formatDirtyWorktreeMergeError(blockingPaths: string[]): string {
+  const sorted = Array.from(new Set(blockingPaths)).sort();
+  return (
+    'error: Your local changes to the following files would be overwritten by merge:\n' +
+    sorted.map((p) => `\t${p}`).join('\n') +
+    '\nPlease commit your changes or stash them before you merge.\nAborting'
+  );
+}
+
 export function mergeBranch(
   shell: GitShellLike,
   sourceBranch: string,
@@ -2483,6 +2627,15 @@ export function mergeBranch(
   const gs = shell.gitState ?? null;
   if (!gs)
     return { ok: false, fastForward: false, conflicts: [], message: 'fatal: not a git repository' };
+  if (typeof gs.mergeHead === 'string' && gs.mergeHead.trim()) {
+    return {
+      ok: false,
+      fastForward: false,
+      conflicts: [],
+      message:
+        'error: Merging is not possible because you have unmerged files.\nPlease commit your merge or run git merge --abort first.'
+    };
+  }
   const srcName = sourceBranch.trim();
   const repoRoot = (gs.repoRoot || shell.cwd || '/workspace').replace(/\/+$/, '') || '/';
   const vfs = shell.vfs ?? null;
@@ -2506,12 +2659,48 @@ export function mergeBranch(
     return { ok: true, fastForward: true, conflicts: [], message: 'Already up to date.' };
   }
 
+  const prevHead = cleanFileMap(gs.headFiles || gs.headSnapshot || {}, repoRoot);
+  const liveFiles = vfs
+    ? readVfsTree(vfs, repoRoot)
+    : workspaceFiles
+      ? cleanFileMap(workspaceFiles, repoRoot)
+      : { ...prevHead };
+  const status = computeGitStatus(liveFiles, repoRoot, gs);
+  const stagedPaths = new Set(status.staged.map((s) => s.path));
+  const dirtyTrackedPaths = new Set<string>([
+    ...status.staged.map((s) => s.path),
+    ...status.modified.map((s) => s.path),
+    ...status.deleted.map((s) => s.path)
+  ]);
+  const untrackedPaths = new Set(status.untracked.map((s) => s.path));
+
   // Fast-forward if sourceBranch contains our HEAD (unless --no-ff is requested)
   const srcHasOurs = !gs.headCommit || srcTip.commits.some((c) => c.hash === gs.headCommit);
   if (srcHasOurs && !options?.noFf) {
     const prevHash = gs.headCommit;
     const nextHead = cleanFileMap(srcTip.headFiles ?? srcTip.headSnapshot ?? {}, repoRoot);
-    const prevHead = cleanFileMap(gs.headFiles || gs.headSnapshot || {}, repoRoot);
+    const blockingPaths: string[] = [];
+    for (const p of dirtyTrackedPaths) {
+      const inPrev = Object.hasOwn(prevHead, p);
+      const inNext = Object.hasOwn(nextHead, p);
+      if (inPrev !== inNext || (inPrev && inNext && prevHead[p] !== nextHead[p])) {
+        blockingPaths.push(p);
+      }
+    }
+    for (const p of untrackedPaths) {
+      if (Object.hasOwn(nextHead, p)) {
+        blockingPaths.push(p);
+      }
+    }
+    if (blockingPaths.length > 0) {
+      return {
+        ok: false,
+        fastForward: false,
+        conflicts: [],
+        message: formatDirtyWorktreeMergeError(blockingPaths)
+      };
+    }
+
     for (const rel of Object.keys(prevHead)) {
       if (!Object.hasOwn(nextHead, rel)) {
         deleteVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, shell);
@@ -2519,8 +2708,10 @@ export function mergeBranch(
       }
     }
     for (const [rel, text] of Object.entries(nextHead)) {
-      writeVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, text, shell);
-      if (workspaceFiles) workspaceFiles[rel] = text;
+      if (!Object.hasOwn(prevHead, rel) || prevHead[rel] !== text) {
+        writeVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, text, shell);
+        if (workspaceFiles) workspaceFiles[rel] = text;
+      }
     }
     gs.commits = Array.isArray(srcTip.commits) ? srcTip.commits.slice() : [];
     gs.headCommit = srcTip.headCommit;
@@ -2539,7 +2730,7 @@ export function mergeBranch(
   // 3-way merge using common ancestor
   const baseCommit = srcTip.commits.find((c) => ourHashes.has(c.hash));
   const baseFiles = baseCommit?.files ? cleanFileMap(baseCommit.files, repoRoot) : {};
-  const ourFiles = cleanFileMap(gs.headFiles || gs.headSnapshot || {}, repoRoot);
+  const ourFiles = prevHead;
   const theirFiles = cleanFileMap(srcTip.headFiles ?? srcTip.headSnapshot ?? {}, repoRoot);
 
   const { mergedFiles, conflicts } = merge3WayFileSnapshots(
@@ -2549,6 +2740,35 @@ export function mergeBranch(
     srcName
   );
 
+  const blockingPaths: string[] = [];
+  for (const p of dirtyTrackedPaths) {
+    const inOur = Object.hasOwn(ourFiles, p);
+    const inMerged = Object.hasOwn(mergedFiles, p);
+    if (
+      stagedPaths.has(p) ||
+      inOur !== inMerged ||
+      (inOur && inMerged && ourFiles[p] !== mergedFiles[p])
+    ) {
+      blockingPaths.push(p);
+    }
+  }
+  for (const p of untrackedPaths) {
+    if (Object.hasOwn(mergedFiles, p)) {
+      blockingPaths.push(p);
+    }
+  }
+  if (blockingPaths.length > 0) {
+    return {
+      ok: false,
+      fastForward: false,
+      conflicts: [],
+      message: formatDirtyWorktreeMergeError(blockingPaths)
+    };
+  }
+
+  const preMergeStagedEntries = Array.from(ensureStagedMap(gs).entries());
+  const preMergeWorktree = { ...liveFiles };
+
   for (const rel of Object.keys(ourFiles)) {
     if (!Object.hasOwn(mergedFiles, rel)) {
       deleteVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, shell);
@@ -2556,11 +2776,28 @@ export function mergeBranch(
     }
   }
   for (const [rel, text] of Object.entries(mergedFiles)) {
-    writeVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, text, shell);
-    if (workspaceFiles) workspaceFiles[rel] = text;
+    if (!Object.hasOwn(ourFiles, rel) || ourFiles[rel] !== text) {
+      writeVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, text, shell);
+      if (workspaceFiles) workspaceFiles[rel] = text;
+    }
   }
 
   if (conflicts.length > 0) {
+    gs.mergeHead = srcTip.headCommit;
+    gs.mergeSource = srcName;
+    gs.mergePreState = {
+      headCommit: gs.headCommit,
+      worktreeFiles: preMergeWorktree,
+      stagedEntries: preMergeStagedEntries
+    };
+    if (vfs) {
+      writeVfsFileSafe(
+        vfs,
+        `${repoRoot === '/' ? '' : repoRoot}/.git/MERGE_HEAD`,
+        `${srcTip.headCommit}\n`,
+        shell
+      );
+    }
     return {
       ok: false,
       fastForward: false,
@@ -2585,6 +2822,9 @@ export function mergeBranch(
     parents: [gs.headCommit, srcTip.headCommit].filter(Boolean)
   });
   gs.headCommit = hash;
+  gs.mergeHead = null;
+  gs.mergeSource = null;
+  gs.mergePreState = null;
   ensureStagedMap(gs).clear();
   saveBranchTip(gs, gs.branch);
   if (vfs) void syncToIsoGitRepo(vfs, gs);
@@ -2595,6 +2835,70 @@ export function mergeBranch(
     conflicts: [],
     commitHash: hash,
     message: `Merge made by the 'ort' strategy.`
+  };
+}
+
+export function abortMerge(
+  shell: GitShellLike,
+  workspaceFiles?: Record<string, string>
+): { ok: boolean; message: string; error?: string } {
+  const gs = shell.gitState ?? null;
+  if (!gs) {
+    return {
+      ok: false,
+      message: 'fatal: not a git repository',
+      error: 'fatal: not a git repository'
+    };
+  }
+  if (typeof gs.mergeHead !== 'string' || !gs.mergeHead.trim()) {
+    const msg = 'fatal: There is no merge to abort (MERGE_HEAD missing).';
+    return { ok: false, message: msg, error: msg };
+  }
+
+  const repoRoot = (gs.repoRoot || shell.cwd || '/workspace').replace(/\/+$/, '') || '/';
+  const vfs = shell.vfs ?? null;
+  const headFiles = cleanFileMap(gs.headFiles || gs.headSnapshot || {}, repoRoot);
+  const preWorktree = gs.mergePreState?.worktreeFiles
+    ? cleanFileMap(gs.mergePreState.worktreeFiles, repoRoot)
+    : headFiles;
+  const liveFiles = vfs
+    ? readVfsTree(vfs, repoRoot)
+    : workspaceFiles
+      ? cleanFileMap(workspaceFiles, repoRoot)
+      : {};
+
+  for (const rel of Object.keys(liveFiles)) {
+    if (!Object.hasOwn(preWorktree, rel)) {
+      deleteVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, shell);
+      if (workspaceFiles) delete workspaceFiles[rel];
+    }
+  }
+  for (const [rel, text] of Object.entries(preWorktree)) {
+    writeVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, text, shell);
+    if (workspaceFiles) workspaceFiles[rel] = text;
+  }
+
+  const stagedMap = ensureStagedMap(gs);
+  stagedMap.clear();
+  if (Array.isArray(gs.mergePreState?.stagedEntries)) {
+    for (const [rel, val] of gs.mergePreState.stagedEntries) {
+      applyStagedEntry(gs, stagedMap, rel, val, headFiles);
+    }
+  }
+
+  const abortedSource = gs.mergeSource || gs.mergeHead;
+  gs.mergeHead = null;
+  gs.mergeSource = null;
+  gs.mergePreState = null;
+  if (vfs) {
+    deleteVfsFileSafe(vfs, `${repoRoot === '/' ? '' : repoRoot}/.git/MERGE_HEAD`, shell);
+  }
+  saveBranchTip(gs, gs.branch);
+  if (vfs) void syncToIsoGitRepo(vfs, gs);
+
+  return {
+    ok: true,
+    message: `Aborted merge of '${abortedSource}'. Worktree restored.`
   };
 }
 
@@ -3391,6 +3695,7 @@ export default {
   merge3WayLines,
   merge3WayFileSnapshots,
   mergeBranch,
+  abortMerge,
   showCommit,
   getCommitDetails,
   parseMergeConflicts,
