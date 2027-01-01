@@ -3,6 +3,7 @@
  */
 
 import { escapeHtml } from '../html';
+import { renderToggleButton } from './a11y-controls';
 import { CL_ICONS } from './icons';
 import {
   getMonacoLanguageForFile,
@@ -692,8 +693,20 @@ export class CodeLabDiffEditorManager {
           <span>Diff: <code>${safeFile}</code> (${isStarter ? 'Current vs Starter' : 'Current vs Solution'})</span>
         </span>
         <div class="codelab-segmented" style="margin-left:12px;">
-          <button type="button" class="codelab-segmented__btn ${target === 'starter' ? 'active' : ''}" id="cl-diff-toggle-starter">Starter</button>
-          <button type="button" class="codelab-segmented__btn ${target === 'solution' ? 'active' : ''}" id="cl-diff-toggle-solution">Solution</button>
+          ${renderToggleButton({
+            variant: 'custom',
+            className: 'codelab-segmented__btn',
+            id: 'cl-diff-toggle-starter',
+            label: 'Starter',
+            pressed: target === 'starter'
+          })}
+          ${renderToggleButton({
+            variant: 'custom',
+            className: 'codelab-segmented__btn',
+            id: 'cl-diff-toggle-solution',
+            label: 'Solution',
+            pressed: target === 'solution'
+          })}
         </div>
         <div class="codelab-diff-toolbar__actions">
           ${this._renderDiffNavAndLayoutControls(true)}

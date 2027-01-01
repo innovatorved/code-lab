@@ -16,6 +16,7 @@ export * from './xterm-loader';
 export * from './intellisense-meta';
 export * from './templates';
 export * from './explorer-tree';
+export * from './a11y-controls';
 
 export type * from './diff-editor';
 export type { XtermAdapterOptions } from './xterm-adapter';
@@ -35,6 +36,7 @@ import * as xtermLoader from './xterm-loader';
 import * as intellisenseMeta from './intellisense-meta';
 import * as templates from './templates';
 import * as explorerTree from './explorer-tree';
+import * as a11yControls from './a11y-controls';
 
 export const CodeLabWorkbenchComponents = {
   ...icons,
@@ -45,5 +47,6 @@ export const CodeLabWorkbenchComponents = {
   ...xtermLoader,
   ...intellisenseMeta,
   ...templates,
-  ...explorerTree
+  ...explorerTree,
+  ...a11yControls
 };

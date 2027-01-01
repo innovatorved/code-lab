@@ -1697,7 +1697,9 @@ code-lab {
 
 .codelab-tree-input {
   flex: 1;
-  height: 22px;
+  min-width: var(--cl-target-min);
+  min-height: var(--cl-target-min);
+  height: var(--cl-target-min);
   padding: 0 6px;
   border-radius: var(--cl-radius-sm, 4px);
   border: 1px solid var(--cl-focus-border);
@@ -2574,8 +2576,9 @@ code-lab {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 22px;
-  min-width: 24px;
+  min-width: var(--cl-target-min);
+  min-height: var(--cl-target-min);
+  height: var(--cl-target-min);
   padding: 0 6px;
   border: 1px solid transparent;
   border-radius: 4px;
@@ -2943,6 +2946,8 @@ code-lab {
 
 .codelab-repl__input {
   flex: 1;
+  min-width: var(--cl-target-min);
+  min-height: var(--cl-target-min);
   background: transparent;
   border: none;
   color: var(--cl-fg);
@@ -6807,7 +6812,7 @@ code-lab {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  height: 22px;
+  min-height: var(--cl-target-min);
   padding: 0 4px 0 6px;
   font-size: var(--cl-text-2xs, 0.6875rem);
   font-family: var(--cl-font-mono);
@@ -6825,6 +6830,8 @@ code-lab {
 .codelab-session-pill__switch {
   display: inline-flex;
   align-items: center;
+  min-width: var(--cl-target-min);
+  min-height: var(--cl-target-min);
   height: 100%;
   padding: 0 2px;
   border: none;
@@ -6837,8 +6844,10 @@ code-lab {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  min-width: var(--cl-target-min);
+  min-height: var(--cl-target-min);
+  width: var(--cl-target-min);
+  height: var(--cl-target-min);
   padding: 0;
   border: none;
   border-radius: 3px;
@@ -11330,6 +11339,8 @@ dialog.codelab-dialog ::-webkit-scrollbar-thumb:hover {
 }
 
 .cl-kb-action-btn {
+  min-width: var(--cl-target-min);
+  min-height: var(--cl-target-min);
   padding: 3px 8px;
   font-size: var(--cl-text-2xs, 0.6875rem);
 }
