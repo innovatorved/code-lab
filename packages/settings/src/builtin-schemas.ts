@@ -132,6 +132,14 @@ export const BUILTIN_SETTINGS: readonly SettingDescriptor[] = [
     schema: { type: 'boolean', default: true }
   },
   {
+    key: 'breadcrumbs.enabled',
+    category: 'Workbench',
+    title: 'Breadcrumbs Enabled',
+    description: 'Controls whether breadcrumb navigation is shown above the editor.',
+    defaultValue: true,
+    schema: { type: 'boolean', default: true }
+  },
+  {
     key: 'workbench.panel.defaultTab',
     category: 'Workbench',
     title: 'Default Bottom Panel Tab',

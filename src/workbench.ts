@@ -3616,7 +3616,13 @@ class CodeLabWorkbench {
     const sec = this._getSecondaryGroup();
     const host = this.container.querySelector('#cl-breadcrumbs-secondary');
     if (!host) return;
-    if (!sec || !sec.activeFile || !sec.openTabs || sec.openTabs.length === 0) {
+    if (
+      !this._isBreadcrumbsEnabled() ||
+      !sec ||
+      !sec.activeFile ||
+      !sec.openTabs ||
+      sec.openTabs.length === 0
+    ) {
       if (
         this._lastSecondaryBreadcrumbsRenderState &&
         this._lastSecondaryBreadcrumbsRenderState.el === host &&
@@ -3635,7 +3641,10 @@ class CodeLabWorkbench {
       'Quick Open File',
       'workbench.action.quickOpen'
     );
-    const renderKey = `${sec.activeFile}\0${symbol}\0${quickOpenTitle}`;
+    const pickerState = this._breadcrumbPickerState;
+    const openAnchorKey =
+      pickerState && pickerState.groupId === 'secondary' ? pickerState.anchorKey : '';
+    const renderKey = `${sec.activeFile}\0${symbol}\0${quickOpenTitle}\0${openAnchorKey}`;
     if (
       this._lastSecondaryBreadcrumbsRenderState &&
       this._lastSecondaryBreadcrumbsRenderState.el === host &&
@@ -3646,19 +3655,22 @@ class CodeLabWorkbench {
     }
     host.hidden = false;
     if (host.style) host.style.display = '';
-    let pathHtml = `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--root" data-action="command-palette-files" data-cl-action="command-palette-files" title="${escapeHtml(quickOpenTitle)}">workspace</button>`;
+    let pathHtml = `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--root" data-action="command-palette-files" data-cl-action="command-palette-files" data-cl-breadcrumb-group="secondary" title="${escapeHtml(quickOpenTitle)}">workspace</button>`;
     const segments = sec.activeFile.split('/');
     for (let i = 0; i < segments.length - 1; i++) {
       const folderPath = segments.slice(0, i + 1).join('/');
+      const isExpanded = openAnchorKey === `folder:${folderPath}`;
       pathHtml += `<span class="codelab-breadcrumbs__sep" aria-hidden="true">›</span>`;
-      pathHtml += `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--folder" data-cl-breadcrumb-folder="${escapeHtml(folderPath)}" data-folder="${escapeHtml(folderPath)}">${escapeHtml(segments[i])}</button>`;
+      pathHtml += `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--folder" data-cl-breadcrumb-seg="1" data-cl-breadcrumb-folder="${escapeHtml(folderPath)}" data-folder="${escapeHtml(folderPath)}" data-cl-breadcrumb-group="secondary" aria-haspopup="listbox" aria-expanded="${isExpanded ? 'true' : 'false'}" title="Show siblings for ${escapeHtml(segments[i])}">${escapeHtml(segments[i])}</button>`;
     }
     const fileName = segments[segments.length - 1];
+    const isFileExpanded = openAnchorKey === `file:${sec.activeFile}`;
     pathHtml += `<span class="codelab-breadcrumbs__sep" aria-hidden="true">›</span>`;
-    pathHtml += `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--file active" data-cl-breadcrumb-file="${escapeHtml(sec.activeFile)}" data-file="${escapeHtml(sec.activeFile)}">${escapeHtml(fileName)}</button>`;
+    pathHtml += `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--file active" data-cl-breadcrumb-seg="1" data-cl-breadcrumb-file="${escapeHtml(sec.activeFile)}" data-file="${escapeHtml(sec.activeFile)}" data-cl-breadcrumb-group="secondary" aria-haspopup="listbox" aria-expanded="${isFileExpanded ? 'true' : 'false'}" title="Show sibling files">${escapeHtml(fileName)}</button>`;
     if (symbol) {
+      const isSymExpanded = openAnchorKey === `symbol:${sec.activeFile}`;
       pathHtml += `<span class="codelab-breadcrumbs__sep" aria-hidden="true">›</span>`;
-      pathHtml += `<span class="codelab-breadcrumbs__item codelab-breadcrumbs__item--symbol" data-cl-breadcrumb-symbol="${escapeHtml(symbol)}">ƒ ${escapeHtml(symbol)}</span>`;
+      pathHtml += `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--symbol" data-cl-breadcrumb-seg="1" data-cl-breadcrumb-symbol="${escapeHtml(symbol)}" data-cl-breadcrumb-group="secondary" aria-haspopup="listbox" aria-expanded="${isSymExpanded ? 'true' : 'false'}" title="Show symbols in ${escapeHtml(fileName)}">ƒ ${escapeHtml(symbol)}</button>`;
     }
     host.innerHTML = `<div class="codelab-breadcrumbs__left"><div class="codelab-breadcrumbs__path">${pathHtml}</div></div>`;
     this._lastSecondaryBreadcrumbsRenderState = { el: host, hidden: false, key: renderKey };
@@ -4046,6 +4058,7 @@ class CodeLabWorkbench {
   }
 
   closeEditorGroup(groupId = null) {
+    this._closeBreadcrumbPicker({ restoreFocus: false });
     const targetId = groupId
       ? groupId === 'secondary'
         ? 'secondary'
@@ -4410,6 +4423,24 @@ class CodeLabWorkbench {
           handler: () => this.openCommandPalette('wsSymbols')
         });
         this.commands.registerCommand({
+          id: 'breadcrumbs.focusAndSelect',
+          title: 'Focus and Select Breadcrumbs',
+          category: 'View',
+          handler: () => this.focusAndSelectBreadcrumbs()
+        });
+        this.commands.registerCommand({
+          id: 'breadcrumbs.focus',
+          title: 'Focus Breadcrumbs',
+          category: 'View',
+          handler: () => this.focusBreadcrumbs()
+        });
+        this.commands.registerCommand({
+          id: 'breadcrumbs.toggle',
+          title: 'Toggle Breadcrumbs',
+          category: 'View',
+          handler: () => this.toggleBreadcrumbs()
+        });
+        this.commands.registerCommand({
           id: 'workbench.action.marker.next',
           title: 'Go: Next Problem (Error, Warning, Info)',
           category: 'Go',
@@ -4624,6 +4655,8 @@ class CodeLabWorkbench {
           { key: 'Mod+Shift+p', command: 'workbench.action.showCommands' },
           { key: 'Ctrl+g', command: 'workbench.action.gotoLine' },
           { key: 'Mod+Shift+o', command: 'workbench.action.gotoSymbol' },
+          { key: 'Mod+Shift+.', command: 'breadcrumbs.focusAndSelect' },
+          { key: 'Mod+Shift+;', command: 'breadcrumbs.focus' },
           { key: 'Mod+t', command: 'workbench.action.showAllSymbols' },
           { key: 'Ctrl+`', command: 'workbench.action.terminal.toggleTerminal' },
           { key: 'Ctrl+Shift+`', command: 'workbench.action.terminal.new' },
@@ -10928,6 +10961,7 @@ class CodeLabWorkbench {
           <div id="cl-modal-slot"></div>
           <div id="cl-context-menu-slot"></div>
           <div id="cl-palette-slot"></div>
+          <div id="cl-breadcrumb-picker-slot"></div>
           <div class="codelab-toast-container" id="cl-toast-container" role="status" aria-live="polite"></div>
           <div class="codelab-sr-only" id="cl-status-announcer" role="status" aria-live="polite" aria-atomic="true"></div>
         </div>
@@ -11134,6 +11168,829 @@ class CodeLabWorkbench {
     return '';
   }
 
+  _isBreadcrumbsEnabled() {
+    if (this.configuration && typeof this.configuration.get === 'function') {
+      return this.configuration.get('breadcrumbs.enabled', true) !== false;
+    }
+    return this._breadcrumbsEnabled !== false;
+  }
+
+  toggleBreadcrumbs() {
+    const nextEnabled = !this._isBreadcrumbsEnabled();
+    this._breadcrumbsEnabled = nextEnabled;
+    if (this.configuration && typeof this.configuration.setUserSetting === 'function') {
+      const hadWs =
+        typeof this.configuration.inspect === 'function' &&
+        this.configuration.inspect('breadcrumbs.enabled').workspaceValue !== undefined;
+      this.configuration.setUserSetting('breadcrumbs.enabled', nextEnabled);
+      if (hadWs && typeof this.configuration.setWorkspaceSetting === 'function') {
+        this.configuration.setWorkspaceSetting('breadcrumbs.enabled', nextEnabled);
+        if (typeof this._persistWorkspaceSettingsFromUi === 'function') {
+          this._persistWorkspaceSettingsFromUi();
+        }
+      }
+      return nextEnabled;
+    }
+    if (!nextEnabled) {
+      this._closeBreadcrumbPicker({ restoreFocus: false });
+    }
+    this._lastBreadcrumbsRenderState = null;
+    this._lastSecondaryBreadcrumbsRenderState = null;
+    this._renderBreadcrumbs();
+    if (this._isSplitOpen()) {
+      this._renderSecondaryBreadcrumbs();
+    }
+    return nextEnabled;
+  }
+
+  _focusActiveEditorForGroup(groupId = null) {
+    const targetId =
+      groupId === 'secondary' && this._isSplitOpen()
+        ? 'secondary'
+        : groupId === 'primary'
+          ? 'primary'
+          : this.activeGroupId === 'secondary' && this._isSplitOpen()
+            ? 'secondary'
+            : 'primary';
+    const grp = this._getGroupById(targetId) || this._getActiveGroup();
+    if (grp && grp.editor && typeof grp.editor.focus === 'function') {
+      try {
+        grp.editor.focus();
+        return;
+      } catch (_err) {
+        void _err;
+      }
+    }
+    if (this.container && typeof this.container.querySelector === 'function') {
+      const fb = this.container.querySelector(
+        targetId === 'secondary' ? '#cl-fallback-editor-secondary' : '#cl-fallback-editor'
+      );
+      if (fb && typeof fb.focus === 'function') {
+        try {
+          fb.focus();
+        } catch (_err) {
+          void _err;
+        }
+      }
+    }
+  }
+
+  _getBreadcrumbSegmentButtons(groupId = null): any[] {
+    if (!this.container || typeof this.container.querySelector !== 'function') return [];
+    const targetId =
+      groupId === 'secondary' && this._isSplitOpen()
+        ? 'secondary'
+        : groupId === 'primary'
+          ? 'primary'
+          : this.activeGroupId === 'secondary' && this._isSplitOpen()
+            ? 'secondary'
+            : 'primary';
+    const host = this.container.querySelector(
+      targetId === 'secondary' ? '#cl-breadcrumbs-secondary' : '#cl-breadcrumbs'
+    );
+    if (!host || host.hidden) return [];
+    const pathEl = host.querySelector('.codelab-breadcrumbs__path');
+    if (!pathEl) return [];
+    return Array.from(pathEl.querySelectorAll('[data-cl-breadcrumb-seg]'));
+  }
+
+  focusBreadcrumbs(groupId = null) {
+    if (!this._isBreadcrumbsEnabled()) return false;
+    const buttons = this._getBreadcrumbSegmentButtons(groupId);
+    if (!buttons.length) return false;
+    const targetBtn = buttons[buttons.length - 1];
+    if (targetBtn && typeof targetBtn.focus === 'function') {
+      targetBtn.focus();
+    }
+    return true;
+  }
+
+  focusAndSelectBreadcrumbs(groupId = null) {
+    if (!this._isBreadcrumbsEnabled()) return false;
+    const buttons = this._getBreadcrumbSegmentButtons(groupId);
+    if (!buttons.length) return false;
+    const targetBtn = buttons[buttons.length - 1];
+    if (targetBtn && typeof targetBtn.focus === 'function') {
+      targetBtn.focus();
+    }
+    return this._openBreadcrumbPickerForButton(targetBtn);
+  }
+
+  _openBreadcrumbPickerForButton(btn) {
+    if (!btn || !this._isBreadcrumbsEnabled()) return false;
+    const groupId =
+      btn.dataset && btn.dataset.clBreadcrumbGroup === 'secondary'
+        ? 'secondary'
+        : btn.closest && btn.closest('#cl-breadcrumbs-secondary')
+          ? 'secondary'
+          : 'primary';
+    const grp = this._getGroupById(groupId) || this._getPrimaryGroup();
+    const activeFile = grp ? grp.activeFile : this.activeFile;
+
+    if (btn.dataset && typeof btn.dataset.clBreadcrumbFolder === 'string') {
+      const folderPath = btn.dataset.clBreadcrumbFolder;
+      const lastSlash = folderPath.lastIndexOf('/');
+      const parentDir = lastSlash >= 0 ? folderPath.slice(0, lastSlash) : '';
+      return this._openBreadcrumbPicker({
+        kind: 'siblings',
+        groupId,
+        anchorEl: btn,
+        anchorKey: `folder:${folderPath}`,
+        dirPath: parentDir,
+        currentTargetPath: folderPath,
+        filePath: activeFile || ''
+      });
+    }
+    if (btn.dataset && typeof btn.dataset.clBreadcrumbFile === 'string') {
+      const filePath = btn.dataset.clBreadcrumbFile;
+      const lastSlash = filePath.lastIndexOf('/');
+      const parentDir = lastSlash >= 0 ? filePath.slice(0, lastSlash) : '';
+      return this._openBreadcrumbPicker({
+        kind: 'siblings',
+        groupId,
+        anchorEl: btn,
+        anchorKey: `file:${filePath}`,
+        dirPath: parentDir,
+        currentTargetPath: filePath,
+        filePath
+      });
+    }
+    if (btn.dataset && typeof btn.dataset.clBreadcrumbSymbol === 'string') {
+      const symLabel = btn.dataset.clBreadcrumbSymbol || '';
+      return this._openBreadcrumbPicker({
+        kind: 'symbol',
+        groupId,
+        anchorEl: btn,
+        anchorKey: `symbol:${activeFile || ''}`,
+        dirPath: '',
+        currentTargetPath: symLabel,
+        filePath: activeFile || ''
+      });
+    }
+    return false;
+  }
+
+  _listBreadcrumbSiblings(dirPath) {
+    const cleanDir = String(dirPath || '').replace(/^\/+|\/+$/g, '');
+    const prefix = cleanDir ? `${cleanDir}/` : '';
+    const folderSet = new Set();
+    const fileItems = [];
+
+    if (this.folders) {
+      for (const rawFolder of this.folders) {
+        const f = String(rawFolder || '').replace(/^\/+|\/+$/g, '');
+        if (!f || this._isPathExcluded(f)) continue;
+        if (cleanDir && !f.startsWith(prefix)) continue;
+        const rest = cleanDir ? f.slice(prefix.length) : f;
+        if (!rest) continue;
+        const slashIdx = rest.indexOf('/');
+        const seg = slashIdx === -1 ? rest : rest.slice(0, slashIdx);
+        const fullFolder = prefix + seg;
+        if (seg && !this._isPathExcluded(fullFolder)) {
+          folderSet.add(fullFolder);
+        }
+      }
+    }
+
+    for (const filePath of this._orderedFileNames()) {
+      if (!filePath || this._isPathExcluded(filePath)) continue;
+      if (cleanDir && !filePath.startsWith(prefix)) continue;
+      const rest = cleanDir ? filePath.slice(prefix.length) : filePath;
+      if (!rest) continue;
+      const slashIdx = rest.indexOf('/');
+      if (slashIdx === -1) {
+        fileItems.push({
+          type: 'file',
+          name: rest,
+          path: filePath
+        });
+      } else {
+        const seg = rest.slice(0, slashIdx);
+        const fullFolder = prefix + seg;
+        if (seg && !this._isPathExcluded(fullFolder)) {
+          folderSet.add(fullFolder);
+        }
+      }
+    }
+
+    const folderItems = (Array.from(folderSet) as string[])
+      .sort((a, b) => a.localeCompare(b))
+      .map((fullPath) => ({
+        type: 'folder',
+        name: fullPath.includes('/') ? fullPath.slice(fullPath.lastIndexOf('/') + 1) : fullPath,
+        path: fullPath
+      }));
+
+    fileItems.sort((a, b) => a.name.localeCompare(b.name));
+    return [...folderItems, ...fileItems];
+  }
+
+  _formatBreadcrumbSymbolIcon(kind) {
+    const k = String(kind || '').toLowerCase();
+    if (k === 'class' || k === 'struct') return 'C';
+    if (k === 'interface' || k === 'trait') return 'I';
+    if (k === 'type' || k === 'enum') return 'T';
+    if (k === 'method' || k === 'function' || k === 'constructor') return 'ƒ';
+    if (k === 'variable' || k === 'constant' || k === 'property' || k === 'field') return 'V';
+    if (k === 'heading') return '#';
+    return '◆';
+  }
+
+  _buildBreadcrumbSymbolItems(filePath, groupId, currentSymbolLabel) {
+    if (!filePath) return { items: [], currentIndex: 0 };
+    const hasExtractor = Boolean(
+      _wbComponents && typeof _wbComponents.extractDocumentSymbols === 'function'
+    );
+    if (!hasExtractor) {
+      this._requestIntellisenseChunk(() => {
+        const st = this._breadcrumbPickerState;
+        if (st && st.kind === 'symbol' && st.filePath === filePath) {
+          const built = this._buildBreadcrumbSymbolItems(
+            filePath,
+            st.groupId,
+            st.currentTargetPath
+          );
+          st.allItems = built.items;
+          this._filterBreadcrumbPickerItems(st.filterQuery || '', built.currentIndex);
+          this._renderBreadcrumbPicker();
+        }
+      });
+      return { items: [], currentIndex: 0 };
+    }
+    const content =
+      this.files && typeof this.files[filePath] === 'string' ? this.files[filePath] : '';
+    const symbols = this._getDocumentSymbols(filePath, content) || [];
+    const grp = this._getGroupById(groupId);
+    let curLine = this.cursorPos && this.cursorPos.lineNumber ? this.cursorPos.lineNumber : 1;
+    if (grp && grp.editor && typeof grp.editor.getPosition === 'function') {
+      try {
+        const pos = grp.editor.getPosition();
+        if (pos && pos.lineNumber) curLine = pos.lineNumber;
+      } catch (_err) {
+        void _err;
+      }
+    }
+    const enclosing =
+      typeof _wbComponents.findEnclosingSymbolAtLine === 'function'
+        ? _wbComponents.findEnclosingSymbolAtLine(symbols, curLine)
+        : null;
+    let currentIndex = 0;
+    let foundCurrent = false;
+    const items = symbols.map((sym, idx) => {
+      const displayName = sym.containerName ? `${sym.containerName}.${sym.name}` : sym.name;
+      const isEnclosing = Boolean(
+        enclosing &&
+        enclosing.name === sym.name &&
+        enclosing.line === sym.line &&
+        (enclosing.containerName || '') === (sym.containerName || '')
+      );
+      const isLabelMatch = !enclosing && currentSymbolLabel && displayName === currentSymbolLabel;
+      const isCurrent = isEnclosing || isLabelMatch;
+      if (isCurrent && !foundCurrent) {
+        currentIndex = idx;
+        foundCurrent = true;
+      }
+      return {
+        type: 'symbol',
+        name: displayName,
+        rawName: sym.name,
+        kind: sym.kind || 'symbol',
+        line: sym.line || 1,
+        column: sym.column || 1,
+        isCurrent
+      };
+    });
+    return { items, currentIndex };
+  }
+
+  _openBreadcrumbPicker(opts) {
+    if (!opts || !this.container) return false;
+    const prev = this._breadcrumbPickerState;
+    if (prev && prev.groupId === opts.groupId && prev.anchorKey === opts.anchorKey) {
+      this._closeBreadcrumbPicker({ restoreFocus: false });
+      return false;
+    }
+    this._closeBreadcrumbPicker({ restoreFocus: false });
+
+    let allItems = [];
+    let initialSelectedIndex = 0;
+    if (opts.kind === 'siblings') {
+      allItems = this._listBreadcrumbSiblings(opts.dirPath).map((item) => ({
+        ...item,
+        isCurrent: item.path === opts.currentTargetPath
+      }));
+      const curIdx = allItems.findIndex((it) => it.isCurrent);
+      initialSelectedIndex = curIdx >= 0 ? curIdx : 0;
+    } else {
+      const built = this._buildBreadcrumbSymbolItems(
+        opts.filePath,
+        opts.groupId,
+        opts.currentTargetPath
+      );
+      allItems = built.items;
+      initialSelectedIndex = built.currentIndex;
+    }
+
+    this._breadcrumbPickerState = {
+      kind: opts.kind,
+      groupId: opts.groupId || 'primary',
+      anchorEl: opts.anchorEl || null,
+      anchorKey: opts.anchorKey || '',
+      initialDir: opts.dirPath || '',
+      currentDir: opts.dirPath || '',
+      currentTargetPath: opts.currentTargetPath || '',
+      filePath: opts.filePath || '',
+      allItems,
+      filteredItems: allItems.slice(),
+      selectedIndex: allItems.length > 0 ? Math.min(initialSelectedIndex, allItems.length - 1) : -1,
+      filterQuery: ''
+    };
+
+    if (opts.anchorEl && typeof opts.anchorEl.setAttribute === 'function') {
+      opts.anchorEl.setAttribute('aria-expanded', 'true');
+    }
+
+    this._renderBreadcrumbPicker();
+    this._attachBreadcrumbPickerOutsideListener();
+
+    const slot = this._getBreadcrumbPickerSlot();
+    const filterInput = slot ? slot.querySelector('.codelab-breadcrumb-picker__filter') : null;
+    if (filterInput && typeof filterInput.focus === 'function') {
+      try {
+        filterInput.focus();
+      } catch (_err) {
+        void _err;
+      }
+    }
+    return true;
+  }
+
+  _getBreadcrumbPickerSlot() {
+    if (!this.container) return null;
+    let slot = this.container.querySelector('#cl-breadcrumb-picker-slot');
+    if (!slot) {
+      const shell = this.container.querySelector('.codelab') || this.container;
+      if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+        slot = document.createElement('div');
+        slot.id = 'cl-breadcrumb-picker-slot';
+        shell.appendChild(slot);
+      }
+    }
+    return slot;
+  }
+
+  _attachBreadcrumbPickerOutsideListener() {
+    this._detachBreadcrumbPickerOutsideListener();
+    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+    const onOutsidePointer = (ev) => {
+      if (!this._breadcrumbPickerState) return;
+      const t = ev && ev.target;
+      if (t && typeof t.closest === 'function') {
+        if (t.closest('.codelab-breadcrumb-picker')) return;
+        if (t.closest('[data-cl-breadcrumb-seg]')) {
+          return;
+        }
+      }
+      this._closeBreadcrumbPicker({ restoreFocus: false });
+    };
+    const onViewportResize = () => {
+      const st = this._breadcrumbPickerState;
+      if (!st) return;
+      const slot = this._getBreadcrumbPickerSlot();
+      const pickerEl = slot ? slot.querySelector('.codelab-breadcrumb-picker') : null;
+      if (pickerEl && st.anchorEl) {
+        this._positionBreadcrumbPicker(pickerEl, st.anchorEl);
+      }
+    };
+    document.addEventListener('mousedown', onOutsidePointer, true);
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('resize', onViewportResize);
+    }
+    this._breadcrumbPickerOutsideCleanup = () => {
+      document.removeEventListener('mousedown', onOutsidePointer, true);
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('resize', onViewportResize);
+      }
+    };
+  }
+
+  _detachBreadcrumbPickerOutsideListener() {
+    if (typeof this._breadcrumbPickerOutsideCleanup === 'function') {
+      try {
+        this._breadcrumbPickerOutsideCleanup();
+      } catch (_err) {
+        void _err;
+      }
+      this._breadcrumbPickerOutsideCleanup = null;
+    }
+  }
+
+  _filterBreadcrumbPickerItems(query, preferredIdx = null) {
+    const st = this._breadcrumbPickerState;
+    if (!st) return;
+    const q = String(query || '');
+    st.filterQuery = q;
+    const needle = q.trim().toLowerCase();
+    if (!needle) {
+      st.filteredItems = st.allItems.slice();
+    } else {
+      st.filteredItems = st.allItems.filter((item) => {
+        const name = String(item.name || '').toLowerCase();
+        const kind = String(item.kind || '').toLowerCase();
+        return name.includes(needle) || (kind && kind.includes(needle));
+      });
+    }
+    if (st.filteredItems.length === 0) {
+      st.selectedIndex = -1;
+    } else if (
+      preferredIdx !== null &&
+      preferredIdx >= 0 &&
+      preferredIdx < st.filteredItems.length
+    ) {
+      st.selectedIndex = preferredIdx;
+    } else {
+      const curIdx = st.filteredItems.findIndex((it) => it.isCurrent);
+      st.selectedIndex = curIdx >= 0 ? curIdx : 0;
+    }
+  }
+
+  _drillBreadcrumbPicker(dirPath) {
+    const st = this._breadcrumbPickerState;
+    if (!st || st.kind !== 'siblings') return;
+    const cleanDir = String(dirPath || '').replace(/^\/+|\/+$/g, '');
+    st.currentDir = cleanDir;
+    st.filterQuery = '';
+    st.allItems = this._listBreadcrumbSiblings(cleanDir).map((item) => ({
+      ...item,
+      isCurrent: item.path === st.currentTargetPath
+    }));
+    const curIdx = st.allItems.findIndex((it) => it.isCurrent);
+    st.filteredItems = st.allItems.slice();
+    st.selectedIndex = st.filteredItems.length > 0 ? (curIdx >= 0 ? curIdx : 0) : -1;
+    this._renderBreadcrumbPicker();
+    const slot = this._getBreadcrumbPickerSlot();
+    const filterInput = slot ? slot.querySelector('.codelab-breadcrumb-picker__filter') : null;
+    if (filterInput) {
+      filterInput.value = '';
+      if (typeof filterInput.focus === 'function') filterInput.focus();
+    }
+  }
+
+  _renderBreadcrumbPicker() {
+    const st = this._breadcrumbPickerState;
+    const slot = this._getBreadcrumbPickerSlot();
+    if (!slot) return;
+    if (!st) {
+      slot.innerHTML = '';
+      return;
+    }
+    const existingPicker = slot.querySelector('.codelab-breadcrumb-picker');
+    const existingInput = existingPicker
+      ? existingPicker.querySelector('.codelab-breadcrumb-picker__filter')
+      : null;
+
+    const listHtml = this._renderBreadcrumbPickerListHtml(st);
+    const navHtml =
+      st.kind === 'siblings' && st.currentDir
+        ? `<div class="codelab-breadcrumb-picker__nav">
+            <button type="button" class="codelab-breadcrumb-picker__back" data-cl-bp-action="up" title="Go to parent folder">← Up</button>
+            <span class="codelab-breadcrumb-picker__dir-label">${escapeHtml(st.currentDir)}</span>
+          </div>`
+        : '';
+
+    if (existingPicker && existingInput) {
+      const existingNav = existingPicker.querySelector('.codelab-breadcrumb-picker__nav');
+      if (existingNav && !navHtml) {
+        existingNav.remove();
+      } else if (!existingNav && navHtml) {
+        const headerEl = existingPicker.querySelector('.codelab-breadcrumb-picker__header');
+        if (headerEl && typeof headerEl.insertAdjacentHTML === 'function') {
+          headerEl.insertAdjacentHTML('afterend', navHtml);
+        }
+      } else if (existingNav && navHtml) {
+        const lbl = existingNav.querySelector('.codelab-breadcrumb-picker__dir-label');
+        if (lbl) lbl.textContent = st.currentDir;
+      }
+      const listEl = existingPicker.querySelector('.codelab-breadcrumb-picker__list');
+      if (listEl) {
+        listEl.innerHTML = listHtml;
+      }
+      const activeId = st.selectedIndex >= 0 ? `cl-bp-opt-${st.selectedIndex}` : '';
+      if (activeId) {
+        existingInput.setAttribute('aria-activedescendant', activeId);
+      } else {
+        existingInput.removeAttribute('aria-activedescendant');
+      }
+      this._scrollBreadcrumbPickerSelectedIntoView(existingPicker);
+      return;
+    }
+
+    const placeholder = st.kind === 'symbol' ? 'Filter symbols...' : 'Filter folders and files...';
+    const ariaLabel = st.kind === 'symbol' ? 'Document symbols' : 'Sibling folders and files';
+    const activeId = st.selectedIndex >= 0 ? `cl-bp-opt-${st.selectedIndex}` : '';
+
+    slot.innerHTML = `
+      <div class="codelab-breadcrumb-picker" data-cl-breadcrumb-picker="${escapeHtml(st.kind)}" data-cl-breadcrumb-picker-group="${escapeHtml(st.groupId)}">
+        <div class="codelab-breadcrumb-picker__header">
+          <input
+            type="text"
+            class="codelab-breadcrumb-picker__filter"
+            value="${escapeHtml(st.filterQuery || '')}"
+            placeholder="${escapeHtml(placeholder)}"
+            aria-label="${escapeHtml(placeholder)}"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded="true"
+            aria-controls="cl-breadcrumb-picker-list"
+            ${activeId ? `aria-activedescendant="${activeId}"` : ''}
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </div>
+        ${navHtml}
+        <div class="codelab-breadcrumb-picker__list" id="cl-breadcrumb-picker-list" role="listbox" aria-label="${escapeHtml(ariaLabel)}">
+          ${listHtml}
+        </div>
+      </div>
+    `;
+
+    const pickerEl = slot.querySelector('.codelab-breadcrumb-picker');
+    const filterEl = slot.querySelector('.codelab-breadcrumb-picker__filter');
+    if (filterEl && typeof filterEl.addEventListener === 'function') {
+      filterEl.addEventListener('input', () => {
+        this._filterBreadcrumbPickerItems(filterEl.value);
+        this._renderBreadcrumbPicker();
+      });
+      filterEl.addEventListener('keydown', (ev) => {
+        this._handleBreadcrumbPickerKeydown(ev);
+      });
+    }
+    if (pickerEl && typeof pickerEl.addEventListener === 'function') {
+      pickerEl.addEventListener('keydown', (ev) => {
+        if (ev.target !== filterEl) {
+          this._handleBreadcrumbPickerKeydown(ev);
+        }
+      });
+    }
+    if (pickerEl && st.anchorEl) {
+      this._positionBreadcrumbPicker(pickerEl, st.anchorEl);
+    }
+    this._scrollBreadcrumbPickerSelectedIntoView(pickerEl);
+  }
+
+  _renderBreadcrumbPickerListHtml(st) {
+    if (!st.filteredItems || st.filteredItems.length === 0) {
+      const emptyMsg =
+        st.kind === 'symbol' ? 'No matching symbols' : 'No matching files or folders';
+      return `<div class="codelab-breadcrumb-picker__empty">${emptyMsg}</div>`;
+    }
+    return st.filteredItems
+      .map((item, idx) => {
+        const isSelected = idx === st.selectedIndex;
+        const classes = [
+          'codelab-breadcrumb-picker__item',
+          isSelected ? 'is-selected' : '',
+          item.isCurrent ? 'is-current' : ''
+        ]
+          .filter(Boolean)
+          .join(' ');
+        if (item.type === 'folder') {
+          return `
+            <button type="button" id="cl-bp-opt-${idx}" role="option" aria-selected="${isSelected ? 'true' : 'false'}" class="${classes}" data-cl-bp-index="${idx}" data-cl-bp-type="folder" data-cl-bp-path="${escapeHtml(item.path)}">
+              <span class="codelab-breadcrumb-picker__icon">${CL_ICONS.folder || '▸'}</span>
+              <span class="codelab-breadcrumb-picker__name">${escapeHtml(item.name)}</span>
+              <span class="codelab-breadcrumb-picker__chevron" aria-hidden="true">›</span>
+            </button>
+          `;
+        }
+        if (item.type === 'file') {
+          return `
+            <button type="button" id="cl-bp-opt-${idx}" role="option" aria-selected="${isSelected ? 'true' : 'false'}" class="${classes}" data-cl-bp-index="${idx}" data-cl-bp-type="file" data-cl-bp-path="${escapeHtml(item.path)}">
+              <span class="codelab-breadcrumb-picker__icon">${CL_ICONS.file || '◦'}</span>
+              <span class="codelab-breadcrumb-picker__name">${escapeHtml(item.name)}</span>
+            </button>
+          `;
+        }
+        const symIcon = this._formatBreadcrumbSymbolIcon(item.kind);
+        return `
+          <button type="button" id="cl-bp-opt-${idx}" role="option" aria-selected="${isSelected ? 'true' : 'false'}" class="${classes}" data-cl-bp-index="${idx}" data-cl-bp-type="symbol" data-cl-bp-line="${item.line}" data-cl-bp-col="${item.column || 1}">
+            <span class="codelab-breadcrumb-picker__icon">${escapeHtml(symIcon)}</span>
+            <span class="codelab-breadcrumb-picker__name">${escapeHtml(item.name)}</span>
+            <span class="codelab-breadcrumb-picker__meta">${escapeHtml(item.kind)} · Ln ${item.line}</span>
+          </button>
+        `;
+      })
+      .join('');
+  }
+
+  _positionBreadcrumbPicker(pickerEl, anchorEl) {
+    if (!pickerEl || !pickerEl.style || !anchorEl) return;
+    const rect =
+      typeof anchorEl.getBoundingClientRect === 'function'
+        ? anchorEl.getBoundingClientRect()
+        : { left: 8, top: 32, bottom: 58, right: 120, width: 112, height: 26 };
+    const vw =
+      typeof window !== 'undefined' &&
+      typeof window.innerWidth === 'number' &&
+      window.innerWidth > 0
+        ? window.innerWidth
+        : 1024;
+    const vh =
+      typeof window !== 'undefined' &&
+      typeof window.innerHeight === 'number' &&
+      window.innerHeight > 0
+        ? window.innerHeight
+        : 768;
+    const margin = 8;
+    const pickerRect =
+      typeof pickerEl.getBoundingClientRect === 'function'
+        ? pickerEl.getBoundingClientRect()
+        : { width: 280, height: 260 };
+    const pickerW = Math.min(
+      pickerRect.width > 0 ? pickerRect.width : 280,
+      Math.max(160, vw - margin * 2)
+    );
+    const desiredLeft = rect.left;
+    const clampedLeft = Math.max(margin, Math.min(desiredLeft, vw - pickerW - margin));
+
+    const spaceBelow = vh - rect.bottom - margin;
+    const spaceAbove = rect.top - margin;
+    const maxDropdownH = 320;
+    let topPx = rect.bottom + 2;
+    let maxH = Math.min(maxDropdownH, Math.max(120, spaceBelow));
+    if (spaceBelow < 160 && spaceAbove > spaceBelow) {
+      maxH = Math.min(maxDropdownH, Math.max(120, spaceAbove));
+      const estH = Math.min(pickerRect.height > 0 ? pickerRect.height : maxH, maxH);
+      topPx = Math.max(margin, rect.top - estH - 2);
+    } else {
+      topPx = Math.max(margin, Math.min(topPx, vh - margin - 80));
+    }
+
+    pickerEl.style.left = `${Math.round(clampedLeft)}px`;
+    pickerEl.style.top = `${Math.round(topPx)}px`;
+    pickerEl.style.maxHeight = `${Math.round(maxH)}px`;
+  }
+
+  _scrollBreadcrumbPickerSelectedIntoView(pickerEl) {
+    if (!pickerEl || !this._breadcrumbPickerState) return;
+    const idx = this._breadcrumbPickerState.selectedIndex;
+    if (idx < 0) return;
+    const item = pickerEl.querySelector(`[data-cl-bp-index="${idx}"]`);
+    if (item && typeof item.scrollIntoView === 'function') {
+      try {
+        item.scrollIntoView({ block: 'nearest' });
+      } catch (_err) {
+        void _err;
+      }
+    }
+  }
+
+  _updateBreadcrumbPickerSelection(nextIdx) {
+    const st = this._breadcrumbPickerState;
+    if (!st || !st.filteredItems || st.filteredItems.length === 0) return;
+    const len = st.filteredItems.length;
+    const clamped = ((nextIdx % len) + len) % len;
+    st.selectedIndex = clamped;
+    const slot = this._getBreadcrumbPickerSlot();
+    const pickerEl = slot ? slot.querySelector('.codelab-breadcrumb-picker') : null;
+    if (!pickerEl) return;
+    const btns = pickerEl.querySelectorAll('.codelab-breadcrumb-picker__item');
+    for (const b of btns) {
+      const bIdx = Number(b.dataset.clBpIndex);
+      const sel = bIdx === clamped;
+      if (b.classList) b.classList.toggle('is-selected', sel);
+      b.setAttribute('aria-selected', sel ? 'true' : 'false');
+    }
+    const filterEl = pickerEl.querySelector('.codelab-breadcrumb-picker__filter');
+    if (filterEl) {
+      filterEl.setAttribute('aria-activedescendant', `cl-bp-opt-${clamped}`);
+    }
+    this._scrollBreadcrumbPickerSelectedIntoView(pickerEl);
+  }
+
+  _activateBreadcrumbPickerItem(idx) {
+    const st = this._breadcrumbPickerState;
+    if (!st || !st.filteredItems || idx < 0 || idx >= st.filteredItems.length) return;
+    const item = st.filteredItems[idx];
+    const groupId = st.groupId || 'primary';
+    if (item.type === 'folder') {
+      this._drillBreadcrumbPicker(item.path);
+      return;
+    }
+    if (item.type === 'file') {
+      this._closeBreadcrumbPicker({ restoreFocus: false });
+      this.openFile(item.path, '', { groupId });
+      this._focusActiveEditorForGroup(groupId);
+      return;
+    }
+    if (item.type === 'symbol') {
+      this._closeBreadcrumbPicker({ restoreFocus: false });
+      this.focusEditorGroup(groupId, { focusEditor: false });
+      this._revealLineColInActiveEditor(item.line || 1, item.column || 1);
+      this._renderBreadcrumbs();
+      return;
+    }
+  }
+
+  _handleBreadcrumbPickerKeydown(e) {
+    const st = this._breadcrumbPickerState;
+    if (!st) return;
+    const len = st.filteredItems ? st.filteredItems.length : 0;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      const groupId = st.groupId || 'primary';
+      this._closeBreadcrumbPicker({ restoreFocus: false });
+      this._focusActiveEditorForGroup(groupId);
+      return;
+    }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (len > 0) {
+        this._updateBreadcrumbPickerSelection(st.selectedIndex < 0 ? 0 : st.selectedIndex + 1);
+      }
+      return;
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (len > 0) {
+        this._updateBreadcrumbPickerSelection(
+          st.selectedIndex <= 0 ? len - 1 : st.selectedIndex - 1
+        );
+      }
+      return;
+    }
+    if (e.key === 'Home') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (len > 0) this._updateBreadcrumbPickerSelection(0);
+      return;
+    }
+    if (e.key === 'End') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (len > 0) this._updateBreadcrumbPickerSelection(len - 1);
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (len > 0 && st.selectedIndex >= 0) {
+        this._activateBreadcrumbPickerItem(st.selectedIndex);
+      }
+      return;
+    }
+    if (
+      e.key === 'ArrowRight' &&
+      st.kind === 'siblings' &&
+      !st.filterQuery &&
+      len > 0 &&
+      st.selectedIndex >= 0
+    ) {
+      const selItem = st.filteredItems[st.selectedIndex];
+      if (selItem && selItem.type === 'folder') {
+        e.preventDefault();
+        e.stopPropagation();
+        this._drillBreadcrumbPicker(selItem.path);
+      }
+      return;
+    }
+    if (
+      (e.key === 'ArrowLeft' || e.key === 'Backspace') &&
+      st.kind === 'siblings' &&
+      !st.filterQuery &&
+      st.currentDir
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      const lastSlash = st.currentDir.lastIndexOf('/');
+      const parentDir = lastSlash >= 0 ? st.currentDir.slice(0, lastSlash) : '';
+      this._drillBreadcrumbPicker(parentDir);
+    }
+  }
+
+  _closeBreadcrumbPicker(opts = null) {
+    const st = this._breadcrumbPickerState;
+    this._detachBreadcrumbPickerOutsideListener();
+    if (st && st.anchorEl && typeof st.anchorEl.setAttribute === 'function') {
+      st.anchorEl.setAttribute('aria-expanded', 'false');
+    }
+    const prevGroupId = st ? st.groupId : null;
+    this._breadcrumbPickerState = null;
+    const slot =
+      this.container && typeof this.container.querySelector === 'function'
+        ? this.container.querySelector('#cl-breadcrumb-picker-slot')
+        : null;
+    if (slot) {
+      slot.innerHTML = '';
+    }
+    if (opts && opts.restoreFocus) {
+      this._focusActiveEditorForGroup(prevGroupId);
+    }
+  }
+
   _renderBreadcrumbs() {
     if (this._breadcrumbsDebounceTimer) {
       clearTimeout(this._breadcrumbsDebounceTimer);
@@ -11148,6 +12005,7 @@ class CodeLabWorkbench {
     const primaryFile = primaryGroup.activeFile;
     const primaryTabs = primaryGroup.openTabs;
     if (
+      !this._isBreadcrumbsEnabled() ||
       !primaryFile ||
       !primaryTabs ||
       primaryTabs.length === 0 ||
@@ -11184,6 +12042,9 @@ class CodeLabWorkbench {
       'Quick Open File',
       'workbench.action.quickOpen'
     );
+    const pickerState = this._breadcrumbPickerState;
+    const openAnchorKey =
+      pickerState && pickerState.groupId === 'primary' ? pickerState.anchorKey : '';
     const renderKey = [
       primaryFile,
       symbol,
@@ -11193,7 +12054,8 @@ class CodeLabWorkbench {
       showFolderSwitcher ? '1' : '0',
       (folderOptions as string[]).join('\x1f'),
       hasSolutions ? '1' : '0',
-      quickOpenTitle
+      quickOpenTitle,
+      openAnchorKey
     ].join('\0');
     if (
       this._lastBreadcrumbsRenderState &&
@@ -11260,22 +12122,25 @@ class CodeLabWorkbench {
       `
       : '';
 
-    let pathHtml = `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--root" data-action="command-palette-files" data-cl-action="command-palette-files" title="${escapeHtml(quickOpenTitle)}">workspace</button>`;
+    let pathHtml = `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--root" data-action="command-palette-files" data-cl-action="command-palette-files" data-cl-breadcrumb-group="primary" title="${escapeHtml(quickOpenTitle)}">workspace</button>`;
 
     if (primaryFile) {
       const segments = primaryFile.split('/');
       for (let i = 0; i < segments.length - 1; i++) {
         const folderPath = segments.slice(0, i + 1).join('/');
+        const isExpanded = openAnchorKey === `folder:${folderPath}`;
         pathHtml += `<span class="codelab-breadcrumbs__sep" aria-hidden="true">›</span>`;
-        pathHtml += `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--folder" data-cl-breadcrumb-folder="${escapeHtml(folderPath)}" data-folder="${escapeHtml(folderPath)}" title="Scope explorer to ${escapeHtml(folderPath)}">${escapeHtml(segments[i])}</button>`;
+        pathHtml += `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--folder" data-cl-breadcrumb-seg="1" data-cl-breadcrumb-folder="${escapeHtml(folderPath)}" data-folder="${escapeHtml(folderPath)}" data-cl-breadcrumb-group="primary" aria-haspopup="listbox" aria-expanded="${isExpanded ? 'true' : 'false'}" title="Show siblings for ${escapeHtml(segments[i])}">${escapeHtml(segments[i])}</button>`;
       }
       const fileName = segments[segments.length - 1];
+      const isFileExpanded = openAnchorKey === `file:${primaryFile}`;
       pathHtml += `<span class="codelab-breadcrumbs__sep" aria-hidden="true">›</span>`;
-      pathHtml += `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--file active" data-cl-breadcrumb-file="${escapeHtml(primaryFile)}" data-file="${escapeHtml(primaryFile)}">${escapeHtml(fileName)}</button>`;
+      pathHtml += `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--file active" data-cl-breadcrumb-seg="1" data-cl-breadcrumb-file="${escapeHtml(primaryFile)}" data-file="${escapeHtml(primaryFile)}" data-cl-breadcrumb-group="primary" aria-haspopup="listbox" aria-expanded="${isFileExpanded ? 'true' : 'false'}" title="Show sibling files">${escapeHtml(fileName)}</button>`;
 
       if (symbol) {
+        const isSymExpanded = openAnchorKey === `symbol:${primaryFile}`;
         pathHtml += `<span class="codelab-breadcrumbs__sep" aria-hidden="true">›</span>`;
-        pathHtml += `<span class="codelab-breadcrumbs__item codelab-breadcrumbs__item--symbol" data-cl-breadcrumb-symbol="${escapeHtml(symbol)}">ƒ ${escapeHtml(symbol)}</span>`;
+        pathHtml += `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--symbol" data-cl-breadcrumb-seg="1" data-cl-breadcrumb-symbol="${escapeHtml(symbol)}" data-cl-breadcrumb-group="primary" aria-haspopup="listbox" aria-expanded="${isSymExpanded ? 'true' : 'false'}" title="Show symbols in ${escapeHtml(fileName)}">ƒ ${escapeHtml(symbol)}</button>`;
       }
     }
 
@@ -14730,6 +15595,7 @@ class CodeLabWorkbench {
   }
 
   closeTab(filename, groupId = null) {
+    this._closeBreadcrumbPicker({ restoreFocus: false });
     if (filename === '__settings__') {
       this.closeSettings();
       return;
@@ -16980,7 +17846,11 @@ class CodeLabWorkbench {
         void err;
       }
     } else if (this.container && typeof this.container.querySelector === 'function') {
-      const targetTa = sqlTa || this.container.querySelector('#cl-fallback-editor');
+      const fallbackSelector =
+        this.activeGroupId === 'secondary' && this._isSplitOpen()
+          ? '#cl-fallback-editor-secondary'
+          : '#cl-fallback-editor';
+      const targetTa = sqlTa || this.container.querySelector(fallbackSelector);
       if (targetTa && typeof targetTa.value === 'string') {
         const lines = targetTa.value.split('\n');
         const clampedIdx = Math.min(Math.max(0, line - 1), Math.max(0, lines.length - 1));
@@ -25949,7 +26819,64 @@ class CodeLabWorkbench {
           }
         }
       }
+      if (
+        e.target &&
+        typeof e.target.closest === 'function' &&
+        e.target.closest('.codelab-breadcrumbs__path')
+      ) {
+        const curBcBtn = e.target.closest('[data-cl-breadcrumb-seg]');
+        if (curBcBtn) {
+          const pathEl = curBcBtn.closest('.codelab-breadcrumbs__path');
+          const segBtns = pathEl
+            ? Array.from(pathEl.querySelectorAll('[data-cl-breadcrumb-seg]'))
+            : [];
+          const idx = segBtns.indexOf(curBcBtn);
+          if (e.key === 'ArrowLeft' && segBtns.length > 0) {
+            e.preventDefault();
+            const prevBtn: any = segBtns[(idx - 1 + segBtns.length) % segBtns.length];
+            if (prevBtn && typeof prevBtn.focus === 'function') prevBtn.focus();
+            return;
+          }
+          if (e.key === 'ArrowRight' && segBtns.length > 0) {
+            e.preventDefault();
+            const nextBtn: any = segBtns[(idx + 1) % segBtns.length];
+            if (nextBtn && typeof nextBtn.focus === 'function') nextBtn.focus();
+            return;
+          }
+          if (e.key === 'Home' && segBtns.length > 0) {
+            e.preventDefault();
+            const firstBtn: any = segBtns[0];
+            if (firstBtn && typeof firstBtn.focus === 'function') firstBtn.focus();
+            return;
+          }
+          if (e.key === 'End' && segBtns.length > 0) {
+            e.preventDefault();
+            const lastBtn: any = segBtns[segBtns.length - 1];
+            if (lastBtn && typeof lastBtn.focus === 'function') lastBtn.focus();
+            return;
+          }
+          if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            this._openBreadcrumbPickerForButton(curBcBtn);
+            return;
+          }
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            const groupId = curBcBtn.dataset.clBreadcrumbGroup || 'primary';
+            this._closeBreadcrumbPicker({ restoreFocus: false });
+            this._focusActiveEditorForGroup(groupId);
+            return;
+          }
+        }
+      }
       if (e.key === 'Escape') {
+        if (this._breadcrumbPickerState) {
+          e.preventDefault();
+          const groupId = this._breadcrumbPickerState.groupId || 'primary';
+          this._closeBreadcrumbPicker({ restoreFocus: false });
+          this._focusActiveEditorForGroup(groupId);
+          return;
+        }
         const previewMorePopover =
           this.container && this.container.querySelector('#cl-preview-more-popover');
         if (previewMorePopover && !previewMorePopover.hidden) {
@@ -26596,22 +27523,54 @@ class CodeLabWorkbench {
         this._renderBreadcrumbs();
       }
 
+      const bpBack = e.target.closest('[data-cl-bp-action="up"]');
+      if (bpBack) {
+        e.stopPropagation();
+        const st = this._breadcrumbPickerState;
+        if (st && st.kind === 'siblings' && st.currentDir) {
+          const lastSlash = st.currentDir.lastIndexOf('/');
+          const parentDir = lastSlash >= 0 ? st.currentDir.slice(0, lastSlash) : '';
+          this._drillBreadcrumbPicker(parentDir);
+        }
+        return;
+      }
+
+      const bpItem = e.target.closest('[data-cl-bp-index]');
+      if (bpItem) {
+        e.stopPropagation();
+        const idx = Number(bpItem.dataset.clBpIndex);
+        if (Number.isFinite(idx)) {
+          this._activateBreadcrumbPickerItem(idx);
+        }
+        return;
+      }
+
+      if (
+        this._breadcrumbPickerState &&
+        !e.target.closest('.codelab-breadcrumb-picker') &&
+        !e.target.closest('[data-cl-breadcrumb-seg]')
+      ) {
+        this._closeBreadcrumbPicker({ restoreFocus: false });
+      }
+
       const bcFolder = e.target.closest('[data-cl-breadcrumb-folder]');
       if (bcFolder) {
-        const folder = bcFolder.dataset.clBreadcrumbFolder;
-        if (folder) {
-          this.collapsedFolders.delete(folder);
-          this.explorerFolder = folder;
-          this._renderFileLists();
-          this._renderBreadcrumbs();
-        }
+        e.stopPropagation();
+        this._openBreadcrumbPickerForButton(bcFolder);
         return;
       }
 
       const bcFile = e.target.closest('[data-cl-breadcrumb-file]');
       if (bcFile) {
-        const fname = bcFile.dataset.clBreadcrumbFile;
-        if (fname) this.openFile(fname);
+        e.stopPropagation();
+        this._openBreadcrumbPickerForButton(bcFile);
+        return;
+      }
+
+      const bcSymbol = e.target.closest('[data-cl-breadcrumb-symbol]');
+      if (bcSymbol) {
+        e.stopPropagation();
+        this._openBreadcrumbPickerForButton(bcSymbol);
         return;
       }
 
@@ -31689,6 +32648,7 @@ class CodeLabWorkbench {
 
   openFile(filename, symbolToFind = '', opts = null) {
     if (!this.files || this.files[filename] === undefined) return;
+    this._closeBreadcrumbPicker({ restoreFocus: false });
     this._dismissActiveInlineDiffs({ skipSync: true });
     const targetGroupId =
       opts && opts.groupId === 'secondary' && this._isSplitOpen()
@@ -38652,6 +39612,30 @@ class CodeLabWorkbench {
       const sbEl = this.container ? this.container.querySelector('#cl-statusbar') : null;
       if (sbEl && sbEl.style) {
         sbEl.style.display = sbVis ? '' : 'none';
+      }
+      if (this.editor && typeof this.editor.layout === 'function') {
+        this.editor.layout();
+      }
+    }
+
+    if (affects('breadcrumbs.enabled')) {
+      const bcEnabled = this._isBreadcrumbsEnabled();
+      if (!bcEnabled) {
+        this._closeBreadcrumbPicker({ restoreFocus: false });
+      }
+      this._lastBreadcrumbsRenderState = null;
+      this._lastSecondaryBreadcrumbsRenderState = null;
+      this._renderBreadcrumbs();
+      if (this._isSplitOpen()) {
+        this._renderSecondaryBreadcrumbs();
+      } else {
+        const secHost = this.container
+          ? this.container.querySelector('#cl-breadcrumbs-secondary')
+          : null;
+        if (secHost && !bcEnabled) {
+          secHost.hidden = true;
+          if (secHost.style) secHost.style.display = 'none';
+        }
       }
       if (this.editor && typeof this.editor.layout === 'function') {
         this.editor.layout();
@@ -48678,6 +49662,7 @@ class CodeLabWorkbench {
 
   destroy() {
     this._destroyed = true;
+    this._closeBreadcrumbPicker({ restoreFocus: false });
     this._disposeSearchWorker();
     if (this._symbolCache) {
       this._symbolCache.clear();
