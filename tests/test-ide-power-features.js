@@ -564,6 +564,208 @@ function makeContainer() {
     }
   });
 
+  await test('workbench parses and applies sanitized URL embed flags (embed, view, theme, hideExplorer, hideTerminal, file)', async () => {
+    const origWindow = global.window;
+    try {
+      global.window = {
+        location: {
+          origin: 'https://code-lab.vedgupta.in',
+          pathname: '/',
+          search:
+            '?demo=js&embed=1&view=editor&theme=light&hideExplorer=1&hideTerminal=1&file=README.md',
+          href: 'https://code-lab.vedgupta.in/?demo=js&embed=1&view=editor&theme=light&hideExplorer=1&hideTerminal=1&file=README.md',
+          hash: ''
+        }
+      };
+
+      const container = makeContainer();
+      const wb = new CodeLab.CodeLabWorkbench(container, {
+        labId: 'embed-url-test',
+        persistState: false,
+        files: {
+          'index.js': 'console.log("hi");',
+          'README.md': '# Hello Embed'
+        },
+        entry: 'index.js'
+      });
+      await wb._bootHydrationPromise;
+
+      assert.equal(wb.embedMode, true);
+      assert.equal(wb.embedView, 'editor');
+      assert.equal(wb.themeOption, 'light');
+      assert.equal(wb.sidebarVisible, false);
+      assert.equal(wb.panelVisible, false);
+      assert.equal(wb.activeFile, 'README.md');
+      assert.equal(wb.showWebPreviewOption, false);
+
+      // Sanitizer rejects invalid allowlist values and path traversal
+      const dirty = wb._parseEmbedUrlParams(
+        '?embed=maybe&view=evil&theme=neon&file=../../etc/passwd&hideExplorer=nope&ctl=1'
+      );
+      assert.equal(dirty.embed, undefined);
+      assert.equal(dirty.view, null);
+      assert.equal(dirty.theme, null);
+      assert.equal(dirty.file, null);
+      assert.equal(dirty.hideExplorer, undefined);
+      assert.equal(dirty.ctl, true);
+
+      // Preview-only view adds codelab--preview-only class and enables showWebPreviewOption
+      wb._applyEmbedState({ view: 'preview' });
+      assert.equal(wb.showWebPreviewOption, true);
+      const rootEl = container.querySelector('.codelab');
+      assert.ok(rootEl && rootEl.classList.contains('codelab--preview-only'));
+    } finally {
+      global.window = origWindow;
+    }
+  });
+
+  await test('workbench.openShareDialog renders two-tab Share & Embed modal with live snippet updates and token stripping', async () => {
+    const origWindow = global.window;
+    const origNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    let copiedText = '';
+    try {
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+          clipboard: {
+            writeText: async (text) => {
+              copiedText = text;
+            }
+          }
+        }
+      });
+      global.window = {
+        location: {
+          origin: 'https://code-lab.vedgupta.in',
+          pathname: '/github/octocat/hello-world',
+          search: '?token=ghp_secret123',
+          href: 'https://code-lab.vedgupta.in/github/octocat/hello-world?token=ghp_secret123',
+          hash: ''
+        }
+      };
+
+      const container = makeContainer();
+      const makeInteractiveEl = (initial = {}) => {
+        const cbs = {};
+        return {
+          ...initial,
+          attrs: {},
+          classList: {
+            classes: new Set(),
+            add(c) {
+              this.classes.add(c);
+            },
+            remove(c) {
+              this.classes.delete(c);
+            },
+            toggle(c, f) {
+              if (f) this.classes.add(c);
+              else this.classes.delete(c);
+            }
+          },
+          setAttribute(k, v) {
+            this.attrs[k] = v;
+          },
+          removeAttribute(k) {
+            delete this.attrs[k];
+          },
+          addEventListener(type, fn) {
+            if (!cbs[type]) cbs[type] = [];
+            cbs[type].push(fn);
+          },
+          dispatchEvent(ev) {
+            for (const fn of cbs[ev.type] || []) fn(ev);
+          },
+          focus() {},
+          select() {}
+        };
+      };
+      const slot = container.querySelector('#cl-modal-slot');
+      const modalControls = {
+        '#cl-embed-view': makeInteractiveEl({ value: 'editor' }),
+        '#cl-embed-theme': makeInteractiveEl({ value: 'dark' }),
+        '#cl-embed-file': makeInteractiveEl({ value: 'index.js' }),
+        '#cl-embed-hide-explorer': makeInteractiveEl({ checked: false }),
+        '#cl-embed-hide-terminal': makeInteractiveEl({ checked: false }),
+        '#cl-embed-ctl': makeInteractiveEl({ checked: false }),
+        '#cl-embed-height': makeInteractiveEl({ value: '500' }),
+        '#cl-embed-snippet': makeInteractiveEl({ value: '', textContent: '' }),
+        '#cl-embed-preview-frame': makeInteractiveEl({ src: '' }),
+        '#cl-embed-open-preview': makeInteractiveEl({ href: '' }),
+        '#cl-embed-copy-status': makeInteractiveEl({ textContent: '' }),
+        '[data-cl-action="copy-embed-code"]': makeInteractiveEl({ textContent: 'Copy Embed Code' })
+      };
+      slot.querySelector = (sel) => modalControls[sel] || null;
+      slot.querySelectorAll = () => [];
+
+      const wb = new CodeLab.CodeLabWorkbench(container, {
+        labId: 'share-embed-modal-test',
+        persistState: false,
+        repo: 'octocat/hello-world',
+        files: {
+          'README.md': '# Hello World',
+          'index.js': 'console.log(1);'
+        },
+        entry: 'index.js'
+      });
+      await wb._bootHydrationPromise;
+
+      const opened = await wb.openShareDialog({ repo: 'octocat/hello-world' });
+      assert.equal(opened, true);
+
+      assert.ok(slot.innerHTML.includes('id="cl-share-tab-link"'));
+      assert.ok(slot.innerHTML.includes('id="cl-share-tab-embed"'));
+      assert.ok(slot.innerHTML.includes('id="cl-share-canonical-input"'));
+      assert.ok(slot.innerHTML.includes('id="cl-share-badge-input"'));
+      assert.ok(
+        !slot.innerHTML.includes('ghp_secret123'),
+        'Generated share/embed URLs must never include auth tokens'
+      );
+
+      // Verify embed snippet updates cleanly when embed options change
+      const viewSel = modalControls['#cl-embed-view'];
+      const themeSel = modalControls['#cl-embed-theme'];
+      const fileSel = modalControls['#cl-embed-file'];
+      const hideExpChk = modalControls['#cl-embed-hide-explorer'];
+      const hideTermChk = modalControls['#cl-embed-hide-terminal'];
+      const ctlChk = modalControls['#cl-embed-ctl'];
+      const heightInp = modalControls['#cl-embed-height'];
+      const snippetArea = modalControls['#cl-embed-snippet'];
+      const previewFrame = modalControls['#cl-embed-preview-frame'];
+      const copyEmbedBtn = modalControls['[data-cl-action="copy-embed-code"]'];
+
+      viewSel.value = 'both';
+      themeSel.value = 'light';
+      fileSel.value = 'README.md';
+      hideExpChk.checked = true;
+      hideTermChk.checked = true;
+      ctlChk.checked = true;
+      heightInp.value = '620';
+      viewSel.dispatchEvent({ type: 'change', target: viewSel });
+
+      const snippet = snippetArea.value;
+      assert.ok(snippet.includes('<iframe '), 'Snippet must be an iframe tag');
+      assert.ok(snippet.includes('embed=1'), 'Snippet src must include embed=1');
+      assert.ok(snippet.includes('view=both'), 'Snippet src must include view=both');
+      assert.ok(snippet.includes('theme=light'), 'Snippet src must include theme=light');
+      assert.ok(snippet.includes('file=README.md'), 'Snippet src must include file=README.md');
+      assert.ok(snippet.includes('hideExplorer=1'), 'Snippet src must include hideExplorer=1');
+      assert.ok(snippet.includes('hideTerminal=1'), 'Snippet src must include hideTerminal=1');
+      assert.ok(snippet.includes('ctl=1'), 'Snippet src must include ctl=1');
+      assert.ok(snippet.includes('height:620px'), 'Snippet style must reflect configured height');
+      assert.ok(previewFrame.src.includes('embed=1'), 'Live preview iframe src should update');
+
+      // Copy Embed Code button copies the snippet
+      copyEmbedBtn.dispatchEvent({ type: 'click', target: copyEmbedBtn });
+      await new Promise((r) => setTimeout(r, 10));
+      assert.equal(copiedText, snippet);
+    } finally {
+      global.window = origWindow;
+      if (origNavDesc) Object.defineProperty(globalThis, 'navigator', origNavDesc);
+      else delete globalThis.navigator;
+    }
+  });
+
   await test('workbench._checkUrlSnapshot renders dismissible role="alert" banner on truncated #codelab= and #snapshot= hashes', async () => {
     const origWindow = global.window;
     try {

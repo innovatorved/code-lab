@@ -1743,7 +1743,19 @@ class CodeLabWorkbench {
     this.title = options.title || this.labId;
     this.summary = options.summary || '';
     this.monacoUrl = options.monacoUrl || MONACO_BASE;
-    this.themeOption = options.theme || 'auto'; // 'dark' | 'light' | 'auto'
+    const urlEmbed = this._parseEmbedUrlParams(
+      typeof window !== 'undefined' && window.location ? window.location.search : ''
+    );
+    this._urlEmbedParams = urlEmbed;
+    this.embedMode = typeof options.embed === 'boolean' ? options.embed : Boolean(urlEmbed.embed);
+    this.embedView = this._normalizeEmbedView(options.view) || urlEmbed.view || null;
+    this.embedHideExplorer =
+      typeof options.hideExplorer === 'boolean' ? options.hideExplorer : urlEmbed.hideExplorer;
+    this.embedHideTerminal =
+      typeof options.hideTerminal === 'boolean' ? options.hideTerminal : urlEmbed.hideTerminal;
+    this.embedFile = this._sanitizeEmbedFilePath(options.file) || urlEmbed.file || null;
+    this.embedTheme = urlEmbed.theme || null;
+    this.themeOption = options.theme || this.embedTheme || 'auto'; // 'dark' | 'light' | 'auto'
     this.previewOrigin = normalizePreviewOrigin(options.previewOrigin);
     this.previewCsp = normalizePreviewCspOption(options.previewCsp);
     this._previewIsolationWarned = false;
@@ -1934,7 +1946,12 @@ class CodeLabWorkbench {
       this.guidedConfig.pyFiles ||
       (!isPureSqlInit && !isPureShInit && this.hasGuidedLab && (options.lang || options.language))
     );
-    this.showWebPreviewOption = Boolean(options.showWebPreview);
+    this.showWebPreviewOption =
+      this.embedView === 'editor'
+        ? false
+        : Boolean(
+            options.showWebPreview || this.embedView === 'preview' || this.embedView === 'both'
+          );
     this._diffManager = null;
     this._compareSelectedFile = null;
     this._paletteFileSelectCallback = null;
@@ -2000,23 +2017,27 @@ class CodeLabWorkbench {
       this.hasGuidedLab && this.mode === 'guided' && this.steps.length > 0
     );
     const desktopSidebarVisible =
-      typeof options.sidebarVisible === 'boolean'
-        ? options.sidebarVisible
-        : typeof this.savedState?.sidebarVisible === 'boolean'
-          ? this.savedState.sidebarVisible
-          : !isInitiallyGuided;
+      typeof this.embedHideExplorer === 'boolean'
+        ? !this.embedHideExplorer
+        : typeof options.sidebarVisible === 'boolean'
+          ? options.sidebarVisible
+          : typeof this.savedState?.sidebarVisible === 'boolean'
+            ? this.savedState.sidebarVisible
+            : !isInitiallyGuided;
     this._desktopSidebarVisible = desktopSidebarVisible;
     this._desktopGuideCollapsed = !isInitiallyGuided;
     this._isNarrowLayout = this._isNarrowViewport();
     this.sidebarVisible = this._isNarrowLayout ? false : desktopSidebarVisible;
     this.panelVisible =
-      typeof options.panelVisible === 'boolean'
-        ? options.panelVisible
-        : typeof options.drawerCollapsed === 'boolean'
-          ? !options.drawerCollapsed
-          : typeof this.savedState?.panelVisible === 'boolean'
-            ? this.savedState.panelVisible
-            : true;
+      typeof this.embedHideTerminal === 'boolean'
+        ? !this.embedHideTerminal
+        : typeof options.panelVisible === 'boolean'
+          ? options.panelVisible
+          : typeof options.drawerCollapsed === 'boolean'
+            ? !options.drawerCollapsed
+            : typeof this.savedState?.panelVisible === 'boolean'
+              ? this.savedState.panelVisible
+              : true;
     this.drawerCollapsed = !this.panelVisible;
     this.panelHeight =
       typeof this.savedState?.panelHeight === 'number' && this.savedState.panelHeight >= 100
@@ -2491,6 +2512,11 @@ class CodeLabWorkbench {
       .catch((err) => {
         this.logger.debug('Boot snapshot/hydration sequence failed.', err);
         return false;
+      })
+      .finally(() => {
+        if (!this._destroyed) {
+          this._applyEmbedState();
+        }
       });
     this._restorePersistedLocalFolder();
     if (
@@ -10382,8 +10408,12 @@ class CodeLabWorkbench {
     }
     const resolvedTheme = this._resolvedTheme();
     if (this.themeOption !== 'auto') {
-      this.container.setAttribute('data-theme', this.themeOption);
-      this.container.classList.add(`codelab-workbench--${this.themeOption}`);
+      if (typeof this.container.setAttribute === 'function') {
+        this.container.setAttribute('data-theme', this.themeOption);
+      }
+      if (this.container.classList && typeof this.container.classList.add === 'function') {
+        this.container.classList.add(`codelab-workbench--${this.themeOption}`);
+      }
     }
     const themeAttr =
       this.themeOption !== 'auto'
@@ -10440,6 +10470,8 @@ class CodeLabWorkbench {
       'codelab',
       'codelab-workbench',
       this.options && this.options.fullbleed ? 'codelab--fullbleed' : '',
+      this.embedMode ? 'codelab--embed' : '',
+      this.embedView === 'preview' ? 'codelab--preview-only' : '',
       this._hostHasExplicitHeight ? 'codelab--sized-host' : '',
       isGuideCollapsed ? 'guide-collapsed' : '',
       isSingleSql ? 'is-sql-single-file' : '',
@@ -28570,7 +28602,7 @@ class CodeLabWorkbench {
         else if (action === 'open-settings') this.openSettings();
         else if (action === 'open-settings-json') this.openWorkspaceSettingsJson();
         else if (action === 'open-stdin') this.switchDrawerTab('stdin');
-        else if (action === 'share-snapshot') this.shareSnapshot();
+        else if (action === 'share-snapshot') this.openShareDialog();
         else if (action === 'run-demo') this.runDemo();
         else if (action === 'run-tests') this.runTests();
         else if (action === 'stop-run') this.stopExecution();
@@ -30578,8 +30610,8 @@ class CodeLabWorkbench {
       },
       {
         id: 'share-snapshot',
-        label: 'CodeLab: Share Snapshot Link',
-        action: () => this.shareSnapshot()
+        label: 'CodeLab: Share & Embed Workspace',
+        action: () => this.openShareDialog()
       },
       {
         id: 'open-stdin',
@@ -37870,12 +37902,355 @@ class CodeLabWorkbench {
     return null;
   }
 
+  _parseEmbedBool(val) {
+    if (val === null || val === undefined) return undefined;
+    const norm = String(val).trim().toLowerCase();
+    if (norm === '1' || norm === 'true') return true;
+    if (norm === '0' || norm === 'false') return false;
+    return undefined;
+  }
+
+  _normalizeEmbedView(val) {
+    if (val === null || val === undefined) return null;
+    const norm = String(val).trim().toLowerCase();
+    if (norm === 'editor' || norm === 'preview' || norm === 'both') return norm;
+    return null;
+  }
+
+  _normalizeEmbedTheme(val) {
+    if (val === null || val === undefined) return null;
+    const norm = String(val).trim().toLowerCase();
+    if (norm === 'dark' || norm === 'light' || norm === 'high-contrast' || norm === 'auto') {
+      return norm;
+    }
+    return null;
+  }
+
+  _sanitizeEmbedFilePath(val) {
+    if (typeof val !== 'string') return null;
+    const trimmed = val.trim().replace(/^(\.\/|\/)+/, '');
+    if (!trimmed || trimmed.length > 512) return null;
+    if (/[\x00-\x1f\x7f<>"'\\]/.test(trimmed)) return null;
+    const parts = trimmed.split('/');
+    if (parts.some((p) => p === '..' || p === '.')) return null;
+    return trimmed;
+  }
+
+  _sanitizeEmbedHeight(val) {
+    const num = Number.parseInt(String(val ?? '').replace(/[^0-9]/g, ''), 10);
+    if (!Number.isFinite(num) || num <= 0) return 500;
+    return Math.max(200, Math.min(2000, num));
+  }
+
+  _parseEmbedUrlParams(search = '') {
+    const result: any = {
+      embed: undefined,
+      file: null,
+      view: null,
+      theme: null,
+      hideExplorer: undefined,
+      hideTerminal: undefined,
+      ctl: undefined
+    };
+    if (!search || typeof search !== 'string') return result;
+    try {
+      const params = new URLSearchParams(search);
+      result.embed = this._parseEmbedBool(params.get('embed'));
+      result.file = this._sanitizeEmbedFilePath(params.get('file'));
+      result.view = this._normalizeEmbedView(params.get('view'));
+      result.theme = this._normalizeEmbedTheme(params.get('theme'));
+      result.hideExplorer = this._parseEmbedBool(params.get('hideExplorer'));
+      result.hideTerminal = this._parseEmbedBool(params.get('hideTerminal'));
+      result.ctl = this._parseEmbedBool(params.get('ctl'));
+    } catch (err) {
+      this.logger.debug('URL embed parameter parse skipped.', err);
+    }
+    return result;
+  }
+
+  _applyEmbedState(override: any = null) {
+    if (this._destroyed) return;
+    const cfg = override && typeof override === 'object' ? override : {};
+    const targetTheme = this._normalizeEmbedTheme(
+      cfg.theme !== undefined ? cfg.theme : this.embedTheme
+    );
+    const targetHideExplorer =
+      typeof cfg.hideExplorer === 'boolean' ? cfg.hideExplorer : this.embedHideExplorer;
+    const targetHideTerminal =
+      typeof cfg.hideTerminal === 'boolean' ? cfg.hideTerminal : this.embedHideTerminal;
+    const targetFile =
+      cfg.file !== undefined ? this._sanitizeEmbedFilePath(cfg.file) : this.embedFile;
+    const targetView = cfg.view !== undefined ? this._normalizeEmbedView(cfg.view) : this.embedView;
+
+    const rootEl =
+      this.container && typeof this.container.querySelector === 'function'
+        ? this.container.querySelector('.codelab')
+        : null;
+    if (rootEl && this.embedMode) {
+      if (rootEl.classList) rootEl.classList.add('codelab--embed');
+      if (typeof rootEl.setAttribute === 'function') rootEl.setAttribute('data-embed-mode', '1');
+    }
+
+    if (targetTheme && targetTheme !== this.themeOption && typeof this.setTheme === 'function') {
+      this.setTheme(targetTheme);
+    }
+
+    if (typeof targetHideExplorer === 'boolean') {
+      const wantVisible = !targetHideExplorer;
+      if (
+        Boolean(this.sidebarVisible) !== wantVisible &&
+        typeof this.toggleSidebar === 'function'
+      ) {
+        this.toggleSidebar();
+      }
+    }
+
+    if (typeof targetHideTerminal === 'boolean') {
+      const wantVisible = !targetHideTerminal;
+      if (Boolean(this.panelVisible) !== wantVisible) {
+        if (!wantVisible) {
+          if (this.drawerTab === 'terminal' && typeof this.toggleTerminal === 'function') {
+            this.toggleTerminal();
+          } else if (typeof this.setPanelVisible === 'function') {
+            this.setPanelVisible(false);
+          }
+        } else if (typeof this.toggleTerminal === 'function') {
+          this.toggleTerminal();
+        }
+      }
+    }
+
+    if (targetFile && this.files && typeof this.openFile === 'function') {
+      let matchedFile = null;
+      if (Object.hasOwn(this.files, targetFile)) {
+        matchedFile = targetFile;
+      } else {
+        const lower = targetFile.toLowerCase();
+        matchedFile = Object.keys(this.files).find((k) => k.toLowerCase() === lower) || null;
+      }
+      if (matchedFile) {
+        this.openFile(matchedFile);
+      }
+    }
+
+    if (targetView) {
+      if (rootEl && typeof rootEl.setAttribute === 'function') {
+        rootEl.setAttribute('data-embed-view', targetView);
+      }
+      if (targetView === 'editor') {
+        this.showWebPreviewOption = false;
+        if (rootEl && rootEl.classList) rootEl.classList.remove('codelab--preview-only');
+        const ws =
+          this.container && typeof this.container.querySelector === 'function'
+            ? this.container.querySelector('.codelab-workspace')
+            : null;
+        if (ws && ws.classList && ws.classList.contains('has-preview-split')) {
+          this.toggleWebPreview();
+        } else if (this.drawerTab === 'preview') {
+          this.switchDrawerTab('terminal', { ensureVisible: false });
+        }
+      } else if (targetView === 'both' || targetView === 'preview') {
+        this.showWebPreviewOption = true;
+        if (rootEl && rootEl.classList) {
+          rootEl.classList.toggle('codelab--preview-only', targetView === 'preview');
+        }
+        if (this.previewState) {
+          this.previewState.dockMode = 'split';
+        }
+        const ws =
+          this.container && typeof this.container.querySelector === 'function'
+            ? this.container.querySelector('.codelab-workspace')
+            : null;
+        const isSplitOpen = Boolean(
+          ws && ws.classList && ws.classList.contains('has-preview-split')
+        );
+        if (!isSplitOpen) {
+          const existingPort =
+            (this.previewState && this.previewState.port) ||
+            (typeof this._firstListeningPort === 'function' ? this._firstListeningPort() : null);
+          if (existingPort && typeof this._openWebPreview === 'function') {
+            this._openWebPreview(existingPort);
+          } else if (
+            typeof this._hasWebContent === 'function' &&
+            this._hasWebContent() &&
+            typeof this.previewApp === 'function' &&
+            this._isRealBrowserDom()
+          ) {
+            this.previewApp();
+          } else if (typeof this._openWebPreview === 'function') {
+            this._openWebPreview(3000);
+          }
+        }
+      }
+    }
+  }
+
+  _stripSensitiveShareParams(urlObj) {
+    const blocked = [
+      'token',
+      'access_token',
+      'github_token',
+      'gh_token',
+      'auth',
+      'secret',
+      'api_key',
+      'apikey',
+      'key',
+      'password',
+      'session'
+    ];
+    for (const k of blocked) {
+      urlObj.searchParams.delete(k);
+    }
+    return urlObj;
+  }
+
+  _resolveCanonicalShareUrl(explicitUrl = '') {
+    const fallbackOrigin = 'https://code-lab.vedgupta.in';
+    const raw =
+      explicitUrl ||
+      (typeof window !== 'undefined' && window.location && window.location.href
+        ? window.location.href
+        : '');
+    if (!raw) return '';
+    try {
+      const parsed = new URL(raw, fallbackOrigin);
+      this._stripSensitiveShareParams(parsed);
+      parsed.searchParams.delete('embed');
+      parsed.searchParams.delete('ctl');
+      if (/^#?(?:codelab|snapshot)=/.test(parsed.hash || '')) {
+        parsed.hash = '';
+      }
+      return parsed.toString();
+    } catch (_err) {
+      void _err;
+      return '';
+    }
+  }
+
+  _resolveShareRepoSlug(explicitRepo = '') {
+    const candidate =
+      (typeof explicitRepo === 'string' && explicitRepo.trim()) ||
+      (typeof this.repo === 'string' && this.repo.trim()) ||
+      (this.options && typeof this.options.repo === 'string' && this.options.repo.trim()) ||
+      (this.options &&
+        typeof this.options.githubRepo === 'string' &&
+        this.options.githubRepo.trim()) ||
+      '';
+    if (!candidate) return '';
+    const cleaned = candidate
+      .replace(/^https?:\/\/(?:www\.)?github\.com\//i, '')
+      .replace(/\.git$/i, '')
+      .replace(/^\/+|\/+$/g, '');
+    const parts = cleaned.split('/').filter(Boolean);
+    if (parts.length < 2) return '';
+    if (!/^[A-Za-z0-9_.-]+$/.test(parts[0]) || !/^[A-Za-z0-9_.-]+$/.test(parts[1])) return '';
+    return `${parts[0]}/${parts[1]}`;
+  }
+
+  _buildEmbedUrlFromConfig(baseUrl, snapshotUrl, cfg: any = {}) {
+    const fallbackOrigin = 'https://code-lab.vedgupta.in';
+    let targetRaw = baseUrl || snapshotUrl || '';
+    if (!targetRaw) return '';
+    let useHash = '';
+    if (snapshotUrl && (!baseUrl || cfg.preferSnapshot)) {
+      targetRaw = snapshotUrl;
+    }
+    try {
+      const parsed = new URL(targetRaw, fallbackOrigin);
+      this._stripSensitiveShareParams(parsed);
+      if (parsed.hash && /^#(?:codelab|snapshot)=/.test(parsed.hash)) {
+        useHash = parsed.hash;
+      }
+      parsed.searchParams.set('embed', '1');
+      const view = this._normalizeEmbedView(cfg.view);
+      if (view) parsed.searchParams.set('view', view);
+      else parsed.searchParams.delete('view');
+      const theme = this._normalizeEmbedTheme(cfg.theme);
+      if (theme) parsed.searchParams.set('theme', theme);
+      else parsed.searchParams.delete('theme');
+      const file = this._sanitizeEmbedFilePath(cfg.file);
+      if (file) parsed.searchParams.set('file', file);
+      else parsed.searchParams.delete('file');
+      if (cfg.hideExplorer) parsed.searchParams.set('hideExplorer', '1');
+      else parsed.searchParams.delete('hideExplorer');
+      if (cfg.hideTerminal) parsed.searchParams.set('hideTerminal', '1');
+      else parsed.searchParams.delete('hideTerminal');
+      if (cfg.ctl) parsed.searchParams.set('ctl', '1');
+      else parsed.searchParams.delete('ctl');
+      parsed.hash = useHash;
+      return parsed.toString();
+    } catch (_err) {
+      void _err;
+      return '';
+    }
+  }
+
+  _buildEmbedIframeSnippet(embedUrl, heightPx = 500) {
+    const safeHeight = this._sanitizeEmbedHeight(heightPx);
+    if (!embedUrl) return '';
+    const safeSrc = String(embedUrl).replace(/["'<>]/g, '');
+    return `<iframe src="${safeSrc}" style="width:100%;height:${safeHeight}px;border:0;border-radius:8px;overflow:hidden;" title="CodeLab Sandbox" allow="clipboard-read; clipboard-write" loading="lazy"></iframe>`;
+  }
+
+  async openShareDialog(opts: any = {}) {
+    const {
+      compressWorkspaceSnapshot: compressor,
+      warnLength,
+      maxLength
+    } = this._getShareHelpers();
+    let snapshotUrl = '';
+    let snapshotLength = 0;
+    let mode = 'share';
+    if (compressor && typeof window !== 'undefined' && window.location) {
+      try {
+        const payload = {
+          lang: this.lang,
+          activeFile: this.activeFile,
+          files: { ...this.files },
+          stdin: this.customStdin || ''
+        };
+        const token = await compressor(payload);
+        const origin =
+          window.location.origin && window.location.origin !== 'null'
+            ? window.location.origin
+            : 'https://code-lab.vedgupta.in';
+        const pathname = window.location.pathname || '/';
+        const candidate = `${origin}${pathname}#codelab=${token}`;
+        snapshotLength = candidate.length;
+        if (candidate.length > maxLength) {
+          mode = 'too-large';
+          snapshotUrl = '';
+        } else if (candidate.length >= warnLength) {
+          mode = 'length-warning';
+          snapshotUrl = candidate;
+        } else {
+          mode = 'share';
+          snapshotUrl = candidate;
+        }
+      } catch (err) {
+        this.logger.debug('Snapshot generation skipped in Share & Embed dialog.', err);
+      }
+    }
+    return this._openShareSnapshotDialog({
+      mode,
+      url: snapshotUrl || null,
+      length: snapshotLength,
+      warnLength,
+      maxLength,
+      canonicalUrl: opts.canonicalUrl || '',
+      repo: opts.repo || '',
+      initialTab: opts.initialTab === 'embed' ? 'embed' : 'link'
+    });
+  }
+
   _openShareSnapshotDialog(opts: any = {}) {
     const mode = opts.mode || 'clipboard-fallback';
     const url = typeof opts.url === 'string' ? opts.url : '';
     const length = typeof opts.length === 'number' ? opts.length : url.length;
     const warnLength = typeof opts.warnLength === 'number' ? opts.warnLength : 8192;
     const maxLength = typeof opts.maxLength === 'number' ? opts.maxLength : 32768;
+    const initialTab = opts.initialTab === 'embed' ? 'embed' : 'link';
 
     const slot =
       this.container && typeof this.container.querySelector === 'function'
@@ -37903,43 +38278,205 @@ class CodeLabWorkbench {
       root && root.CodeLabZip && typeof root.CodeLabZip.createZip === 'function'
     );
     const exportLabel = hasZip ? 'Export Workspace as ZIP' : 'Export Workspace as JSON';
+    const canonicalUrl = this._resolveCanonicalShareUrl(opts.canonicalUrl || '');
+    const repoSlug = this._resolveShareRepoSlug(opts.repo || '');
+    const origin =
+      typeof window !== 'undefined' &&
+      window.location &&
+      window.location.origin &&
+      window.location.origin !== 'null'
+        ? window.location.origin
+        : 'https://code-lab.vedgupta.in';
+    const badgeUrl = repoSlug ? `${origin}/github/${repoSlug}` : '';
+    const badgeMarkdown = repoSlug
+      ? `[![Open in CodeLab](https://img.shields.io/badge/Open%20in-CodeLab-2f6feb?logo=github)](${badgeUrl})`
+      : '';
 
-    let titleText = 'Share Workspace Snapshot';
-    let descText =
-      'Clipboard access is unavailable in this context. Copy the generated snapshot link below.';
+    const hasCanonicalWorkspaceTarget = Boolean(
+      canonicalUrl &&
+      (/[?&](?:repo|demo|blank|empty|workspace|labId)=/.test(canonicalUrl) ||
+        /\/github\/[^/]+\/[^/]+/i.test(canonicalUrl))
+    );
+    const embedBaseUrl = hasCanonicalWorkspaceTarget ? canonicalUrl : '';
+    const embedSnapshotTooLarge = !embedBaseUrl && mode === 'too-large';
+
+    let titleText = 'Share & Embed Workspace';
+    let descText = 'Share a direct link, workspace snapshot, or interactive iframe embed.';
     let warningText = '';
 
     if (mode === 'too-large') {
       titleText = 'Workspace Too Large for URL Link';
       descText = `This workspace encodes to ${length.toLocaleString()} characters, which exceeds the safe URL limit of ${maxLength.toLocaleString()} characters. Export the workspace as a ZIP archive to share it reliably.`;
     } else if (mode === 'length-warning') {
-      titleText = 'Share Workspace Snapshot';
+      titleText = 'Share & Embed Workspace';
       descText = `Your snapshot link is ${length.toLocaleString()} characters (over the ${warnLength.toLocaleString()}-character recommended budget).`;
       warningText =
         'Long URLs may be truncated by chat apps, emails, or some browsers. For larger projects, export as a ZIP archive instead.';
+    } else if (mode === 'clipboard-fallback') {
+      titleText = 'Share & Embed Workspace';
+      descText =
+        'Clipboard access is unavailable in this context. Copy the generated snapshot link below or configure an embed.';
     }
 
+    const fileKeys = Object.keys(this.files || {}).sort((a, b) => a.localeCompare(b));
+    const defaultEmbedFile =
+      this.activeFile && Object.hasOwn(this.files || {}, this.activeFile)
+        ? this.activeFile
+        : fileKeys[0] || '';
+    const defaultEmbedTheme =
+      this._normalizeEmbedTheme(
+        typeof this._resolvedTheme === 'function' ? this._resolvedTheme() : this.themeOption
+      ) || 'dark';
+    const defaultEmbedView =
+      this.embedView ||
+      (typeof this._hasWebContent === 'function' && this._hasWebContent() ? 'both' : 'editor');
+
+    const initialEmbedConfig = {
+      view: defaultEmbedView,
+      theme: defaultEmbedTheme,
+      file: defaultEmbedFile,
+      hideExplorer: false,
+      hideTerminal: false,
+      ctl: false,
+      height: 500
+    };
+    const initialEmbedUrl = embedSnapshotTooLarge
+      ? ''
+      : this._buildEmbedUrlFromConfig(embedBaseUrl, url, initialEmbedConfig);
+    const initialIframeSnippet = this._buildEmbedIframeSnippet(
+      initialEmbedUrl,
+      initialEmbedConfig.height
+    );
+
+    const fileOptionsHtml = [
+      '<option value="">(Default workspace entry)</option>',
+      ...fileKeys.map(
+        (f) =>
+          `<option value="${escapeHtml(f)}" ${f === defaultEmbedFile ? 'selected' : ''}>${escapeHtml(f)}</option>`
+      )
+    ].join('');
+
     slot.innerHTML = `
-        <dialog class="codelab-dialog" id="share-snapshot-modal" data-cl-modal="share-snapshot" data-cl-backdrop="share-snapshot" data-cl-share-mode="${escapeHtml(mode)}" role="dialog" aria-modal="true" closedby="any" aria-labelledby="cl-share-modal-title" aria-describedby="cl-share-modal-desc" style="max-width:520px;">
+        <dialog class="codelab-dialog" id="share-snapshot-modal" data-cl-modal="share-snapshot" data-cl-backdrop="share-snapshot" data-cl-share-mode="${escapeHtml(mode)}" role="dialog" aria-modal="true" closedby="any" aria-labelledby="cl-share-modal-title" aria-describedby="cl-share-modal-desc" style="max-width:680px;">
           <div class="codelab-modal codelab-share-modal" role="document">
             <div class="codelab-modal__header">
               <h3 id="cl-share-modal-title" class="codelab-modal__title">${escapeHtml(titleText)}</h3>
               ${this._renderModalCloseButton()}
             </div>
+            <div class="codelab-share-modal__tabs" role="tablist" aria-label="Share and Embed modes">
+              <button type="button" role="tab" id="cl-share-tab-link" class="codelab-share-modal__tab ${initialTab === 'link' ? 'is-active' : ''}" data-cl-share-tab="link" aria-selected="${initialTab === 'link' ? 'true' : 'false'}" aria-controls="cl-share-panel-link">Share Link</button>
+              <button type="button" role="tab" id="cl-share-tab-embed" class="codelab-share-modal__tab ${initialTab === 'embed' ? 'is-active' : ''}" data-cl-share-tab="embed" aria-selected="${initialTab === 'embed' ? 'true' : 'false'}" aria-controls="cl-share-panel-embed">Embed</button>
+            </div>
             <div class="codelab-modal__body">
-              <p id="cl-share-modal-desc" class="codelab-share-modal__desc">${escapeHtml(descText)}</p>
-              ${warningText ? `<div class="codelab-share-modal__warning" role="status">${escapeHtml(warningText)}</div>` : ''}
-              ${
-                url
-                  ? `
-                <div class="codelab-share-modal__url-row">
-                  <input type="text" readonly class="codelab-modal-input codelab-share-modal__input" id="cl-share-url-input" aria-label="Shareable snapshot URL" value="${escapeHtml(url)}" />
-                  <button type="button" class="codelab-btn codelab-btn--primary" data-cl-action="copy-share-url">Copy Link</button>
-                </div>
+              <div id="cl-share-panel-link" class="codelab-share-modal__panel" role="tabpanel" aria-labelledby="cl-share-tab-link" ${initialTab === 'link' ? '' : 'hidden'}>
+                <p id="cl-share-modal-desc" class="codelab-share-modal__desc">${escapeHtml(descText)}</p>
+                ${warningText ? `<div class="codelab-share-modal__warning" role="status">${escapeHtml(warningText)}</div>` : ''}
+                ${
+                  hasCanonicalWorkspaceTarget
+                    ? `
+                  <label class="codelab-share-modal__label" for="cl-share-canonical-input">Canonical Workspace URL</label>
+                  <div class="codelab-share-modal__url-row">
+                    <input type="text" readonly class="codelab-modal-input codelab-share-modal__input" id="cl-share-canonical-input" aria-label="Canonical workspace URL" value="${escapeHtml(canonicalUrl)}" />
+                    <button type="button" class="codelab-btn" data-cl-action="copy-canonical-url">Copy URL</button>
+                  </div>
+                `
+                    : ''
+                }
+                ${
+                  url
+                    ? `
+                  <label class="codelab-share-modal__label" for="cl-share-url-input">Workspace Snapshot Link</label>
+                  <div class="codelab-share-modal__url-row">
+                    <input type="text" readonly class="codelab-modal-input codelab-share-modal__input" id="cl-share-url-input" aria-label="Shareable snapshot URL" value="${escapeHtml(url)}" />
+                    <button type="button" class="codelab-btn codelab-btn--primary" data-cl-action="copy-share-url">Copy Link</button>
+                  </div>
+                `
+                    : ''
+                }
+                ${
+                  badgeMarkdown
+                    ? `
+                  <label class="codelab-share-modal__label" for="cl-share-badge-input">GitHub Markdown Badge</label>
+                  <div class="codelab-share-modal__url-row">
+                    <input type="text" readonly class="codelab-modal-input codelab-share-modal__input" id="cl-share-badge-input" aria-label="Open in CodeLab Markdown badge" value="${escapeHtml(badgeMarkdown)}" />
+                    <button type="button" class="codelab-btn" data-cl-action="copy-badge-md">Copy Badge</button>
+                  </div>
+                `
+                    : ''
+                }
                 <div class="codelab-share-modal__status" id="cl-share-copy-status" role="status" aria-live="polite"></div>
-              `
-                  : ''
-              }
+              </div>
+
+              <div id="cl-share-panel-embed" class="codelab-share-modal__panel" role="tabpanel" aria-labelledby="cl-share-tab-embed" ${initialTab === 'embed' ? '' : 'hidden'}>
+                ${
+                  embedSnapshotTooLarge
+                    ? `<div class="codelab-share-modal__warning" role="status">This snapshot exceeds the ${maxLength.toLocaleString()}-character URL limit for iframe embedding. Export as ZIP or host the project on GitHub to embed it.</div>`
+                    : `
+                  <div class="codelab-embed-config__grid">
+                    <label class="codelab-embed-config__field">
+                      <span>View</span>
+                      <select id="cl-embed-view" class="codelab-modal-input" aria-label="Embed view mode">
+                        <option value="both" ${defaultEmbedView === 'both' ? 'selected' : ''}>Editor &amp; Preview</option>
+                        <option value="editor" ${defaultEmbedView === 'editor' ? 'selected' : ''}>Editor Only</option>
+                        <option value="preview" ${defaultEmbedView === 'preview' ? 'selected' : ''}>Preview Only</option>
+                      </select>
+                    </label>
+                    <label class="codelab-embed-config__field">
+                      <span>Theme</span>
+                      <select id="cl-embed-theme" class="codelab-modal-input" aria-label="Embed theme">
+                        <option value="dark" ${defaultEmbedTheme === 'dark' ? 'selected' : ''}>Dark</option>
+                        <option value="light" ${defaultEmbedTheme === 'light' ? 'selected' : ''}>Light</option>
+                        <option value="high-contrast" ${defaultEmbedTheme === 'high-contrast' ? 'selected' : ''}>High Contrast</option>
+                        <option value="auto" ${defaultEmbedTheme === 'auto' ? 'selected' : ''}>Auto</option>
+                      </select>
+                    </label>
+                    <label class="codelab-embed-config__field">
+                      <span>Initial File</span>
+                      <select id="cl-embed-file" class="codelab-modal-input" aria-label="Initial file to open">
+                        ${fileOptionsHtml}
+                      </select>
+                    </label>
+                    <label class="codelab-embed-config__field">
+                      <span>Height (px)</span>
+                      <input type="number" id="cl-embed-height" class="codelab-modal-input" min="200" max="2000" step="10" value="${initialEmbedConfig.height}" aria-label="Embed iframe height in pixels" />
+                    </label>
+                  </div>
+                  <div class="codelab-embed-config__toggles">
+                    <label class="codelab-embed-config__toggle">
+                      <input type="checkbox" id="cl-embed-hide-explorer" />
+                      <span>Hide Explorer</span>
+                    </label>
+                    <label class="codelab-embed-config__toggle">
+                      <input type="checkbox" id="cl-embed-hide-terminal" />
+                      <span>Hide Terminal</span>
+                    </label>
+                    <label class="codelab-embed-config__toggle">
+                      <input type="checkbox" id="cl-embed-ctl" />
+                      <span>Click to Load (ctl=1)</span>
+                    </label>
+                  </div>
+                  ${
+                    !embedBaseUrl && mode === 'length-warning'
+                      ? `<div class="codelab-share-modal__warning" role="status">Embed uses a large snapshot URL (${length.toLocaleString()} chars). Consider hosting on GitHub for a shorter iframe URL.</div>`
+                      : ''
+                  }
+                  <div class="codelab-embed-preview">
+                    <div class="codelab-embed-preview__header">
+                      <span>Live Preview</span>
+                      <a id="cl-embed-open-preview" class="codelab-embed-preview__link" href="${escapeHtml(initialEmbedUrl)}" target="_blank" rel="noopener noreferrer">Open preview &nearr;</a>
+                    </div>
+                    <iframe id="cl-embed-preview-frame" class="codelab-embed-preview__frame" title="CodeLab Embed Preview" src="${escapeHtml(initialEmbedUrl)}" loading="lazy"></iframe>
+                  </div>
+                  <label class="codelab-share-modal__label" for="cl-embed-snippet">Embed HTML Snippet</label>
+                  <textarea id="cl-embed-snippet" readonly rows="3" class="codelab-modal-input codelab-embed-snippet" aria-label="Embed iframe HTML snippet">${escapeHtml(initialIframeSnippet)}</textarea>
+                  <div class="codelab-embed-snippet__row">
+                    <button type="button" class="codelab-btn codelab-btn--primary" data-cl-action="copy-embed-code">Copy Embed Code</button>
+                    <span class="codelab-share-modal__status" id="cl-embed-copy-status" role="status" aria-live="polite"></span>
+                  </div>
+                `
+                }
+              </div>
+
               <div class="codelab-share-modal__actions">
                 ${
                   mode === 'too-large' || mode === 'length-warning'
@@ -37973,51 +38510,182 @@ class CodeLabWorkbench {
       }
     }
 
-    const urlInput =
-      typeof slot.querySelector === 'function' ? slot.querySelector('#cl-share-url-input') : null;
-    const copyBtn =
-      typeof slot.querySelector === 'function'
-        ? slot.querySelector('[data-cl-action="copy-share-url"]')
-        : null;
-    const copyStatus =
-      typeof slot.querySelector === 'function' ? slot.querySelector('#cl-share-copy-status') : null;
-    const exportZipBtn =
-      typeof slot.querySelector === 'function'
-        ? slot.querySelector('[data-cl-action="export-share-zip"]')
-        : null;
+    const copyTextWithFallback = async (text, inputEl, statusEl, toastSuccess) => {
+      if (!text) return false;
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.clipboard &&
+        typeof navigator.clipboard.writeText === 'function'
+      ) {
+        try {
+          await navigator.clipboard.writeText(text);
+          if (statusEl) statusEl.textContent = toastSuccess;
+          this._showToast(toastSuccess, 'success');
+          return true;
+        } catch (clipErr) {
+          void clipErr;
+        }
+      }
+      if (inputEl) {
+        if (typeof inputEl.focus === 'function') inputEl.focus();
+        if (typeof inputEl.select === 'function') inputEl.select();
+      }
+      let copiedViaExec = false;
+      if (typeof document !== 'undefined' && typeof document.execCommand === 'function') {
+        try {
+          copiedViaExec = Boolean(document.execCommand('copy'));
+        } catch (execErr) {
+          void execErr;
+        }
+      }
+      if (statusEl) {
+        statusEl.textContent = copiedViaExec
+          ? toastSuccess
+          : 'Clipboard blocked — press Ctrl/Cmd+C to copy the selected text.';
+      }
+      if (copiedViaExec) this._showToast(toastSuccess, 'success');
+      return copiedViaExec;
+    };
+
+    const q = (sel) => (typeof slot.querySelector === 'function' ? slot.querySelector(sel) : null);
+
+    // Tab switching
+    const linkTabBtn = q('#cl-share-tab-link');
+    const embedTabBtn = q('#cl-share-tab-embed');
+    const linkPanel = q('#cl-share-panel-link');
+    const embedPanel = q('#cl-share-panel-embed');
+    const setActiveTab = (tabName) => {
+      const isEmbed = tabName === 'embed';
+      if (linkTabBtn) {
+        if (linkTabBtn.classList) linkTabBtn.classList.toggle('is-active', !isEmbed);
+        linkTabBtn.setAttribute('aria-selected', !isEmbed ? 'true' : 'false');
+      }
+      if (embedTabBtn) {
+        if (embedTabBtn.classList) embedTabBtn.classList.toggle('is-active', isEmbed);
+        embedTabBtn.setAttribute('aria-selected', isEmbed ? 'true' : 'false');
+      }
+      if (linkPanel) {
+        linkPanel.hidden = isEmbed;
+        if (isEmbed) linkPanel.setAttribute('hidden', '');
+        else linkPanel.removeAttribute('hidden');
+      }
+      if (embedPanel) {
+        embedPanel.hidden = !isEmbed;
+        if (!isEmbed) embedPanel.setAttribute('hidden', '');
+        else embedPanel.removeAttribute('hidden');
+      }
+    };
+    if (linkTabBtn && typeof linkTabBtn.addEventListener === 'function') {
+      linkTabBtn.addEventListener('click', () => setActiveTab('link'));
+    }
+    if (embedTabBtn && typeof embedTabBtn.addEventListener === 'function') {
+      embedTabBtn.addEventListener('click', () => setActiveTab('embed'));
+    }
+
+    const urlInput = q('#cl-share-url-input');
+    const copyBtn = q('[data-cl-action="copy-share-url"]');
+    const copyStatus = q('#cl-share-copy-status');
+    const canonicalInput = q('#cl-share-canonical-input');
+    const copyCanonicalBtn = q('[data-cl-action="copy-canonical-url"]');
+    const badgeInput = q('#cl-share-badge-input');
+    const copyBadgeBtn = q('[data-cl-action="copy-badge-md"]');
+    const exportZipBtn = q('[data-cl-action="export-share-zip"]');
 
     if (copyBtn && typeof copyBtn.addEventListener === 'function' && url) {
-      copyBtn.addEventListener('click', async () => {
-        if (
-          typeof navigator !== 'undefined' &&
-          navigator.clipboard &&
-          typeof navigator.clipboard.writeText === 'function'
-        ) {
-          try {
-            await navigator.clipboard.writeText(url);
-            if (copyStatus) copyStatus.textContent = 'Link copied to clipboard.';
-            this._showToast('Snapshot link copied to clipboard!', 'success');
-            return;
-          } catch (clipErr) {
-            void clipErr;
-          }
+      copyBtn.addEventListener('click', () => {
+        copyTextWithFallback(url, urlInput, copyStatus, 'Snapshot link copied to clipboard!');
+      });
+    }
+    if (
+      copyCanonicalBtn &&
+      typeof copyCanonicalBtn.addEventListener === 'function' &&
+      canonicalUrl
+    ) {
+      copyCanonicalBtn.addEventListener('click', () => {
+        copyTextWithFallback(
+          canonicalUrl,
+          canonicalInput,
+          copyStatus,
+          'Workspace link copied to clipboard!'
+        );
+      });
+    }
+    if (copyBadgeBtn && typeof copyBadgeBtn.addEventListener === 'function' && badgeMarkdown) {
+      copyBadgeBtn.addEventListener('click', () => {
+        copyTextWithFallback(
+          badgeMarkdown,
+          badgeInput,
+          copyStatus,
+          'Markdown badge copied to clipboard!'
+        );
+      });
+    }
+
+    // Embed configurator controls
+    const viewSel = q('#cl-embed-view');
+    const themeSel = q('#cl-embed-theme');
+    const fileSel = q('#cl-embed-file');
+    const heightInp = q('#cl-embed-height');
+    const hideExpChk = q('#cl-embed-hide-explorer');
+    const hideTermChk = q('#cl-embed-hide-terminal');
+    const ctlChk = q('#cl-embed-ctl');
+    const previewFrame = q('#cl-embed-preview-frame');
+    const openPreviewLink = q('#cl-embed-open-preview');
+    const snippetArea = q('#cl-embed-snippet');
+    const copyEmbedBtn = q('[data-cl-action="copy-embed-code"]');
+    const embedCopyStatus = q('#cl-embed-copy-status');
+
+    const updateEmbedOutputs = () => {
+      if (embedSnapshotTooLarge) return;
+      const cfg = {
+        view: viewSel ? viewSel.value : defaultEmbedView,
+        theme: themeSel ? themeSel.value : defaultEmbedTheme,
+        file: fileSel ? fileSel.value : '',
+        hideExplorer: Boolean(hideExpChk && hideExpChk.checked),
+        hideTerminal: Boolean(hideTermChk && hideTermChk.checked),
+        ctl: Boolean(ctlChk && ctlChk.checked),
+        height: this._sanitizeEmbedHeight(heightInp ? heightInp.value : 500)
+      };
+      const nextUrl = this._buildEmbedUrlFromConfig(embedBaseUrl, url, cfg);
+      const nextSnippet = this._buildEmbedIframeSnippet(nextUrl, cfg.height);
+      if (snippetArea) {
+        snippetArea.value = nextSnippet;
+        snippetArea.textContent = nextSnippet;
+      }
+      if (previewFrame && nextUrl) {
+        previewFrame.setAttribute('src', nextUrl);
+        previewFrame.src = nextUrl;
+      }
+      if (openPreviewLink && nextUrl) {
+        openPreviewLink.setAttribute('href', nextUrl);
+      }
+    };
+
+    const embedInputs = [viewSel, themeSel, fileSel, heightInp, hideExpChk, hideTermChk, ctlChk];
+    for (const el of embedInputs) {
+      if (el && typeof el.addEventListener === 'function') {
+        el.addEventListener('change', updateEmbedOutputs);
+        if (el === heightInp) {
+          el.addEventListener('input', updateEmbedOutputs);
         }
-        if (urlInput) {
-          if (typeof urlInput.focus === 'function') urlInput.focus();
-          if (typeof urlInput.select === 'function') urlInput.select();
-        }
-        let copiedViaExec = false;
-        if (typeof document !== 'undefined' && typeof document.execCommand === 'function') {
-          try {
-            copiedViaExec = Boolean(document.execCommand('copy'));
-          } catch (execErr) {
-            void execErr;
-          }
-        }
-        if (copyStatus) {
-          copyStatus.textContent = copiedViaExec
-            ? 'Link copied to clipboard.'
-            : 'Clipboard blocked — press Ctrl/Cmd+C to copy the selected link.';
+      }
+    }
+
+    if (copyEmbedBtn && typeof copyEmbedBtn.addEventListener === 'function') {
+      copyEmbedBtn.addEventListener('click', async () => {
+        const snippetText = (snippetArea && snippetArea.value) || initialIframeSnippet;
+        const ok = await copyTextWithFallback(
+          snippetText,
+          snippetArea,
+          embedCopyStatus,
+          'Embed code copied to clipboard!'
+        );
+        if (ok) {
+          const prevLabel = copyEmbedBtn.textContent;
+          copyEmbedBtn.textContent = 'Copied!';
+          setTimeout(() => {
+            if (copyEmbedBtn) copyEmbedBtn.textContent = prevLabel || 'Copy Embed Code';
+          }, 1600);
         }
       });
     }
@@ -38029,8 +38697,13 @@ class CodeLabWorkbench {
       });
     }
 
-    if (urlInput && typeof urlInput.select === 'function') {
-      urlInput.select();
+    if (initialTab === 'embed' && viewSel && typeof viewSel.focus === 'function') {
+      viewSel.focus();
+    } else if (urlInput) {
+      if (typeof urlInput.focus === 'function') urlInput.focus();
+      if (typeof urlInput.select === 'function') urlInput.select();
+    } else if (exportZipBtn && typeof exportZipBtn.focus === 'function') {
+      exportZipBtn.focus();
     }
 
     return true;
@@ -50186,6 +50859,7 @@ class CodeLabWorkbench {
       };
       this._emitEvent('repo-clone', eventDetail);
       this._emitEvent('repo:cloned', eventDetail);
+      this._applyEmbedState();
       return result;
     } catch (err) {
       if (failedBlobs > 0 && blobAbortError) {
