@@ -2044,6 +2044,287 @@ async function main() {
     }
   );
 
+  await runTest(
+    '[S21] SqliteDatabase DISTINCT deduplicates rows with type-preserving equality and collapses NULLs',
+    () => {
+      const SqliteDb = CodeLabRuntime.createSqliteDatabase(null, () => '/workspace');
+      const db = new SqliteDb(':memory:');
+      db.exec(`
+        CREATE TABLE emps (id INTEGER PRIMARY KEY, name TEXT, dept_id INTEGER, role TEXT);
+        INSERT INTO emps (id, name, dept_id, role) VALUES
+          (1, 'Alice', 10, 'eng'),
+          (2, 'Bob', 10, 'eng'),
+          (3, 'Cara', 20, 'ops'),
+          (4, 'Dan', NULL, 'eng'),
+          (5, 'Eve', NULL, 'eng'),
+          (6, 'Fay', NULL, 'ops');
+      `);
+
+      const distinctDepts = db
+        .query('SELECT DISTINCT dept_id FROM emps ORDER BY dept_id ASC')
+        .all()
+        .map((r) => r.dept_id);
+      assert.deepEqual(
+        distinctDepts,
+        [null, 10, 20],
+        'DISTINCT returns one row per distinct value including a single null'
+      );
+
+      const distinctPairs = db
+        .query('SELECT DISTINCT dept_id, role FROM emps ORDER BY dept_id ASC, role ASC')
+        .all();
+      assert.deepEqual(distinctPairs, [
+        { dept_id: null, role: 'eng' },
+        { dept_id: null, role: 'ops' },
+        { dept_id: 10, role: 'eng' },
+        { dept_id: 20, role: 'ops' }
+      ]);
+
+      // Mixed types: 1 vs '1' and null vs 'null' must remain distinct
+      db.exec('CREATE TABLE mixed (v TEXT);');
+      db.run('INSERT INTO mixed (v) VALUES (?)', [1]);
+      db.run('INSERT INTO mixed (v) VALUES (?)', ['1']);
+      db.run('INSERT INTO mixed (v) VALUES (?)', [1]);
+      db.run('INSERT INTO mixed (v) VALUES (?)', [null]);
+      db.run('INSERT INTO mixed (v) VALUES (?)', [null]);
+      db.run('INSERT INTO mixed (v) VALUES (?)', ['null']);
+      const distinctMixed = db
+        .query('SELECT DISTINCT v FROM mixed ORDER BY v ASC')
+        .all()
+        .map((r) => r.v);
+      assert.deepEqual(
+        distinctMixed,
+        [null, 1, '1', 'null'],
+        'DISTINCT preserves type distinctions between 1/"1" and null/"null"'
+      );
+
+      // DISTINCT with LIMIT
+      const limited = db
+        .query('SELECT DISTINCT dept_id FROM emps ORDER BY dept_id ASC LIMIT 2')
+        .all()
+        .map((r) => r.dept_id);
+      assert.deepEqual(limited, [null, 10], 'DISTINCT runs before ORDER BY and LIMIT');
+    }
+  );
+
+  await runTest(
+    '[S22] SqliteDatabase INNER JOIN and LEFT JOIN exclude NULL keys and never equate NULL with "null"',
+    () => {
+      const SqliteDb = CodeLabRuntime.createSqliteDatabase(null, () => '/workspace');
+      const db = new SqliteDb(':memory:');
+      db.exec(`
+        CREATE TABLE emps (id INTEGER PRIMARY KEY, name TEXT, dept_key TEXT);
+        CREATE TABLE depts (id INTEGER PRIMARY KEY, dept_key TEXT, dept_name TEXT);
+        INSERT INTO emps (id, name, dept_key) VALUES
+          (1, 'Alice', 'eng'),
+          (2, 'Bob', NULL),
+          (3, 'Cara', 'null');
+        INSERT INTO depts (id, dept_key, dept_name) VALUES
+          (10, 'eng', 'Engineering'),
+          (20, NULL, 'OrphanDept'),
+          (30, 'null', 'LiteralNullDept');
+      `);
+
+      const inner = db
+        .query(
+          'SELECT e.name, d.dept_name FROM emps e INNER JOIN depts d ON e.dept_key = d.dept_key ORDER BY e.id ASC'
+        )
+        .all();
+      assert.deepEqual(
+        inner,
+        [
+          { name: 'Alice', dept_name: 'Engineering' },
+          { name: 'Cara', dept_name: 'LiteralNullDept' }
+        ],
+        'INNER JOIN never matches NULL with NULL or NULL with "null"'
+      );
+
+      const left = db
+        .query(
+          'SELECT e.name, d.dept_name FROM emps e LEFT JOIN depts d ON e.dept_key = d.dept_key ORDER BY e.id ASC'
+        )
+        .all();
+      assert.deepEqual(
+        left,
+        [
+          { name: 'Alice', dept_name: 'Engineering' },
+          { name: 'Bob', dept_name: null },
+          { name: 'Cara', dept_name: 'LiteralNullDept' }
+        ],
+        'LEFT JOIN pads unmatched NULL-key row with NULL while matching literal "null"'
+      );
+
+      // Fallback loop path (same-side predicate with NULLs) must also exclude NULL matches
+      db.exec(`
+        CREATE TABLE pairs (id INTEGER PRIMARY KEY, a TEXT, b TEXT);
+        CREATE TABLE tags (id INTEGER PRIMARY KEY, label TEXT);
+        INSERT INTO pairs (id, a, b) VALUES (1, 'x', 'x'), (2, NULL, NULL), (3, NULL, 'null');
+        INSERT INTO tags (id, label) VALUES (1, 't1');
+      `);
+      const fallbackInner = db
+        .query('SELECT p.id, t.label FROM pairs p INNER JOIN tags t ON p.a = p.b')
+        .all();
+      assert.deepEqual(
+        fallbackInner,
+        [{ id: 1, label: 't1' }],
+        'Fallback join loop excludes NULL = NULL and NULL = "null"'
+      );
+      const fallbackLeft = db
+        .query('SELECT p.id, t.label FROM pairs p LEFT JOIN tags t ON p.a = p.b ORDER BY p.id ASC')
+        .all();
+      assert.deepEqual(fallbackLeft, [
+        { id: 1, label: 't1' },
+        { id: 2, label: null },
+        { id: 3, label: null }
+      ]);
+    }
+  );
+
+  await runTest(
+    '[S23] SqliteDatabase ORDER BY supports multi-column, qualified names, aliases, and SQLite NULL/text ordering',
+    () => {
+      const SqliteDb = CodeLabRuntime.createSqliteDatabase(null, () => '/workspace');
+      const db = new SqliteDb(':memory:');
+      db.exec(`
+        CREATE TABLE emps (id INTEGER PRIMARY KEY, name TEXT, dept_id INTEGER, salary INTEGER);
+        INSERT INTO emps (id, name, dept_id, salary) VALUES
+          (1, 'Charlie', 2, 90),
+          (2, 'Alice', 1, 120),
+          (3, 'Bob', 1, 100),
+          (4, 'Dan', 1, NULL),
+          (5, 'Eve', NULL, 200),
+          (6, 'Fay', 2, 150);
+      `);
+
+      // Multi-column ORDER BY with mixed directions and NULLs
+      const multi = db
+        .query('SELECT name, dept_id, salary FROM emps ORDER BY dept_id, salary DESC')
+        .all();
+      assert.deepEqual(
+        multi.map((r) => [r.name, r.dept_id, r.salary]),
+        [
+          ['Eve', null, 200],
+          ['Alice', 1, 120],
+          ['Bob', 1, 100],
+          ['Dan', 1, null],
+          ['Fay', 2, 150],
+          ['Charlie', 2, 90]
+        ],
+        'ORDER BY dept_id ASC (NULL first), salary DESC (NULL last)'
+      );
+
+      // Qualified column name after projection strips table alias
+      const qualified = db
+        .query('SELECT e.name, e.salary FROM emps e ORDER BY e.salary DESC, e.name ASC')
+        .all();
+      assert.deepEqual(
+        qualified.map((r) => [r.name, r.salary]),
+        [
+          ['Eve', 200],
+          ['Fay', 150],
+          ['Alice', 120],
+          ['Bob', 100],
+          ['Charlie', 90],
+          ['Dan', null]
+        ],
+        'ORDER BY e.salary DESC resolves qualified names and puts NULL last in DESC'
+      );
+
+      // Lexicographical text ordering with NULLs
+      const textAsc = db
+        .query('SELECT name FROM emps ORDER BY name ASC')
+        .all()
+        .map((r) => r.name);
+      assert.deepEqual(textAsc, ['Alice', 'Bob', 'Charlie', 'Dan', 'Eve', 'Fay']);
+
+      const textDesc = db
+        .query('SELECT name FROM emps ORDER BY name DESC')
+        .all()
+        .map((r) => r.name);
+      assert.deepEqual(textDesc, ['Fay', 'Eve', 'Dan', 'Charlie', 'Bob', 'Alice']);
+
+      // Output alias in GROUP BY + ORDER BY
+      const byAlias = db
+        .query(
+          'SELECT dept_id, AVG(salary) AS avg_sal FROM emps GROUP BY dept_id ORDER BY avg_sal DESC'
+        )
+        .all();
+      assert.deepEqual(byAlias, [
+        { dept_id: null, avg_sal: 200 },
+        { dept_id: 2, avg_sal: 120 },
+        { dept_id: 1, avg_sal: 110 }
+      ]);
+    }
+  );
+
+  await runTest(
+    '[S24] SqliteDatabase aggregates ignore NULLs, return NULL on empty/all-NULL sets, and compare text without numeric coercion',
+    () => {
+      const SqliteDb = CodeLabRuntime.createSqliteDatabase(null, () => '/workspace');
+      const db = new SqliteDb(':memory:');
+      db.exec(`
+        CREATE TABLE emps (id INTEGER PRIMARY KEY, name TEXT, salary INTEGER);
+        INSERT INTO emps (id, name, salary) VALUES
+          (1, 'Charlie', 100),
+          (2, 'Alice', NULL),
+          (3, 'Bob', 200),
+          (4, NULL, NULL);
+      `);
+
+      const agg = db
+        .query(
+          'SELECT AVG(salary) AS avg_sal, SUM(salary) AS sum_sal, MIN(salary) AS min_sal, MAX(salary) AS max_sal, MIN(name) AS min_name, MAX(name) AS max_name, COUNT(salary) AS cnt_sal, COUNT(*) AS cnt_all FROM emps'
+        )
+        .all();
+      assert.deepEqual(agg, [
+        {
+          avg_sal: 150,
+          sum_sal: 300,
+          min_sal: 100,
+          max_sal: 200,
+          min_name: 'Alice',
+          max_name: 'Charlie',
+          cnt_sal: 2,
+          cnt_all: 4
+        }
+      ]);
+
+      // All-NULL column returns NULL for AVG/SUM/MIN/MAX and ROUND(AVG(...), 2), 0 for COUNT(col)
+      db.exec(`
+        CREATE TABLE all_nulls (id INTEGER PRIMARY KEY, val INTEGER, label TEXT);
+        INSERT INTO all_nulls (id, val, label) VALUES (1, NULL, NULL), (2, NULL, NULL);
+      `);
+      const allNullAgg = db
+        .query(
+          'SELECT AVG(val) AS a, SUM(val) AS s, MIN(val) AS mn, MAX(val) AS mx, MIN(label) AS ml, ROUND(AVG(val), 2) AS ra, COUNT(val) AS cv, COUNT(*) AS ca FROM all_nulls'
+        )
+        .all();
+      assert.deepEqual(allNullAgg, [
+        { a: null, s: null, mn: null, mx: null, ml: null, ra: null, cv: 0, ca: 2 }
+      ]);
+
+      // Empty table returns NULL for AVG/SUM/MIN/MAX and 0 for COUNT
+      db.exec('CREATE TABLE empty_emps (id INTEGER PRIMARY KEY, name TEXT, salary INTEGER);');
+      const emptyAgg = db
+        .query(
+          'SELECT AVG(salary) AS a, SUM(salary) AS s, MIN(salary) AS mn, MAX(salary) AS mx, MIN(name) AS mname, COUNT(salary) AS cs, COUNT(*) AS ca FROM empty_emps'
+        )
+        .all();
+      assert.deepEqual(emptyAgg, [
+        { a: null, s: null, mn: null, mx: null, mname: null, cs: 0, ca: 0 }
+      ]);
+
+      // Mixed-type MIN/MAX follows SQLite storage-class ordering (number < text)
+      db.exec('CREATE TABLE mixed_vals (v TEXT);');
+      db.run('INSERT INTO mixed_vals (v) VALUES (?)', [null]);
+      db.run('INSERT INTO mixed_vals (v) VALUES (?)', [10]);
+      db.run('INSERT INTO mixed_vals (v) VALUES (?)', ['2']);
+      db.run('INSERT INTO mixed_vals (v) VALUES (?)', ['abc']);
+      const mixedAgg = db.query('SELECT MIN(v) AS mn, MAX(v) AS mx FROM mixed_vals').all();
+      assert.deepEqual(mixedAgg, [{ mn: 10, mx: 'abc' }]);
+    }
+  );
+
   console.log('\n' + '─'.repeat(78));
   if (failures.length > 0) {
     console.error(`SQL Playground Suite FAILED: ${passed} passed, ${failures.length} failed`);

@@ -11686,6 +11686,41 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
       return pi === p.length;
     }
 
+    function serializeSqlKey(val) {
+      if (val === null || val === undefined) return 'N';
+      if (typeof val === 'number') {
+        return Number.isNaN(val) ? 'N' : `D:${Object.is(val, -0) ? 0 : val}`;
+      }
+      if (typeof val === 'string') return `S:${val}`;
+      if (typeof val === 'boolean') return `B:${val ? '1' : '0'}`;
+      return `O:${JSON.stringify(val)}`;
+    }
+
+    function sqlSortRank(val) {
+      if (val === null || val === undefined) return 0;
+      if (typeof val === 'number' || typeof val === 'boolean') return 1;
+      if (typeof val === 'string') return 2;
+      return 3;
+    }
+
+    function compareSqlValues(a, b) {
+      const rankA = sqlSortRank(a);
+      const rankB = sqlSortRank(b);
+      if (rankA !== rankB) return rankA - rankB;
+      if (rankA === 0) return 0;
+      if (rankA === 1) {
+        const na = Number(a);
+        const nb = Number(b);
+        return na < nb ? -1 : na > nb ? 1 : 0;
+      }
+      if (rankA === 2) {
+        return a < b ? -1 : a > b ? 1 : 0;
+      }
+      const sa = String(a);
+      const sb = String(b);
+      return sa < sb ? -1 : sa > sb ? 1 : 0;
+    }
+
     return class SqliteDatabase {
       [key: string]: any;
       constructor(filename = ':memory:') {
@@ -12281,18 +12316,32 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
           if (aggCol === '*') return rows.length;
           return rows.filter((r) => r[aggCol] !== null && r[aggCol] !== undefined).length;
         }
+        const values = [];
+        for (const r of rows) {
+          const v = r[aggCol];
+          if (v !== null && v !== undefined) values.push(v);
+        }
+        if (values.length === 0) return null;
         if (fn === 'AVG') {
-          const sum = rows.reduce((acc, r) => acc + (Number(r[aggCol]) || 0), 0);
-          return rows.length > 0 ? sum / rows.length : 0;
+          const sum = values.reduce((acc, v) => acc + (Number(v) || 0), 0);
+          return sum / values.length;
         }
         if (fn === 'SUM') {
-          return rows.reduce((acc, r) => acc + (Number(r[aggCol]) || 0), 0);
+          return values.reduce((acc, v) => acc + (Number(v) || 0), 0);
         }
         if (fn === 'MIN') {
-          return rows.length > 0 ? Math.min(...rows.map((r) => Number(r[aggCol]) || 0)) : null;
+          let best = values[0];
+          for (let i = 1; i < values.length; i++) {
+            if (compareSqlValues(values[i], best) < 0) best = values[i];
+          }
+          return best;
         }
         if (fn === 'MAX') {
-          return rows.length > 0 ? Math.max(...rows.map((r) => Number(r[aggCol]) || 0)) : null;
+          let best = values[0];
+          for (let i = 1; i < values.length; i++) {
+            if (compareSqlValues(values[i], best) > 0) best = values[i];
+          }
+          return best;
         }
         return null;
       }
@@ -12301,7 +12350,9 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         const trimmed = expr.trim();
         const roundMatch = trimmed.match(/^ROUND\s*\(([\s\S]+),\s*(\d+)\s*\)$/i);
         if (roundMatch) {
-          const innerVal = Number(this._evalSelectExpr(roundMatch[1], rows, fallbackRow));
+          const innerRaw = this._evalSelectExpr(roundMatch[1], rows, fallbackRow);
+          if (innerRaw === null || innerRaw === undefined) return null;
+          const innerVal = Number(innerRaw);
           const decimals = Number(roundMatch[2]);
           const factor = Math.pow(10, decimals);
           return Number.isFinite(innerVal) ? Math.round(innerVal * factor) / factor : null;
@@ -12310,7 +12361,9 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
           /^((?:AVG|SUM|COUNT|MIN|MAX)\s*\([^)]+\))\s*([/*+-])\s*([0-9.]+)$/i
         );
         if (arithMatch) {
-          const base = Number(this._evalSelectExpr(arithMatch[1], rows, fallbackRow));
+          const baseRaw = this._evalSelectExpr(arithMatch[1], rows, fallbackRow);
+          if (baseRaw === null || baseRaw === undefined) return null;
+          const base = Number(baseRaw);
           const rhs = Number(arithMatch[3]);
           if (arithMatch[2] === '/') return rhs !== 0 ? base / rhs : null;
           if (arithMatch[2] === '*') return base * rhs;
@@ -12432,7 +12485,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         }
 
         const match = s.match(
-          /^SELECT\s+(?:DISTINCT\s+)?([\s\S]*?)\s+FROM\s+([a-zA-Z0-9_]+)(?:\s+(?:AS\s+)?(?!WHERE\b|JOIN\b|INNER\b|LEFT\b|RIGHT\b|FULL\b|CROSS\b|GROUP\b|ORDER\b|LIMIT\b)([a-zA-Z0-9_]+))?((?:\s+(?:(?:INNER|LEFT(?:\s+OUTER)?)\s+)?JOIN\s+[a-zA-Z0-9_]+(?:\s+(?:AS\s+)?(?!ON\b)[a-zA-Z0-9_]+)?\s+ON\s+[a-zA-Z0-9_.]+\s*=\s*[a-zA-Z0-9_.]+)*)(?:\s+WHERE\s+([\s\S]*?))?(?:\s+GROUP\s+BY\s+([\s\S]*?))?(?:\s+ORDER\s+BY\s+([\s\S]*?))?(?:\s+LIMIT\s+(\d+|\?)(?:\s+OFFSET\s+(\d+|\?))?)?$/i
+          /^SELECT\s+(DISTINCT\s+)?([\s\S]*?)\s+FROM\s+([a-zA-Z0-9_]+)(?:\s+(?:AS\s+)?(?!WHERE\b|JOIN\b|INNER\b|LEFT\b|RIGHT\b|FULL\b|CROSS\b|GROUP\b|ORDER\b|LIMIT\b)([a-zA-Z0-9_]+))?((?:\s+(?:(?:INNER|LEFT(?:\s+OUTER)?)\s+)?JOIN\s+[a-zA-Z0-9_]+(?:\s+(?:AS\s+)?(?!ON\b)[a-zA-Z0-9_]+)?\s+ON\s+[a-zA-Z0-9_.]+\s*=\s*[a-zA-Z0-9_.]+)*)(?:\s+WHERE\s+([\s\S]*?))?(?:\s+GROUP\s+BY\s+([\s\S]*?))?(?:\s+ORDER\s+BY\s+([\s\S]*?))?(?:\s+LIMIT\s+(\d+|\?)(?:\s+OFFSET\s+(\d+|\?))?)?$/i
         );
         if (!match) {
           const noFromMatch = s.match(/^SELECT\s+([\s\S]+)$/i);
@@ -12452,15 +12505,16 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
           }
           return [];
         }
-        const selectColsRaw = match[1].trim();
-        const tableName = match[2].trim();
-        const tableAlias = (match[3] || tableName).trim();
-        const joinsRaw = (match[4] || '').trim();
-        const whereClause = match[5] ? match[5].trim() : null;
-        const groupByClause = match[6] ? match[6].trim() : null;
-        const orderByClause = match[7] ? match[7].trim() : null;
-        const limitRaw = match[8] ? match[8].trim() : null;
-        const offsetRaw = match[9] ? match[9].trim() : null;
+        const isDistinct = Boolean(match[1]);
+        const selectColsRaw = match[2].trim();
+        const tableName = match[3].trim();
+        const tableAlias = (match[4] || tableName).trim();
+        const joinsRaw = (match[5] || '').trim();
+        const whereClause = match[6] ? match[6].trim() : null;
+        const groupByClause = match[7] ? match[7].trim() : null;
+        const orderByClause = match[8] ? match[8].trim() : null;
+        const limitRaw = match[9] ? match[9].trim() : null;
+        const offsetRaw = match[10] ? match[10].trim() : null;
 
         const table = this.tables.get(tableName);
         if (!table) return [];
@@ -12499,6 +12553,9 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
             const pushNullPad = (baseRow) => {
               const nullPad = Object.assign({}, baseRow);
               for (const colDef of joinTbl.columns) {
+                if (!Object.hasOwn(nullPad, colDef.name)) {
+                  nullPad[colDef.name] = null;
+                }
                 nullPad[`${joinTblName}.${colDef.name}`] = null;
                 if (joinAlias !== joinTblName) nullPad[`${joinAlias}.${colDef.name}`] = null;
               }
@@ -12537,7 +12594,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
               const joinIndex = new Map();
               for (const qJr of qualifiedJoinRows) {
                 const jv = Object.hasOwn(qJr, joinKey) ? qJr[joinKey] : undefined;
-                if (jv === undefined) continue;
+                if (jv === null || jv === undefined) continue;
                 const k = String(jv);
                 let bucket = joinIndex.get(k);
                 if (!bucket) {
@@ -12548,7 +12605,8 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
               }
               for (const baseRow of workingRows) {
                 const bv = Object.hasOwn(baseRow, baseKey) ? baseRow[baseKey] : undefined;
-                const matches = bv !== undefined ? joinIndex.get(String(bv)) : undefined;
+                const matches =
+                  bv !== null && bv !== undefined ? joinIndex.get(String(bv)) : undefined;
                 if (matches && matches.length > 0) {
                   for (const qJr of matches) {
                     nextRows.push(Object.assign({}, baseRow, qJr));
@@ -12563,7 +12621,13 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
                 for (const qJr of qualifiedJoinRows) {
                   const lv = Object.hasOwn(baseRow, leftKey) ? baseRow[leftKey] : qJr[leftKey];
                   const rv = Object.hasOwn(qJr, rightKey) ? qJr[rightKey] : baseRow[rightKey];
-                  if (lv !== undefined && rv !== undefined && String(lv) === String(rv)) {
+                  if (
+                    lv !== null &&
+                    lv !== undefined &&
+                    rv !== null &&
+                    rv !== undefined &&
+                    String(lv) === String(rv)
+                  ) {
                     nextRows.push(Object.assign({}, baseRow, qJr));
                     matchedAny = true;
                   }
@@ -12609,7 +12673,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
           }
         }
 
-        let outputRows = [];
+        let outputEntries = [];
         if (groupByClause) {
           const groupCols = groupByClause
             .split(',')
@@ -12619,8 +12683,8 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
           for (const row of filteredRows) {
             const key =
               groupCols.length === 1
-                ? row[groupCols[0]]
-                : JSON.stringify(groupCols.map((gc) => row[gc]));
+                ? serializeSqlKey(row[groupCols[0]])
+                : JSON.stringify(groupCols.map((gc) => serializeSqlKey(row[gc])));
             if (!groups.has(key)) groups.set(key, []);
             groups.get(key).push(row);
           }
@@ -12630,14 +12694,14 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
             for (const col of colSpecs) {
               outRow[col.alias] = this._evalSelectExpr(col.expr, rows, rows[0]);
             }
-            outputRows.push(outRow);
+            outputEntries.push({ outRow, sourceRow: rows[0] });
           }
         } else if (hasAggregate) {
           const outRow = {};
           for (const col of colSpecs) {
             outRow[col.alias] = this._evalSelectExpr(col.expr, filteredRows, filteredRows[0]);
           }
-          outputRows.push(outRow);
+          outputEntries.push({ outRow, sourceRow: filteredRows[0] || null });
         } else {
           for (const row of filteredRows) {
             if (selectColsRaw === '*') {
@@ -12645,29 +12709,97 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
               for (const [k, v] of Object.entries(row)) {
                 if (!k.includes('.')) clean[k] = v;
               }
-              outputRows.push(clean);
+              outputEntries.push({ outRow: clean, sourceRow: row });
             } else {
               const outRow = {};
               for (const col of colSpecs) {
                 outRow[col.alias] = this._evalSelectExpr(col.expr, [row], row);
               }
-              outputRows.push(outRow);
+              outputEntries.push({ outRow, sourceRow: row });
             }
           }
         }
 
+        if (isDistinct) {
+          const seen = new Set();
+          const uniqueEntries = [];
+          for (const entry of outputEntries) {
+            const rowKey = JSON.stringify(
+              Object.keys(entry.outRow).map((k) => serializeSqlKey(entry.outRow[k]))
+            );
+            if (!seen.has(rowKey)) {
+              seen.add(rowKey);
+              uniqueEntries.push(entry);
+            }
+          }
+          outputEntries = uniqueEntries;
+        }
+
         if (orderByClause) {
-          const parts = orderByClause.trim().split(/\s+/);
-          const orderCol = parts[0];
-          const desc = parts[1] && parts[1].toUpperCase() === 'DESC';
-          outputRows.sort((a, b) => {
-            const valA = a[orderCol];
-            const valB = b[orderCol];
-            if (valA === valB) return 0;
-            if (valA === undefined) return 1;
-            if (valB === undefined) return -1;
-            const res = valA > valB ? 1 : -1;
-            return desc ? -res : res;
+          const terms = splitCsvRespectingQuotes(orderByClause)
+            .map((rawTerm) => {
+              let expr = rawTerm.trim();
+              let nullsOrder = null;
+              const nullsMatch = expr.match(/\s+NULLS\s+(FIRST|LAST)$/i);
+              if (nullsMatch) {
+                nullsOrder = nullsMatch[1].toUpperCase();
+                expr = expr.slice(0, nullsMatch.index).trim();
+              }
+              let desc = false;
+              const dirMatch = expr.match(/\s+(ASC|DESC)$/i);
+              if (dirMatch) {
+                desc = dirMatch[1].toUpperCase() === 'DESC';
+                expr = expr.slice(0, dirMatch.index).trim();
+              }
+              const bare =
+                expr.includes('.') && !/[()\s]/.test(expr) ? expr.split('.').pop() : null;
+              const matchingSpec = colSpecs.find(
+                (spec) => spec.expr.toLowerCase() === expr.toLowerCase()
+              );
+              const ordinal = /^\d+$/.test(expr) ? Number(expr) - 1 : -1;
+              return { expr, bare, desc, nullsOrder, matchingSpec, ordinal };
+            })
+            .filter((t) => t.expr);
+
+          const resolveOrderVal = (entry, term) => {
+            if (Object.hasOwn(entry.outRow, term.expr)) return entry.outRow[term.expr];
+            if (entry.sourceRow && Object.hasOwn(entry.sourceRow, term.expr)) {
+              return entry.sourceRow[term.expr];
+            }
+            if (term.matchingSpec && Object.hasOwn(entry.outRow, term.matchingSpec.alias)) {
+              return entry.outRow[term.matchingSpec.alias];
+            }
+            if (term.bare && Object.hasOwn(entry.outRow, term.bare)) {
+              return entry.outRow[term.bare];
+            }
+            if (term.ordinal >= 0) {
+              const vals = Object.values(entry.outRow);
+              if (term.ordinal < vals.length) return vals[term.ordinal];
+            }
+            return null;
+          };
+
+          outputEntries.sort((a, b) => {
+            for (const term of terms) {
+              const valA = resolveOrderVal(a, term);
+              const valB = resolveOrderVal(b, term);
+              const aNull = valA === null || valA === undefined;
+              const bNull = valB === null || valB === undefined;
+              if (aNull && bNull) continue;
+              if (aNull || bNull) {
+                const nullFirst =
+                  term.nullsOrder === 'FIRST'
+                    ? true
+                    : term.nullsOrder === 'LAST'
+                      ? false
+                      : !term.desc;
+                if (aNull) return nullFirst ? -1 : 1;
+                return nullFirst ? 1 : -1;
+              }
+              const cmp = compareSqlValues(valA, valB);
+              if (cmp !== 0) return term.desc ? -cmp : cmp;
+            }
+            return 0;
           });
         }
 
@@ -12679,10 +12811,10 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
                 ? Number(pList.shift() || 0)
                 : Number(offsetRaw)
               : 0;
-          outputRows = outputRows.slice(offsetVal, offsetVal + limitVal);
+          outputEntries = outputEntries.slice(offsetVal, offsetVal + limitVal);
         }
 
-        return outputRows;
+        return outputEntries.map((entry) => entry.outRow);
       }
     };
   }
