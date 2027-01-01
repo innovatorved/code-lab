@@ -2060,6 +2060,8 @@ class CodeLabWorkbench {
     this.lastPlots = [];
     this._selectedPlotIndex = 0;
     this._plotZoomMode = 'fit';
+    this.lastPythonVariables = [];
+    this._pythonVariablesFilter = '';
     this.customStdin = (options && options.stdin) || '';
     this._eventsBound = false;
     // ── Web Preview (M3) state ──
@@ -4290,6 +4292,7 @@ class CodeLabWorkbench {
           ensureLanguageExtension: (lang) => this._ensureLanguageExtension(lang),
           onRequestStdin: (promptText) => this._requestInteractiveTerminalStdin(promptText),
           onPythonFigure: (fig) => this._receivePythonFigure(fig),
+          onPythonVariables: (vars) => this._receivePythonVariables(vars),
           onPythonRunStart: () => this._clearPlots({ render: false }),
           env: {
             PWD: this.cwd || '/workspace',
@@ -5084,7 +5087,8 @@ class CodeLabWorkbench {
       'inspector',
       'observability',
       'sql-results',
-      'plots'
+      'plots',
+      'variables'
     ]);
     if (typeof rawTab === 'string' && valid.has(rawTab)) return rawTab;
     return 'terminal';
@@ -5154,7 +5158,8 @@ class CodeLabWorkbench {
         const candidate = this._normalizeDrawerTabId(String(defTabInsp.effectiveValue));
         if (
           (candidate === 'sql-results' && this.lang !== 'sql') ||
-          (candidate === 'plots' && !this.lastPlots?.length)
+          (candidate === 'plots' && !this.lastPlots?.length) ||
+          (candidate === 'variables' && !this.lastPythonVariables?.length)
         ) {
           this.drawerTab = 'terminal';
         } else {
@@ -8690,6 +8695,12 @@ class CodeLabWorkbench {
         (Array.isArray(this.lastPlots) && this.lastPlots.length > 0) || this.drawerTab === 'plots'
       );
     }
+    if (tabId === 'variables') {
+      return Boolean(
+        (Array.isArray(this.lastPythonVariables) && this.lastPythonVariables.length > 0) ||
+        this.drawerTab === 'variables'
+      );
+    }
     if (tabId === 'problems') return true;
     if (tabId === 'output' || tabId === 'terminal') {
       return !isSingleSql || this.drawerTab === tabId;
@@ -9244,6 +9255,7 @@ class CodeLabWorkbench {
       'output',
       'terminal',
       'plots',
+      'variables',
       'tests',
       'ports',
       'stdin',
@@ -9261,6 +9273,9 @@ class CodeLabWorkbench {
         ? this.portTable.listServers().length
         : 0;
     const networkReqCount = Array.isArray(this.lastHttpTrace) ? this.lastHttpTrace.length : 0;
+    const variablesCount = Array.isArray(this.lastPythonVariables)
+      ? this.lastPythonVariables.length
+      : 0;
     const builtInMeta = {
       'sql-results': { label: 'Query Results', icon: CL_ICONS.database || '', badge: '' },
       problems: {
@@ -9270,6 +9285,11 @@ class CodeLabWorkbench {
       },
       output: { label: 'Output', icon: CL_ICONS.code || '', badge: '' },
       terminal: { label: 'Terminal', icon: CL_ICONS.terminal || '', badge: '' },
+      variables: {
+        label: 'Variables',
+        icon: CL_ICONS.code || '',
+        badge: variablesCount > 0 ? `${variablesCount}` : ''
+      },
       tests: { label: 'Tests', icon: CL_ICONS.check || '', badge: '' },
       ports: {
         label: 'Ports',
@@ -9296,7 +9316,7 @@ class CodeLabWorkbench {
         const visible = this._shouldShowDrawerTabInStrip(tabId);
         if (el.style) {
           el.style.display = visible
-            ? tabId === 'sql-results' || tabId === 'plots'
+            ? tabId === 'sql-results' || tabId === 'plots' || tabId === 'variables'
               ? 'inline-flex'
               : ''
             : 'none';
@@ -10022,6 +10042,11 @@ class CodeLabWorkbench {
                       ${CL_ICONS.activity}
                       <span>Plots</span>
                       <span class="codelab-badge" id="cl-plots-count" style="display:${Array.isArray(this.lastPlots) && this.lastPlots.length > 0 ? 'inline-flex' : 'none'}">${Array.isArray(this.lastPlots) ? this.lastPlots.length : 0}</span>
+                    </button>
+                    <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-drawer-tab-variables" tabindex="${this.drawerTab === 'variables' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'variables'}" aria-controls="cl-drawer-body" class="codelab-drawer__tab ${this.drawerTab === 'variables' ? 'active' : ''}" data-cl-drawertab="variables" title="Python REPL Variables" style="display:${this._shouldShowDrawerTabInStrip('variables') ? 'inline-flex' : 'none'}">
+                      ${CL_ICONS.code}
+                      <span>Variables</span>
+                      <span class="codelab-badge" id="cl-variables-count" style="display:${Array.isArray(this.lastPythonVariables) && this.lastPythonVariables.length > 0 ? 'inline-flex' : 'none'}">${Array.isArray(this.lastPythonVariables) ? this.lastPythonVariables.length : 0}</span>
                     </button>
                     <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-drawer-tab-tests" tabindex="${this.drawerTab === 'tests' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'tests'}" aria-controls="cl-drawer-body" class="codelab-drawer__tab ${this.drawerTab === 'tests' ? 'active' : ''}" data-cl-drawertab="tests" title="Test Suite" style="${this._shouldShowDrawerTabInStrip('tests') ? '' : 'display:none'}">
                       ${CL_ICONS.check}
@@ -14981,6 +15006,44 @@ class CodeLabWorkbench {
               .join('')}</div>`
           : '';
       bodyEl.innerHTML = `<div class="cl-plots-panel" id="cl-plots-panel"><div class="cl-plots-toolbar"><div class="cl-plots-toolbar__meta"><span class="cl-plots-toolbar__title">Figure ${idx + 1} of ${plots.length}${titleSuffix}</span>${dims ? `<span class="cl-plots-toolbar__dims">${escapeHtml(dims)}</span>` : ''}</div><div class="cl-plots-toolbar__actions"><div class="cl-plots-zoom-group" role="group" aria-label="Plot zoom"><button type="button" class="codelab-btn cl-plots-btn ${actual ? '' : 'active'}" data-cl-action="plots-zoom-fit" aria-pressed="${!actual}">Fit</button><button type="button" class="codelab-btn cl-plots-btn ${actual ? 'active' : ''}" data-cl-action="plots-zoom-actual" aria-pressed="${actual}">Actual Size</button></div><button type="button" class="codelab-btn cl-plots-btn" data-cl-action="plots-download" data-plot-index="${idx}">${CL_ICONS.download || ''}<span>Download PNG</span></button><button type="button" class="codelab-btn cl-plots-btn" data-cl-action="plots-save-workspace" data-plot-index="${idx}">${CL_ICONS.newFile || CL_ICONS.file || ''}<span>Save to Workspace</span></button></div></div><div class="cl-plots-main">${thumbs}<div class="cl-plots-stage ${actual ? 'is-actual' : 'is-fit'}" tabindex="0" role="region" aria-label="${escapeHtml(alt)}">${src ? `<img class="cl-plots-img" src="${src}" alt="${escapeHtml(alt)}" />` : '<div class="cl-plots-empty">Figure preview unavailable.</div>'}</div></div></div>`;
+      return;
+    }
+
+    if (this.drawerTab === 'variables') {
+      const vars = Array.isArray(this.lastPythonVariables) ? this.lastPythonVariables : [];
+      const rawFilter =
+        typeof this._pythonVariablesFilter === 'string' ? this._pythonVariablesFilter : '';
+      const needle = rawFilter.trim().toLowerCase();
+      const filtered = needle
+        ? vars.filter(
+            (v) =>
+              String(v.name || '')
+                .toLowerCase()
+                .includes(needle) ||
+              String(v.type || '')
+                .toLowerCase()
+                .includes(needle) ||
+              String(v.value || '')
+                .toLowerCase()
+                .includes(needle)
+          )
+        : vars;
+      const countLabel = needle
+        ? `${filtered.length} of ${vars.length} ${vars.length === 1 ? 'variable' : 'variables'}`
+        : `${vars.length} ${vars.length === 1 ? 'variable' : 'variables'}`;
+      const rowsHtml = filtered
+        .map(
+          (v) =>
+            `<tr><td class="cl-variables-name">${escapeHtml(v.name)}</td><td class="cl-variables-type"><span class="cl-variables-type-badge">${escapeHtml(v.type)}</span></td><td class="cl-variables-shape">${v.shape ? escapeHtml(v.shape) : '<span class="cl-variables-muted">—</span>'}</td><td class="cl-variables-value" title="${escapeHtml(v.value)}">${escapeHtml(v.value)}</td></tr>`
+        )
+        .join('');
+      const contentHtml =
+        vars.length === 0
+          ? '<div class="cl-variables-empty">No active Python variables. Start <code>python3</code> in the terminal and assign variables to inspect live values here.</div>'
+          : filtered.length === 0
+            ? `<div class="cl-variables-empty">No variables match &ldquo;${escapeHtml(rawFilter)}&rdquo;.</div>`
+            : `<div class="cl-variables-table-wrap" tabindex="0" role="region" aria-label="Python REPL variables"><table class="cl-variables-table"><thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Shape / Size</th><th scope="col">Value</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`;
+      bodyEl.innerHTML = `<div class="cl-variables-panel" id="cl-variables-panel"><div class="cl-variables-toolbar"><div class="cl-variables-toolbar__left"><input type="search" id="cl-variables-filter" class="cl-variables-filter" placeholder="Filter variables..." aria-label="Filter Python variables" value="${escapeHtml(rawFilter)}" /><span class="cl-variables-count" id="cl-variables-summary">${escapeHtml(countLabel)}</span></div><div class="cl-variables-toolbar__actions"><button type="button" class="codelab-btn cl-variables-btn" id="cl-variables-clear-btn" data-cl-action="variables-clear" title="Reset Python REPL namespace" ${vars.length === 0 ? 'disabled' : ''}>${CL_ICONS.trash || ''}<span>Clear</span></button></div></div>${contentHtml}</div>`;
       return;
     }
 
@@ -23445,6 +23508,26 @@ class CodeLabWorkbench {
         }
         return;
       }
+      if (t.id === 'cl-variables-filter') {
+        const caretStart = typeof t.selectionStart === 'number' ? t.selectionStart : null;
+        const caretEnd = typeof t.selectionEnd === 'number' ? t.selectionEnd : null;
+        this._pythonVariablesFilter = t.value || '';
+        this._renderDrawerBody();
+        const nextInp = this.container
+          ? this.container.querySelector('#cl-variables-filter')
+          : null;
+        if (nextInp && typeof nextInp.focus === 'function') {
+          nextInp.focus();
+          if (caretStart !== null && typeof nextInp.setSelectionRange === 'function') {
+            try {
+              nextInp.setSelectionRange(caretStart, caretEnd ?? caretStart);
+            } catch (_err) {
+              void _err;
+            }
+          }
+        }
+        return;
+      }
       if (
         t.id === 'cl-scm-commit-input' &&
         typeof t.closest === 'function' &&
@@ -25861,6 +25944,8 @@ class CodeLabWorkbench {
         } else if (action === 'plots-save-workspace') {
           const idx = parseInt(String(actionBtn.dataset.plotIndex ?? this._selectedPlotIndex), 10);
           this._savePlotFigureToWorkspace(Number.isNaN(idx) ? this._selectedPlotIndex : idx);
+        } else if (action === 'variables-clear') {
+          void this._clearPythonVariables({ resetRuntime: true });
         }
         return;
       }
@@ -36336,7 +36421,8 @@ class CodeLabWorkbench {
         'inspector',
         'observability',
         'sql-results',
-        'plots'
+        'plots',
+        'variables'
       ]);
       const normTab = validTabs.has(rawTab) ? rawTab : 'terminal';
       if (changeEvent) {
@@ -44267,6 +44353,63 @@ class CodeLabWorkbench {
       );
     }
     return false;
+  }
+
+  _syncVariablesTabBadge() {
+    const tab = this.container?.querySelector('[data-cl-drawertab="variables"]');
+    if (!tab) return;
+    const count = Array.isArray(this.lastPythonVariables) ? this.lastPythonVariables.length : 0;
+    if (tab.style) {
+      tab.style.display = this._shouldShowDrawerTabInStrip('variables') ? 'inline-flex' : 'none';
+    }
+    const badge = tab.querySelector('#cl-variables-count');
+    if (badge) {
+      badge.textContent = String(count);
+      if (badge.style) badge.style.display = count > 0 ? 'inline-flex' : 'none';
+    }
+    this._syncDrawerOverflowMenu();
+  }
+
+  _receivePythonVariables(rawVars) {
+    if (!Array.isArray(rawVars)) return;
+    const normalized = [];
+    for (const item of rawVars) {
+      if (normalized.length >= 200) break;
+      if (!item || typeof item !== 'object') continue;
+      const name = typeof item.name === 'string' ? item.name : '';
+      if (!name) continue;
+      const type = typeof item.type === 'string' && item.type ? item.type : 'object';
+      let value = typeof item.value === 'string' ? item.value : '<unprintable>';
+      if (value.length > 200) value = value.slice(0, 197) + '...';
+      const shape =
+        typeof item.shape === 'string' && item.shape.length > 0 ? item.shape : undefined;
+      normalized.push(shape !== undefined ? { name, type, shape, value } : { name, type, value });
+    }
+    this.lastPythonVariables = normalized;
+    this._syncVariablesTabBadge();
+    if (this.drawerTab === 'variables') {
+      this._renderDrawerBody();
+    }
+  }
+
+  async _clearPythonVariables(opts: { resetRuntime?: boolean; render?: boolean } = {}) {
+    this.lastPythonVariables = [];
+    this._pythonVariablesFilter = '';
+    if (opts.resetRuntime) {
+      try {
+        if (this.pythonToolchain && typeof this.pythonToolchain.resetReplNamespace === 'function') {
+          await this.pythonToolchain.resetReplNamespace();
+        } else if (typeof this.pythonCompiler === 'function') {
+          await this.pythonCompiler({ repl: true, resetRepl: true, source: '' });
+        }
+      } catch (err) {
+        this.logger.debug('Python REPL namespace reset failed', err);
+      }
+    }
+    this._syncVariablesTabBadge();
+    if (opts.render !== false && this.drawerTab === 'variables') {
+      this._renderDrawerBody();
+    }
   }
 
   _syncPlotsTabBadge() {

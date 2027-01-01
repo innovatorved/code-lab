@@ -134,6 +134,8 @@ export interface PyodideInstanceLike {
 
 export const PYTHON_MAX_FIGURES_PER_RUN = 20;
 export const PYTHON_MAX_FIGURE_BYTES = 8 * 1024 * 1024;
+export const PYTHON_MAX_VARIABLES_SNAPSHOT = 200;
+export const PYTHON_MAX_VARIABLE_REPR_LENGTH = 200;
 
 export interface PythonFigureItem {
   index: number;
@@ -142,6 +144,13 @@ export interface PythonFigureItem {
   width?: number;
   height?: number;
   title?: string;
+}
+
+export interface PythonVariableItem {
+  name: string;
+  type: string;
+  shape?: string;
+  value: string;
 }
 
 export interface PythonSwStdinRequest {
@@ -168,12 +177,14 @@ export interface PythonExecuteRequest {
   vfs?: PythonVfsLike;
   cwd?: string;
   repl?: boolean;
+  resetRepl?: boolean;
   stdin?: string;
   testFilter?: string | string[];
   signal?: AbortSignal;
   onStdout?: (msg: string) => void;
   onStderr?: (msg: string) => void;
   onFigure?: (figure: PythonFigureItem) => void;
+  onVariables?: (variables: PythonVariableItem[]) => void;
   onRequestStdin?: (
     prompt: string
   ) => string | null | undefined | Promise<string | null | undefined>;
@@ -334,251 +345,111 @@ export const PYTHON_TOOLCHAIN_PRESETS = {
  * Built-in Python modules seeded into `/usr/lib/python` inside the VirtualFS.
  */
 export const BUILTIN_PYTHON_MODULES: Record<string, string> = {
-  '/usr/lib/python/codelab_dsa.py': `# CodeLab <codelab_dsa.py> - Data Structures & Algorithms Utilities
-from typing import Optional, List, Any
-
-class ListNode:
-    def __init__(self, val: int = 0, next: Optional['ListNode'] = None):
-        self.val = val
-        self.next = next
-
-    def __repr__(self):
-        vals = []
-        curr = self
-        while curr and len(vals) < 50:
-            vals.append(str(curr.val))
-            curr = curr.next
-        if curr:
-            vals.append("...")
-        return "[" + " -> ".join(vals) + "]"
-
-class TreeNode:
-    def __init__(self, val: int = 0, left: Optional['TreeNode'] = None, right: Optional['TreeNode'] = None):
-        self.val = val
-        self.left = left
-        self.right = right
-
-    def __repr__(self):
-        return f"TreeNode({self.val})"
-
-def build_linked_list(vals: List[int]) -> Optional[ListNode]:
-    if not vals:
-        return None
-    dummy = ListNode(0)
-    tail = dummy
-    for v in vals:
-        tail.next = ListNode(v)
-        tail = tail.next
-    return dummy.next
-
-def linked_list_to_list(head: Optional[ListNode]) -> List[int]:
-    out = []
-    curr = head
-    while curr is not None:
-        out.append(curr.val)
-        curr = curr.next
-    return out
-
-def build_binary_tree(vals: List[Optional[int]]) -> Optional[TreeNode]:
-    if not vals or vals[0] is None:
-        return None
-    root = TreeNode(vals[0])
-    queue = [root]
-    i = 1
-    while queue and i < len(vals):
-        curr = queue.pop(0)
-        if i < len(vals) and vals[i] is not None:
-            curr.left = TreeNode(vals[i])
-            queue.append(curr.left)
-        i += 1
-        if i < len(vals) and vals[i] is not None:
-            curr.right = TreeNode(vals[i])
-            queue.append(curr.right)
-        i += 1
-    return root
-
-def binary_tree_to_list(root: Optional[TreeNode]) -> List[Optional[int]]:
-    if not root:
-        return []
-    out = []
-    queue = [root]
-    while queue:
-        curr = queue.pop(0)
-        if curr is not None:
-            out.append(curr.val)
-            queue.append(curr.left)
-            queue.append(curr.right)
-        else:
-            out.append(None)
-    while out and out[-1] is None:
-        out.pop()
-    return out
-
+  '/usr/lib/python/codelab_dsa.py': `# CodeLab <codelab_dsa.py>
 import heapq
-
+from typing import Optional,List,Any
+class ListNode:
+ def __init__(self,val:int=0,next:Optional['ListNode']=None):self.val=val;self.next=next
+ def __repr__(self):
+  vals=[];curr=self
+  while curr and len(vals)<50:vals.append(str(curr.val));curr=curr.next
+  if curr:vals.append("...")
+  return "["+" -> ".join(vals)+"]"
+class TreeNode:
+ def __init__(self,val:int=0,left:Optional['TreeNode']=None,right:Optional['TreeNode']=None):self.val=val;self.left=left;self.right=right
+ def __repr__(self):return f"TreeNode({self.val})"
+def build_linked_list(vals:List[int])->Optional[ListNode]:
+ if not vals:return None
+ dummy=ListNode(0);tail=dummy
+ for v in vals:tail.next=ListNode(v);tail=tail.next
+ return dummy.next
+def linked_list_to_list(head:Optional[ListNode])->List[int]:
+ out=[];curr=head
+ while curr is not None:out.append(curr.val);curr=curr.next
+ return out
+def build_binary_tree(vals:List[Optional[int]])->Optional[TreeNode]:
+ if not vals or vals[0] is None:return None
+ root=TreeNode(vals[0]);queue=[root];i=1
+ while queue and i<len(vals):
+  curr=queue.pop(0)
+  if i<len(vals) and vals[i] is not None:curr.left=TreeNode(vals[i]);queue.append(curr.left)
+  i+=1
+  if i<len(vals) and vals[i] is not None:curr.right=TreeNode(vals[i]);queue.append(curr.right)
+  i+=1
+ return root
+def binary_tree_to_list(root:Optional[TreeNode])->List[Optional[int]]:
+ if not root:return []
+ out=[];queue=[root]
+ while queue:
+  curr=queue.pop(0)
+  if curr is not None:out.append(curr.val);queue.append(curr.left);queue.append(curr.right)
+  else:out.append(None)
+ while out and out[-1] is None:out.pop()
+ return out
 class MinHeap:
-    def __init__(self, items: Optional[List[Any]] = None):
-        self._data = list(items) if items else []
-        heapq.heapify(self._data)
-
-    def push(self, val: Any):
-        heapq.heappush(self._data, val)
-
-    def pop(self) -> Any:
-        return heapq.heappop(self._data)
-
-    def peek(self) -> Optional[Any]:
-        return self._data[0] if self._data else None
-
-    def __len__(self) -> int:
-        return len(self._data)
-
+ def __init__(self,items:Optional[List[Any]]=None):self._data=list(items) if items else [];heapq.heapify(self._data)
+ def push(self,val:Any):heapq.heappush(self._data,val)
+ def pop(self)->Any:return heapq.heappop(self._data)
+ def peek(self)->Optional[Any]:return self._data[0] if self._data else None
+ def __len__(self)->int:return len(self._data)
 class MaxHeap:
-    def __init__(self, items: Optional[List[Any]] = None):
-        self._data = [-x for x in items] if items else []
-        heapq.heapify(self._data)
-
-    def push(self, val: Any):
-        heapq.heappush(self._data, -val)
-
-    def pop(self) -> Any:
-        return -heapq.heappop(self._data)
-
-    def peek(self) -> Optional[Any]:
-        return -self._data[0] if self._data else None
-
-    def __len__(self) -> int:
-        return len(self._data)
+ def __init__(self,items:Optional[List[Any]]=None):self._data=[-x for x in items] if items else [];heapq.heapify(self._data)
+ def push(self,val:Any):heapq.heappush(self._data,-val)
+ def pop(self)->Any:return -heapq.heappop(self._data)
+ def peek(self)->Optional[Any]:return -self._data[0] if self._data else None
+ def __len__(self)->int:return len(self._data)
 `,
 
-  '/usr/lib/python/codelab_test.py': `# CodeLab <codelab_test.py> - Structured Test Harness
-import json
-import time
-import sys
-import traceback
-from typing import Any, Callable
-
-_SUITE_NAME = "Default Test Suite"
-_PASSED_COUNT = 0
-_FAILED_COUNT = 0
-_TOTAL_COUNT = 0
-_TEST_FILTER = None
-
-def _set_test_filter(flt) -> None:
-    global _TEST_FILTER
-    if flt is None:
-        _TEST_FILTER = None
-    elif isinstance(flt, str):
-        tokens = [flt.strip().lower()] if flt.strip() else []
-        _TEST_FILTER = tokens or None
-    elif isinstance(flt, (list, tuple, set)):
-        tokens = [str(x).strip().lower() for x in flt if str(x).strip()]
-        _TEST_FILTER = tokens or None
-    else:
-        _TEST_FILTER = None
-
-def _matches_test_filter(name: str) -> bool:
-    if not _TEST_FILTER:
-        return True
-    candidate = f"{_SUITE_NAME} > {name}".lower() if _SUITE_NAME else str(name).lower()
-    low_name = str(name).lower()
-    return any(tok in low_name or tok in candidate for tok in _TEST_FILTER)
-
-def DESCRIBE(name: str):
-    global _SUITE_NAME
-    _SUITE_NAME = str(name)
-
-def TEST(name: str, fn: Callable[[], Any]):
-    global _PASSED_COUNT, _FAILED_COUNT, _TOTAL_COUNT
-    if not _matches_test_filter(name):
-        return
-    _TOTAL_COUNT += 1
-    start = time.perf_counter()
-    err_obj = None
-    passed = False
-    try:
-        fn()
-        passed = True
-        _PASSED_COUNT += 1
-    except AssertionError as e:
-        _FAILED_COUNT += 1
-        msg = str(e) or "Assertion failed"
-        err_obj = {"name": "AssertionError", "message": msg, "stack": traceback.format_exc()}
-    except Exception as e:
-        _FAILED_COUNT += 1
-        err_obj = {"name": type(e).__name__, "message": str(e), "stack": traceback.format_exc()}
-    finally:
-        duration_ms = round((time.perf_counter() - start) * 1000, 2)
-        event = {
-            "name": name,
-            "passed": passed,
-            "durationMs": duration_ms,
-            "error": err_obj
-        }
-        print(f"__CODELAB_TEST__:{json.dumps(event)}", flush=True)
-
-def ASSERT_TRUE(condition: bool, msg: str = "Expected condition to be True"):
-    if not bool(condition):
-        raise AssertionError(msg)
-
-def ASSERT_FALSE(condition: bool, msg: str = "Expected condition to be False"):
-    if bool(condition):
-        raise AssertionError(msg)
-
-def ASSERT_EQ(actual: Any, expected: Any, msg: str = None):
-    if actual != expected:
-        err = msg or f"Assertion failed: expected {expected!r}, got {actual!r}"
-        raise AssertionError(err)
-
-def ASSERT_NE(actual: Any, expected: Any, msg: str = None):
-    if actual == expected:
-        err = msg or f"Assertion failed: expected value not equal to {expected!r}"
-        raise AssertionError(err)
-
-def CODELAB_TEST_EXIT_CODE() -> int:
-    return 0 if _FAILED_COUNT == 0 else 1
-
-def _reset_codelab_test() -> None:
-    global _SUITE_NAME, _PASSED_COUNT, _FAILED_COUNT, _TOTAL_COUNT, _TEST_FILTER
-    _SUITE_NAME = "Default Test Suite"
-    _PASSED_COUNT = 0
-    _FAILED_COUNT = 0
-    _TOTAL_COUNT = 0
-    _TEST_FILTER = None
-
+  '/usr/lib/python/codelab_test.py': `# CodeLab <codelab_test.py>
+import json,time,sys,traceback
+from typing import Any,Callable
 from contextlib import contextmanager
-
+_SUITE_NAME="Default Test Suite";_PASSED_COUNT=0;_FAILED_COUNT=0;_TOTAL_COUNT=0;_TEST_FILTER=None
+def _set_test_filter(flt)->None:
+ global _TEST_FILTER
+ if flt is None:_TEST_FILTER=None
+ elif isinstance(flt,str):_TEST_FILTER=[flt.strip().lower()] if flt.strip() else None
+ elif isinstance(flt,(list,tuple,set)):_TEST_FILTER=[str(x).strip().lower() for x in flt if str(x).strip()] or None
+ else:_TEST_FILTER=None
+def _matches_test_filter(name:str)->bool:
+ if not _TEST_FILTER:return True
+ c=f"{_SUITE_NAME} > {name}".lower() if _SUITE_NAME else str(name).lower()
+ l=str(name).lower()
+ return any(t in l or t in c for t in _TEST_FILTER)
+def DESCRIBE(name:str):
+ global _SUITE_NAME
+ _SUITE_NAME=str(name)
+def TEST(name:str,fn:Callable[[],Any]):
+ global _PASSED_COUNT,_FAILED_COUNT,_TOTAL_COUNT
+ if not _matches_test_filter(name):return
+ _TOTAL_COUNT+=1;start=time.perf_counter();err_obj=None;passed=False
+ try:fn();passed=True;_PASSED_COUNT+=1
+ except AssertionError as e:_FAILED_COUNT+=1;err_obj={"name":"AssertionError","message":str(e) or "Assertion failed","stack":traceback.format_exc()}
+ except Exception as e:_FAILED_COUNT+=1;err_obj={"name":type(e).__name__,"message":str(e),"stack":traceback.format_exc()}
+ finally:print(f"__CODELAB_TEST__:{json.dumps({'name':name,'passed':passed,'durationMs':round((time.perf_counter()-start)*1000,2),'error':err_obj})}",flush=True)
+def ASSERT_TRUE(condition:bool,msg:str="Expected condition to be True"):
+ if not bool(condition):raise AssertionError(msg)
+def ASSERT_FALSE(condition:bool,msg:str="Expected condition to be False"):
+ if bool(condition):raise AssertionError(msg)
+def ASSERT_EQ(actual:Any,expected:Any,msg:str=None):
+ if actual!=expected:raise AssertionError(msg or f"Assertion failed: expected {expected!r}, got {actual!r}")
+def ASSERT_NE(actual:Any,expected:Any,msg:str=None):
+ if actual==expected:raise AssertionError(msg or f"Assertion failed: expected value not equal to {expected!r}")
+def CODELAB_TEST_EXIT_CODE()->int:return 0 if _FAILED_COUNT==0 else 1
+def _reset_codelab_test()->None:
+ global _SUITE_NAME,_PASSED_COUNT,_FAILED_COUNT,_TOTAL_COUNT,_TEST_FILTER
+ _SUITE_NAME="Default Test Suite";_PASSED_COUNT=0;_FAILED_COUNT=0;_TOTAL_COUNT=0;_TEST_FILTER=None
 @contextmanager
-def describe(name: str):
-    DESCRIBE(name)
-    yield
-
+def describe(name:str):DESCRIBE(name);yield
 @contextmanager
-def it(name: str):
-    global _TOTAL_COUNT, _PASSED_COUNT, _FAILED_COUNT
-    _TOTAL_COUNT += 1
-    start = time.perf_counter()
-    passed = False
-    err_obj = None
-    try:
-        yield
-        passed = True
-        _PASSED_COUNT += 1
-    except AssertionError as e:
-        _FAILED_COUNT += 1
-        err_obj = {"name": "AssertionError", "message": str(e) or "Assertion failed", "stack": traceback.format_exc()}
-    except Exception as e:
-        _FAILED_COUNT += 1
-        err_obj = {"name": type(e).__name__, "message": str(e), "stack": traceback.format_exc()}
-    finally:
-        duration_ms = round((time.perf_counter() - start) * 1000, 2)
-        event = {"name": name, "passed": passed, "durationMs": duration_ms, "error": err_obj}
-        print(f"__CODELAB_TEST__:{json.dumps(event)}", flush=True)
-
-test = it
-assert_equal = ASSERT_EQ
-assert_true = ASSERT_TRUE
-assert_false = ASSERT_FALSE
+def it(name:str):
+ global _TOTAL_COUNT,_PASSED_COUNT,_FAILED_COUNT
+ _TOTAL_COUNT+=1;start=time.perf_counter();passed=False;err_obj=None
+ try:yield;passed=True;_PASSED_COUNT+=1
+ except AssertionError as e:_FAILED_COUNT+=1;err_obj={"name":"AssertionError","message":str(e) or "Assertion failed","stack":traceback.format_exc()}
+ except Exception as e:_FAILED_COUNT+=1;err_obj={"name":type(e).__name__,"message":str(e),"stack":traceback.format_exc()}
+ finally:print(f"__CODELAB_TEST__:{json.dumps({'name':name,'passed':passed,'durationMs':round((time.perf_counter()-start)*1000,2),'error':err_obj})}",flush=True)
+test=it;assert_equal=ASSERT_EQ;assert_true=ASSERT_TRUE;assert_false=ASSERT_FALSE
 `
 };
 
@@ -605,6 +476,8 @@ export interface PythonCompileResult {
   testResults?: TestResultItem[];
   vfsChanges?: PythonVfsChanges;
   figures?: PythonFigureItem[];
+  variables?: PythonVariableItem[];
+  replIncomplete?: boolean;
 }
 
 export interface PythonSymbolDoc {
@@ -1565,6 +1438,11 @@ export class PythonToolchainManager {
   ): Promise<{ ok: boolean; uninstalled: string[]; error?: string }> {
     const rt = await this._ensureRuntime();
     return rt.uninstallPackages(packages);
+  }
+
+  public async resetReplNamespace(): Promise<void> {
+    if (!this.isLoaded()) return;
+    await this.execute({ source: '', repl: true, resetRepl: true });
   }
 
   public async execute(req: PythonExecuteRequest): Promise<PythonCompileResult> {

@@ -22,6 +22,7 @@ import type {
   PythonPackageInfo,
   PythonSwStdinBridge,
   PythonSwStdinReply,
+  PythonVariableItem,
   PythonVfsChanges,
   PythonVfsLike
 } from '../extensions/python';
@@ -33,6 +34,42 @@ interface PythonGlobalScope {
 const DEFAULT_PYTHON_CDN_BASE_URL = 'https://cdn.jsdelivr.net/pyodide/v0.27.2/full/';
 const PYTHON_MAX_FIGURES_PER_RUN = 20;
 const PYTHON_MAX_FIGURE_BYTES = 8 * 1024 * 1024;
+const PYTHON_MAX_VARIABLES_SNAPSHOT = 200;
+const PYTHON_MAX_VARIABLE_REPR_LENGTH = 200;
+
+function normalizePythonVariables(raw: unknown): PythonVariableItem[] | undefined {
+  let parsed = raw;
+  if (typeof parsed === 'string') {
+    if (!parsed) return undefined;
+    try {
+      parsed = JSON.parse(parsed);
+    } catch (_err: unknown) {
+      void _err;
+      return undefined;
+    }
+  }
+  if (!Array.isArray(parsed)) return undefined;
+  const out: PythonVariableItem[] = [];
+  for (const e of parsed) {
+    if (out.length >= PYTHON_MAX_VARIABLES_SNAPSHOT) break;
+    if (!e || typeof e !== 'object') continue;
+    const r = e as Record<string, unknown>;
+    const name = typeof r.name === 'string' ? r.name : '';
+    if (!name) continue;
+    let value = typeof r.value === 'string' ? r.value : '<unprintable>';
+    if (value.length > PYTHON_MAX_VARIABLE_REPR_LENGTH) {
+      value = value.slice(0, PYTHON_MAX_VARIABLE_REPR_LENGTH - 3) + '...';
+    }
+    const item: PythonVariableItem = {
+      name,
+      type: typeof r.type === 'string' && r.type ? r.type : 'object',
+      value
+    };
+    if (typeof r.shape === 'string' && r.shape) item.shape = r.shape;
+    out.push(item);
+  }
+  return out;
+}
 
 function getPythonErrorMessage(err: unknown): string {
   if (err instanceof Error) return err.message;
@@ -328,6 +365,7 @@ interface WorkerActiveExec {
   onStdout: (text: string) => void;
   onStderr: (text: string) => void;
   onFigure?: (b64: unknown, width?: unknown, height?: unknown, title?: unknown) => void;
+  onVariables?: (rawVars: unknown) => void;
   onRequestStdin?: PythonExecuteRequest['onRequestStdin'];
   signal?: AbortSignal;
   lastStdoutSeq: number;
@@ -352,6 +390,8 @@ interface WorkerExecResultPayload {
   exitCode: number;
   peakMemoryBytes: number;
   vfsChanges: PythonVfsChanges;
+  variables?: unknown;
+  replIncomplete?: boolean;
 }
 
 function __pythonWorkerMain(
@@ -586,6 +626,9 @@ function __pythonWorkerMain(
         const execStartMs = Date.now();
         const hasGlobalsSet = Boolean(pyodide.globals && typeof pyodide.globals.set === 'function');
         let emittedLiveFigures = false;
+        let emittedLiveVariables = false;
+        let replIncomplete = false;
+        let capturedVariablesJson: unknown = undefined;
         if (hasGlobalsSet && pyodide.globals && typeof pyodide.globals.set === 'function') {
           pyodide.globals.set(
             '__cl_emit_figure__',
@@ -601,6 +644,15 @@ function __pythonWorkerMain(
               });
             }
           );
+          pyodide.globals.set('__cl_emit_variables__', (varsJson: unknown) => {
+            emittedLiveVariables = true;
+            capturedVariablesJson = varsJson;
+            selfObj.postMessage({
+              type: 'variables',
+              execId: activeExecId,
+              variables: varsJson
+            });
+          });
         }
         try {
           await pyodide.runPythonAsync(String(msg.runnerWrapper || ''));
@@ -609,6 +661,10 @@ function __pythonWorkerMain(
           safe(() => {
             const rawPeak = pyodide!.globals?.get?.('_peak');
             if (typeof rawPeak === 'number' && rawPeak > 0) peakMemoryBytes = rawPeak;
+          });
+          safe(() => {
+            const rawInc = pyodide!.globals?.get?.('_cl_repl_incomplete');
+            replIncomplete = Boolean(rawInc);
           });
           if (!emittedLiveFigures && pyodide.globals && typeof pyodide.globals.get === 'function') {
             safe(() => {
@@ -659,12 +715,25 @@ function __pythonWorkerMain(
             emitErr(`${em}\n`);
           }
         } finally {
-          if (hasGlobalsSet && pyodide.globals) {
+          const g = pyodide.globals;
+          if (!emittedLiveVariables && g?.get) {
             safe(() => {
-              if (typeof pyodide!.globals?.delete === 'function') {
-                pyodide!.globals.delete('__cl_emit_figure__');
-              } else if (typeof pyodide!.globals?.set === 'function') {
-                pyodide!.globals.set('__cl_emit_figure__', null);
+              const rawVars = g.get!('_cl_repl_variables_json');
+              if (typeof rawVars === 'string' && rawVars) {
+                capturedVariablesJson = rawVars;
+                selfObj.postMessage({
+                  type: 'variables',
+                  execId: activeExecId,
+                  variables: rawVars
+                });
+              }
+            });
+          }
+          if (hasGlobalsSet && g) {
+            safe(() => {
+              for (const k of ['__cl_emit_figure__', '__cl_emit_variables__']) {
+                if (typeof g.delete === 'function') g.delete(k);
+                else if (typeof g.set === 'function') g.set(k, null);
               }
             });
           }
@@ -672,7 +741,17 @@ function __pythonWorkerMain(
         const vfsChanges = msg.hasVfs
           ? collectVfsChanges(pyodide.FS, syncedFiles, execStartMs, snapBytes)
           : { createdDirs: [], modifiedFiles: {}, deletedFiles: [] };
-        selfObj.postMessage({ id, ok: true, result: { exitCode, peakMemoryBytes, vfsChanges } });
+        selfObj.postMessage({
+          id,
+          ok: true,
+          result: {
+            exitCode,
+            peakMemoryBytes,
+            vfsChanges,
+            ...(replIncomplete ? { replIncomplete: true } : {}),
+            ...(capturedVariablesJson !== undefined ? { variables: capturedVariablesJson } : {})
+          }
+        });
         return;
       }
       selfObj.postMessage({ id, ok: false, error: `Unknown Python worker command: ${msg.type}` });
@@ -901,6 +980,14 @@ export class PythonToolchainRuntime {
       const active = this._activeWorkerExec;
       if (active && msg.execId === active.execId && typeof active.onFigure === 'function') {
         active.onFigure(msg.b64, msg.w, msg.h, msg.title);
+      }
+      return;
+    }
+
+    if (msg.type === 'variables') {
+      const active = this._activeWorkerExec;
+      if (active && msg.execId === active.execId && typeof active.onVariables === 'function') {
+        active.onVariables(msg.variables);
       }
       return;
     }
@@ -1336,7 +1423,8 @@ export class PythonToolchainRuntime {
     targetCwd: string,
     normalizedFilters: string[],
     repl: boolean,
-    interactiveInputMode: 'worker-bridge' | 'none'
+    interactiveInputMode: 'worker-bridge' | 'none',
+    resetRepl = false
   ): string {
     const L = JSON.stringify(fileLabel);
     const C = JSON.stringify(codeToRun);
@@ -1462,7 +1550,11 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
             return spec
     sys.meta_path.insert(0, _CodelabMatplotlibHook())
 `;
-    return `import os,sys,builtins,importlib,tracemalloc\n_cl_target_cwd = ${W}\ntry:\n os.makedirs(_cl_target_cwd,exist_ok=True);os.chdir(_cl_target_cwd)\nexcept Exception:\n os.makedirs('/workspace',exist_ok=True);os.chdir('/workspace')\nfor _d in('/usr/lib/python','/workspace',_cl_target_cwd):\n if _d not in sys.path:sys.path.insert(0,_d)${evict}${mplCapture}\ntry:\n import codelab_test as _t\n if hasattr(_t,'_reset_codelab_test'):_t._reset_codelab_test()\n if hasattr(_t,'_set_test_filter'):_t._set_test_filter(${F})\nexcept Exception:pass\n_oi=builtins.input${hook}\n_ns={'__name__':'__main__','__file__':${L},'__builtins__':__builtins__}\ntracemalloc.start()\ntry:\n exec(compile(${C},${L},'exec'),_ns)\nfinally:\n builtins.input=_oi\n _,_peak=tracemalloc.get_traced_memory()\n tracemalloc.stop()\n`;
+    const rst = resetRepl ? 'True' : 'False';
+    const execBlock = repl
+      ? `import code as _cd,types as _ty,json as _js\n_cl_repl_incomplete=False;_cl_repl_variables_json=''\nif ${rst} or not isinstance(globals().get('_cl_repl_ns'),dict):globals()['_cl_repl_ns']={'__name__':'__main__','__doc__':None,'__builtins__':__builtins__}\n_cl_repl_ns=globals()['_cl_repl_ns'];_cl_src=${C}\ntracemalloc.start()\ntry:\n if _cl_src.strip():\n  try:_co=_cd.compile_command(_cl_src,${L},'single')\n  except SyntaxError as _se:\n   if 'multiple statements' in str(_se) and '\\n' in _cl_src:_co=compile(_cl_src,${L},'exec')\n   else:raise\n  if _co is None:_cl_repl_incomplete=True\n  else:exec(_co,_cl_repl_ns)\nfinally:\n if not _cl_repl_incomplete and (_cl_src.strip() or ${rst}):\n  try:\n   _o=[]\n   for _k in sorted(_cl_repl_ns):\n    if not isinstance(_k,str) or (_k[:2]=='__'==_k[-2:]) or _k[:4]=='_cl_':continue\n    _v=_cl_repl_ns[_k]\n    if isinstance(_v,_ty.ModuleType):continue\n    _s=None\n    if not isinstance(_v,type):\n     try:\n      _q=getattr(_v,'shape',None)\n      if _q is not None and not callable(_q):_s=str(_q)[:60]\n     except Exception:_s='<unprintable>'\n     if _s is None and hasattr(_v,'__len__'):\n      try:_s=str(len(_v))\n      except Exception:_s='<unprintable>'\n    try:_r=repr(_v)\n    except Exception:_r='<unprintable>'\n    if len(_r)>${PYTHON_MAX_VARIABLE_REPR_LENGTH}:_r=_r[:${PYTHON_MAX_VARIABLE_REPR_LENGTH - 3}]+'...'\n    _e={'name':_k,'type':type(_v).__name__,'value':_r}\n    if _s is not None:_e['shape']=_s\n    _o.append(_e)\n    if len(_o)>=${PYTHON_MAX_VARIABLES_SNAPSHOT}:break\n   _cl_repl_variables_json=_js.dumps(_o)\n   _cb=globals().get('__cl_emit_variables__')\n   if callable(_cb):_cb(_cl_repl_variables_json)\n  except Exception:pass\n builtins.input=_oi;_,_peak=tracemalloc.get_traced_memory();tracemalloc.stop()\n`
+      : `_cl_repl_incomplete=False;_cl_repl_variables_json=''\n_ns={'__name__':'__main__','__file__':${L},'__builtins__':__builtins__}\ntracemalloc.start()\ntry:\n exec(compile(${C},${L},'exec'),_ns)\nfinally:\n builtins.input=_oi;_,_peak=tracemalloc.get_traced_memory();tracemalloc.stop()\n`;
+    return `import os,sys,builtins,importlib,tracemalloc\n_cl_target_cwd = ${W}\ntry:\n os.makedirs(_cl_target_cwd,exist_ok=True);os.chdir(_cl_target_cwd)\nexcept Exception:\n os.makedirs('/workspace',exist_ok=True);os.chdir('/workspace')\nfor _d in('/usr/lib/python','/workspace',_cl_target_cwd):\n if _d not in sys.path:sys.path.insert(0,_d)${evict}${mplCapture}\ntry:\n import codelab_test as _t\n if hasattr(_t,'_reset_codelab_test'):_t._reset_codelab_test()\n if hasattr(_t,'_set_test_filter'):_t._set_test_filter(${F})\nexcept Exception:pass\n_oi=builtins.input${hook}\n${execBlock}`;
   }
 
   private _getSyncState(pyodide: PyodideInstanceLike): PythonPyodideSyncState {
@@ -2198,6 +2290,22 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
 
     const capturedFigures: PythonFigureItem[] = [];
     let jsFigureCapWarned = false;
+    let capturedVariables: PythonVariableItem[] | undefined = undefined;
+    let emittedVariables = false;
+
+    const recordCapturedVariables = (rawVars: unknown) => {
+      const normalized = normalizePythonVariables(rawVars);
+      if (!normalized) return;
+      capturedVariables = normalized;
+      emittedVariables = true;
+      if (typeof req.onVariables === 'function') {
+        try {
+          req.onVariables(normalized);
+        } catch (err) {
+          void err;
+        }
+      }
+    };
 
     const recordCapturedFigure = (
       rawB64OrBytes: unknown,
@@ -2259,7 +2367,10 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
         () => stdoutAcc,
         () => stderrAcc,
         capturedFigures,
-        recordCapturedFigure
+        recordCapturedFigure,
+        () => capturedVariables,
+        () => emittedVariables,
+        recordCapturedVariables
       );
     }
 
@@ -2337,6 +2448,7 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
 
     let peakMemoryBytes = 1024 * 1024; // 1 MB default estimate
     let exitCode = 0;
+    let replIncomplete = false;
     const execStartMs = Date.now();
 
     try {
@@ -2371,24 +2483,39 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
               recordCapturedFigure(b64, w, h, title);
             }
           );
+          pyodide.globals.set('__cl_emit_variables__', (rawVars: unknown) => {
+            recordCapturedVariables(rawVars);
+          });
         }
         const runnerWrapper = this._buildRunnerWrapper(
           codeToRun,
-          req.entry || '<exec>',
+          req.entry || (req.repl ? '<stdin>' : '<exec>'),
           targetCwd,
           normalizedFilters,
           Boolean(req.repl),
-          'none'
+          'none',
+          Boolean(req.resetRepl)
         );
         try {
           await pyodide.runPythonAsync(runnerWrapper);
         } finally {
-          if (hasGlobalsSet && pyodide.globals) {
+          const g = pyodide.globals;
+          if (g?.get) {
             try {
-              if (typeof pyodide.globals.delete === 'function') {
-                pyodide.globals.delete('__cl_emit_figure__');
-              } else if (typeof pyodide.globals.set === 'function') {
-                pyodide.globals.set('__cl_emit_figure__', null);
+              replIncomplete = Boolean(g.get('_cl_repl_incomplete'));
+              if (!emittedVariables) {
+                const rawVars = g.get('_cl_repl_variables_json');
+                if (typeof rawVars === 'string' && rawVars) recordCapturedVariables(rawVars);
+              }
+            } catch (err) {
+              void err;
+            }
+          }
+          if (hasGlobalsSet && g) {
+            try {
+              for (const k of ['__cl_emit_figure__', '__cl_emit_variables__']) {
+                if (typeof g.delete === 'function') g.delete(k);
+                else if (typeof g.set === 'function') g.set(k, null);
               }
             } catch (err) {
               void err;
@@ -2482,7 +2609,9 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
       durationMs,
       testResults,
       vfsChanges,
-      figures: capturedFigures.length > 0 ? capturedFigures : undefined
+      figures: capturedFigures.length > 0 ? capturedFigures : undefined,
+      ...(capturedVariables !== undefined ? { variables: capturedVariables } : {}),
+      ...(replIncomplete ? { replIncomplete: true } : {})
     };
   }
 
@@ -2501,7 +2630,10 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
       rawWidth?: unknown,
       rawHeight?: unknown,
       rawTitle?: unknown
-    ) => void
+    ) => void,
+    getCapturedVariables: () => PythonVariableItem[] | undefined,
+    hasEmittedVariables: () => boolean,
+    recordCapturedVariables: (rawVars: unknown) => void
   ): Promise<PythonCompileResult> {
     try {
       await this._ensureWorkerLoaded(req.signal);
@@ -2547,11 +2679,12 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
     const interactiveStdin = !req.stdin && typeof req.onRequestStdin === 'function';
     const runnerWrapper = this._buildRunnerWrapper(
       codeToRun,
-      req.entry || '<exec>',
+      req.entry || (req.repl ? '<stdin>' : '<exec>'),
       targetCwd,
       normalizedFilters,
       Boolean(req.repl),
-      interactiveStdin ? 'worker-bridge' : 'none'
+      interactiveStdin ? 'worker-bridge' : 'none',
+      Boolean(req.resetRepl)
     );
 
     const swEndpoint =
@@ -2575,6 +2708,7 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
       onStdout: handleOut,
       onStderr: handleErr,
       onFigure: recordCapturedFigure,
+      onVariables: recordCapturedVariables,
       onRequestStdin: req.onRequestStdin,
       signal: req.signal,
       lastStdoutSeq: 0,
@@ -2657,6 +2791,10 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
     }
 
     const exitCode = activeExec.interrupted ? 130 : execResult.exitCode;
+    if (!hasEmittedVariables() && execResult.variables !== undefined) {
+      recordCapturedVariables(execResult.variables);
+    }
+    const finalVariables = getCapturedVariables();
     const vfsChanges =
       vfs && !activeExec.interrupted && execResult.vfsChanges
         ? this._applyWorkerVfsChanges(vfs, execResult.vfsChanges)
@@ -2671,7 +2809,9 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
       durationMs: performance.now() - start,
       testResults,
       vfsChanges,
-      figures: capturedFigures
+      figures: capturedFigures,
+      ...(finalVariables !== undefined ? { variables: finalVariables } : {}),
+      ...(execResult.replIncomplete ? { replIncomplete: true } : {})
     };
   }
 }
