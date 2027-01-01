@@ -1655,6 +1655,62 @@ export function registerCrossFileEditorOpener(
   });
 }
 
+function isJsxModelUri(uri: MonacoUriLike | string | null | undefined): boolean {
+  if (!uri) return false;
+  const raw = typeof uri === 'string' ? uri : String(uri.path || uri.toString?.() || '');
+  if (!raw) return false;
+  const normalized = raw
+    .replace(/\\/g, '/')
+    .replace(/[?#].*$/, '')
+    .trim()
+    .toLowerCase();
+  return normalized.endsWith('.jsx') || normalized.endsWith('.tsx');
+}
+
+function stripQuotedAndBracedSegments(text: string): string {
+  let out = '';
+  let quote: string | null = null;
+  let braceDepth = 0;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote !== null) {
+      if (ch === '\\') {
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (ch === '"' || ch === "'" || ch === '`') {
+      if (braceDepth === 0) out += ' ';
+      quote = ch;
+    } else if (ch === '{') {
+      if (braceDepth === 0) out += ' ';
+      braceDepth++;
+    } else if (ch === '}' && braceDepth > 0) {
+      braceDepth--;
+    } else if (braceDepth === 0) {
+      out += ch;
+    }
+  }
+
+  return out;
+}
+
+function isLikelyJsxOpeningTagContext(linePrefix: string, tagMatch: RegExpMatchArray): boolean {
+  const beforeOpen = linePrefix.slice(0, tagMatch.index ?? 0);
+  if (/[A-Za-z0-9_$)\]]$/.test(beforeOpen)) return false;
+
+  const innerText = tagMatch[0].slice(1, -1);
+  const bareText = stripQuotedAndBracedSegments(innerText);
+  if (bareText.includes('&&') || bareText.includes('||') || /\bextends\b/.test(bareText)) {
+    return false;
+  }
+  return true;
+}
+
 /**
  * Attaches HTML / JSX / TSX auto-closing tag insertion (`<div>` -> `<div>|</div>`) to a Monaco editor instance.
  */
@@ -1675,8 +1731,9 @@ export function attachAutoCloseTagBehavior(
     const model = editor.getModel?.();
     if (!model) return;
     const langId = typeof model.getLanguageId === 'function' ? model.getLanguageId() : '';
-    if (langId !== 'html' && langId !== 'javascript' && langId !== 'typescript' && langId !== 'xml')
-      return;
+    const isJsOrTs = langId === 'javascript' || langId === 'typescript';
+    if (langId !== 'html' && langId !== 'xml' && !isJsOrTs) return;
+    if (isJsOrTs && !isJsxModelUri(model.uri)) return;
 
     const lineNumber = change.range.startLineNumber;
     const afterCol = change.range.startColumn + 1;
@@ -1687,6 +1744,7 @@ export function attachAutoCloseTagBehavior(
       return;
     const tagMatch = linePrefix.match(/<([A-Za-z][A-Za-z0-9._:-]*)(?:\s+[^<>]*?)?>$/);
     if (!tagMatch) return;
+    if (isJsOrTs && !isLikelyJsxOpeningTagContext(linePrefix, tagMatch)) return;
     const tagName = tagMatch[1];
     if (VOID_HTML_TAGS.has(tagName.toLowerCase())) return;
 
