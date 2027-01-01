@@ -679,6 +679,86 @@ async function runSuite() {
     wb.destroy();
   });
 
+  await test('12. Preview shims resolve WebKit data:text/javascript module stack frames via embedded sourceURL', async () => {
+    const vm = require('node:vm');
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'preview-webkit-stack-' + Math.random().toString(36).slice(2, 8),
+      files: {
+        'index.html':
+          '<!doctype html><html><head></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>',
+        'src/App.tsx': [
+          'export function renderApp(): any {',
+          '  throw new Error("webkit boom");',
+          '  return <div />;',
+          '}'
+        ].join('\n'),
+        'src/main.tsx': 'import { renderApp } from "./App.tsx";\nrenderApp();\n'
+      }
+    });
+    const port = await wb.previewApp();
+    assert.ok(port, 'preview server started');
+    const res = await wb.portTable.dispatchRequest(`http://127.0.0.1:${port}/`);
+    const html = await res.text();
+
+    const importMapMatch = /<script type="importmap">\n([\s\S]*?)\n<\/script>/.exec(html);
+    assert.ok(importMapMatch, 'import map present');
+    const appDataUrl = JSON.parse(importMapMatch[1]).imports['@codelab-local/src/App.tsx'];
+    const regMatch =
+      /<script type="application\/json" id="codelab-preview-sourcemaps">([\s\S]*?)<\/script>/.exec(
+        html
+      );
+    assert.ok(regMatch, 'source map registry present');
+
+    const shimHtml = wb._injectPreviewCsp(html, {
+      policy: "default-src 'self' data: blob:",
+      hostOrigin: 'http://127.0.0.1:4173'
+    });
+    const shimMatch = /<script data-codelab-preview-shims>([\s\S]*?)<\/script>/.exec(shimHtml);
+    assert.ok(shimMatch, 'preview shims script present');
+
+    const posted = [];
+    const listeners = {};
+    const sandbox = {
+      console: { log() {}, warn() {}, error() {}, info() {} },
+      parent: {
+        postMessage(msg) {
+          posted.push(msg);
+        }
+      },
+      document: {
+        body: null,
+        addEventListener() {},
+        getElementById(id) {
+          if (id === 'codelab-preview-sourcemaps') return { textContent: regMatch[1] };
+          return null;
+        }
+      },
+      addEventListener(type, fn) {
+        listeners[type] = fn;
+      }
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(shimMatch[1], sandbox);
+
+    assert.equal(typeof listeners.error, 'function');
+    // Generated App.tsx has `import React from "react";\n` prepended, so `throw` is on line 3.
+    listeners.error({
+      message: 'Error: webkit boom',
+      error: {
+        stack: `renderApp@${appDataUrl}:3:18\nexternalFn@data:text/javascript,throw%201:1:1`
+      }
+    });
+
+    const errMsg = posted.find((m) => m && m.type === 'codelab:preview-error');
+    assert.ok(errMsg, 'codelab:preview-error posted');
+    assert.equal(errMsg.file, 'src/App.tsx');
+    assert.equal(errMsg.line, 2);
+    assert.equal(errMsg.mapped, true);
+    assert.ok(errMsg.stack.includes('src/App.tsx:2:'));
+    assert.ok(errMsg.stack.includes('externalFn (data:text/javascript,throw%201:1:1)'));
+    wb.destroy();
+  });
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
   if (failed > 0) {
     process.exit(1);

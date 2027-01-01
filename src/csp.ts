@@ -396,25 +396,50 @@ export function buildPreviewShims(): string {
     }
     return {};
   }
+  function extractCanonicalUrl(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string') return '';
+    var clean = rawUrl.split('?')[0].split('#')[0];
+    if (clean.indexOf('codelab://workspace/') === 0) return clean;
+    if (clean.indexOf('/__preview/') !== -1) {
+      var idx = clean.indexOf('/__preview/');
+      var rest = clean.slice(idx + '/__preview/'.length);
+      var slash = rest.indexOf('/');
+      if (slash !== -1) {
+        return 'codelab://workspace/' + rest.slice(slash + 1).replace(/^\\/+/, '');
+      }
+    }
+    var lowerUrl = rawUrl.toLowerCase();
+    if (lowerUrl.indexOf('data:text/javascript') === 0) {
+      var encMarker = '%2f%2f%23%20sourceurl%3d';
+      var encIdx = lowerUrl.lastIndexOf(encMarker);
+      if (encIdx !== -1) {
+        var encTail = rawUrl.slice(encIdx + encMarker.length);
+        var encEnd = encTail.search(/%0[aAdD]|[\\r\\n]/);
+        var encVal = encEnd !== -1 ? encTail.slice(0, encEnd) : encTail;
+        try {
+          var decoded = decodeURIComponent(encVal).trim();
+          if (decoded.indexOf('codelab://workspace/') === 0) return decoded;
+        } catch (err) {
+          void err;
+        }
+      }
+      var rawMarker = '//# sourceURL=';
+      var rawIdx = rawUrl.lastIndexOf(rawMarker);
+      if (rawIdx !== -1) {
+        var rawVal = rawUrl.slice(rawIdx + rawMarker.length).split(/[\\r\\n]/)[0].trim();
+        if (rawVal.indexOf('codelab://workspace/') === 0) return rawVal;
+      }
+    }
+    return '';
+  }
   function lookupSourceMapEntry(rawUrl) {
     if (!rawUrl || typeof rawUrl !== 'string') return null;
     var maps = getPreviewSourceMaps();
     if (Object.hasOwn(maps, rawUrl)) return maps[rawUrl];
     var clean = rawUrl.split('?')[0].split('#')[0];
     if (Object.hasOwn(maps, clean)) return maps[clean];
-    var rel = '';
-    if (clean.indexOf('codelab://workspace/') === 0) {
-      rel = clean.slice('codelab://workspace/'.length);
-    } else if (clean.indexOf('/__preview/') !== -1) {
-      var idx = clean.indexOf('/__preview/');
-      var rest = clean.slice(idx + '/__preview/'.length);
-      var slash = rest.indexOf('/');
-      if (slash !== -1) rel = rest.slice(slash + 1);
-    }
-    if (rel) {
-      var canon = 'codelab://workspace/' + rel.replace(/^\\/+/, '');
-      if (Object.hasOwn(maps, canon)) return maps[canon];
-    }
+    var canon = extractCanonicalUrl(rawUrl);
+    if (canon && Object.hasOwn(maps, canon)) return maps[canon];
     return null;
   }
   var _VLQ_MAP = {};
@@ -515,9 +540,10 @@ export function buildPreviewShims(): string {
     for (var fi = 0; fi < rawFrames.length; fi++) {
       var rf = rawFrames[fi];
       var entry = lookupSourceMapEntry(rf.rawUrl);
-      var isCanonical = rf.rawUrl.indexOf('codelab://workspace/') === 0;
+      var canonUrl = extractCanonicalUrl(rf.rawUrl);
+      var isCanonical = canonUrl.indexOf('codelab://workspace/') === 0;
       if (entry || isCanonical) {
-        var filePath = (entry && entry.file) ? String(entry.file) : rf.rawUrl.slice('codelab://workspace/'.length);
+        var filePath = (entry && entry.file) ? String(entry.file) : canonUrl.slice('codelab://workspace/'.length);
         var mapped = entry && entry.map ? decodeOriginalPosition(entry.map, rf.genLine, rf.genCol) : null;
         var origLine = mapped ? mapped.line : rf.genLine;
         var origCol = mapped ? mapped.col : rf.genCol;
