@@ -123,7 +123,20 @@ Releases of `@innovatorved/code-lab` are published through the protected GitHub 
 2. **GitHub Environment (`npm-release`)**:
    - In GitHub repository **Settings → Environments**, create an environment named `npm-release`.
    - Enable **Required reviewers** and add the repository maintainer(s) so every publish requires explicit manual approval.
-   - Restrict deployment branches to `main`.
+   - Disable admin bypass (`can_admins_bypass: false`, i.e., uncheck **Allow administrators to bypass configured protection rules**) so even repository administrators cannot bypass the reviewer or branch policy.
+   - Set **Deployment branches and tags** to **Selected branches and tags** (`deployment_branch_policy: { "protected_branches": false, "custom_branch_policies": true }`) and add a custom branch rule allowing only `main` (`{ "name": "main", "type": "branch" }`).
+   - Note: When updating the environment via `PUT /repos/innovatorved/code-lab/environments/npm-release`, always include the existing `reviewers` payload so required reviewer rules are not overwritten.
+   - Before triggering a production release, audit the live environment policy with `gh api`:
+
+     ```bash
+     # Verify deployment_branch_policy, can_admins_bypass, and required_reviewers
+     gh api repos/innovatorved/code-lab/environments/npm-release \
+       --jq '{can_admins_bypass, deployment_branch_policy, protection_rules}'
+
+     # Verify that only the `main` branch is allowed to deploy to `npm-release`
+     gh api repos/innovatorved/code-lab/environments/npm-release/deployment-branch-policies \
+       --jq '.branch_policies'
+     ```
 3. **npm Trusted Publishing**:
    - On npmjs.com, open `@innovatorved/code-lab` → **Settings → Trusted Publisher** and link the GitHub Actions publisher:
      - **Organization / user**: `innovatorved`
