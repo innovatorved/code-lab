@@ -357,6 +357,152 @@ async function main() {
     }
   );
 
+  await runTest(
+    '5. Guided Lab pane separates guide view and step pill tabpanels and exposes progressbar, headings, check statuses, and hint disclosure',
+    () => {
+      const { host, wb, cleanup } = mountWorkbench({
+        mode: 'guided',
+        steps: [
+          {
+            id: 's1',
+            title: 'Initialize Worker Pool',
+            concept: 'Workers isolate CPU-bound tasks from the main thread.',
+            instructions: 'Create a pool of workers.',
+            targetFile: 'index.js',
+            testNames: ['spawns workers', 'handles errors', 'drains queue'],
+            hint: 'Use `new Worker()` inside a loop.'
+          },
+          {
+            id: 's2',
+            title: 'Schedule Jobs',
+            instructions: 'Dispatch tasks to idle workers.',
+            targetFile: 'index.js'
+          }
+        ],
+        files: {
+          'index.js': 'console.log(1);\n',
+          'README.md': '# Architecture Brief\nOverview.'
+        }
+      });
+      try {
+        // 1. Distinct tabpanel ownership for .codelab-guide__tabs vs .codelab-step-pills
+        const guideStepsTab = host.querySelector('.codelab-guide__tabs [data-cl-guidetab="steps"]');
+        const guideReadmeTab = host.querySelector(
+          '.codelab-guide__tabs [data-cl-guidetab="readme"]'
+        );
+        const guidePanel = host.querySelector('#cl-guide-panel');
+        const guideContent = host.querySelector('#cl-guide-content');
+        const firstStepTab = host.querySelector('.codelab-step-pills [data-cl-step="0"]');
+
+        assert.ok(guidePanel, 'Expected #cl-guide-panel wrapper to exist');
+        assert.ok(guideContent, 'Expected #cl-guide-content to exist');
+        assert.equal(guideStepsTab.getAttribute('aria-controls'), 'cl-guide-panel');
+        assert.equal(guideReadmeTab.getAttribute('aria-controls'), 'cl-guide-panel');
+        assert.equal(guidePanel.getAttribute('role'), 'tabpanel');
+        assert.equal(guidePanel.getAttribute('aria-labelledby'), guideStepsTab.getAttribute('id'));
+
+        assert.equal(firstStepTab.getAttribute('aria-controls'), 'cl-guide-content');
+        assert.equal(guideContent.getAttribute('role'), 'tabpanel');
+        assert.equal(guideContent.getAttribute('aria-labelledby'), firstStepTab.getAttribute('id'));
+        assert.notEqual(
+          guidePanel.getAttribute('aria-labelledby'),
+          guideContent.getAttribute('aria-labelledby'),
+          '#cl-guide-panel and #cl-guide-content must have distinct aria-labelledby IDs'
+        );
+
+        // 2. Progress bar semantics
+        wb.completedSteps.add('s1');
+        wb.lastTestResults = [
+          { name: 'spawns workers', status: 'pass' },
+          { name: 'handles errors', status: 'fail' }
+        ];
+        wb._renderGuidePane();
+
+        const progressBar = host.querySelector('.codelab-step-progress-bar');
+        const progressFill = host.querySelector('.codelab-step-progress-bar__fill');
+        assert.ok(progressBar, 'Expected .codelab-step-progress-bar');
+        assert.equal(progressBar.getAttribute('role'), 'progressbar');
+        assert.equal(progressBar.getAttribute('aria-label'), 'Lab completion progress');
+        assert.equal(progressBar.getAttribute('aria-valuemin'), '0');
+        assert.equal(progressBar.getAttribute('aria-valuemax'), '2');
+        assert.equal(progressBar.getAttribute('aria-valuenow'), '1');
+        assert.equal(progressBar.getAttribute('aria-valuetext'), '1 of 2 steps completed');
+        assert.equal(progressFill.getAttribute('aria-hidden'), 'true');
+
+        // 3. Semantic headings (h2 / h3)
+        const stepTitle = host.querySelector('.codelab-step-title');
+        const conceptHeading = host.querySelector('.codelab-step-concept__label');
+        const checksHeading = host.querySelector('.codelab-step-checks__title');
+        assert.equal(stepTitle.tagName, 'H2');
+        assert.equal(conceptHeading.tagName, 'H3');
+        assert.equal(checksHeading.tagName, 'H3');
+
+        // 4. Semantic check list (ul / li) with hidden glyphs and sr-only statuses
+        const checkList = host.querySelector('.codelab-step-checks__list');
+        assert.ok(checkList, 'Expected .codelab-step-checks__list');
+        assert.equal(checkList.tagName, 'UL');
+        const checkItems = Array.from(checkList.querySelectorAll('.codelab-check-item'));
+        assert.equal(checkItems.length, 3);
+        const expectedStatuses = ['Passed: ', 'Failed: ', 'Not run: '];
+        checkItems.forEach((item, idx) => {
+          assert.equal(item.tagName, 'LI');
+          const iconEl = item.querySelector('.codelab-check-icon');
+          const srEl = item.querySelector('.codelab-sr-only');
+          assert.equal(iconEl.getAttribute('aria-hidden'), 'true');
+          assert.equal(srEl.textContent, expectedStatuses[idx]);
+        });
+
+        // 5. Hint disclosure state and toggling
+        const hintBox = host.querySelector('#cl-hint-box');
+        const hintToggle = host.querySelector('.codelab-hint-toggle');
+        const hintBody = host.querySelector('.codelab-hint-body');
+        const hintLabel = hintToggle.querySelector('.codelab-hint-toggle__label');
+        assert.equal(hintToggle.getAttribute('aria-expanded'), 'false');
+        const hintBodyId = hintBody.getAttribute('id');
+        assert.ok(
+          hintBodyId &&
+            hintBodyId.startsWith(wb._getA11yIdPrefix()) &&
+            hintBodyId.endsWith('-hint-body'),
+          'Hint body ID must be prefixed with workbench a11y prefix'
+        );
+        assert.equal(hintToggle.getAttribute('aria-controls'), hintBodyId);
+        assert.ok(hintBody.hasAttribute('hidden'), 'Hint body must start hidden');
+        assert.equal(hintLabel.textContent, 'Show ▾');
+
+        hintToggle.dispatchEvent(new DOMEvent('click', { bubbles: true, cancelable: true }));
+        assert.ok(hintBox.classList.contains('open'));
+        assert.equal(hintToggle.getAttribute('aria-expanded'), 'true');
+        assert.equal(hintBody.hasAttribute('hidden'), false);
+        assert.equal(hintLabel.textContent, 'Hide ▴');
+
+        hintToggle.dispatchEvent(new DOMEvent('click', { bubbles: true, cancelable: true }));
+        assert.equal(hintBox.classList.contains('open'), false);
+        assert.equal(hintToggle.getAttribute('aria-expanded'), 'false');
+        assert.equal(hintBody.hasAttribute('hidden'), true);
+        assert.equal(hintLabel.textContent, 'Show ▾');
+
+        // 6. Switching to Architecture Brief drops role="tabpanel" and aria-labelledby on #cl-guide-content
+        wb.guideTab = 'readme';
+        wb._renderGuidePane();
+        assert.equal(guidePanel.getAttribute('role'), 'tabpanel');
+        assert.equal(guidePanel.getAttribute('aria-labelledby'), guideReadmeTab.getAttribute('id'));
+        assert.equal(guideContent.getAttribute('role'), null);
+        assert.equal(guideContent.getAttribute('aria-labelledby'), null);
+
+        // 7. Empty steps also drops role="tabpanel" and aria-labelledby on #cl-guide-content
+        wb.guideTab = 'steps';
+        wb.steps = [];
+        wb._renderGuidePane();
+        assert.equal(guidePanel.getAttribute('role'), 'tabpanel');
+        assert.equal(guidePanel.getAttribute('aria-labelledby'), guideStepsTab.getAttribute('id'));
+        assert.equal(guideContent.getAttribute('role'), null);
+        assert.equal(guideContent.getAttribute('aria-labelledby'), null);
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
   console.log(`\nAccessibility Regression Suite Complete: ${passed} passed, ${failed} failed\n`);
   if (failed > 0) process.exit(1);
 }

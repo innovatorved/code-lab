@@ -226,5 +226,36 @@ test('A9: Shared CSS utility classes exist in src/code-lab.css', () => {
   assert.ok(css.includes('.codelab-skip-link:not(:focus):not(:focus-visible) {'));
 });
 
+test('A10: Guided Lab pane exposes progressbar, headings, check list statuses, hint disclosure, and separate tabpanel', () => {
+  const wbSrc = fs.readFileSync(path.join(ROOT, 'src', 'workbench.ts'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT, 'src', 'code-lab.css'), 'utf8');
+  assert.ok(wbSrc.includes('<div class="codelab-guide__body" id="cl-guide-panel" role="tabpanel"'));
+  assert.ok(wbSrc.includes('aria-controls="cl-guide-panel"'));
+  assert.ok(
+    wbSrc.includes(
+      'class="codelab-step-progress-bar" role="progressbar" aria-label="Lab completion progress"'
+    )
+  );
+  assert.ok(wbSrc.includes('<div class="codelab-step-progress-bar__fill" aria-hidden="true"'));
+  assert.ok(wbSrc.includes('<h2 class="codelab-step-title">'));
+  assert.ok(wbSrc.includes('<h3 class="codelab-step-concept__label">Architecture Concept</h3>'));
+  assert.ok(wbSrc.includes('<h3 class="codelab-step-checks__title">'));
+  assert.ok(wbSrc.includes('<ul class="codelab-step-checks__list">'));
+  assert.ok(wbSrc.includes('<span class="codelab-check-icon" aria-hidden="true">'));
+  assert.ok(wbSrc.includes('<span class="codelab-sr-only">${statusLabel}</span>'));
+  assert.ok(
+    wbSrc.includes(
+      'class="codelab-hint-toggle" data-cl-action="toggle-hint" aria-expanded="false" aria-controls="${escapeHtml(hintBodyId)}"'
+    )
+  );
+  assert.ok(
+    wbSrc.includes(
+      'class="codelab-hint-body codelab-guide-prose" id="${escapeHtml(hintBodyId)}" hidden>'
+    )
+  );
+  assert.ok(css.includes('.codelab-guide__body {'));
+  assert.ok(css.includes('.codelab-step-checks__list {'));
+});
+
 console.log(`\nAccessibility Suite Complete: ${passed} passed, ${failed} failed\n`);
 if (failed > 0) process.exit(1);
