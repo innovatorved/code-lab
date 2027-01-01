@@ -2286,7 +2286,7 @@ class CodeLabWorkbench {
 
     // Execution & shell state
     this.cwd = '/workspace';
-    this.replHistory = [];
+    this.replHistory = this._sanitizeReplHistory(this.savedState?.replHistory);
     this.replHistoryIdx = -1;
     this.lastTestResults = [];
     this.terminalLogs = [
@@ -2333,6 +2333,7 @@ class CodeLabWorkbench {
       try {
         this.ptyEngine = createPTYTerminalEngine(null, {
           cwd: this.cwd,
+          history: [...this.replHistory],
           onCommand: (cmd) => this._handleReplCommand(cmd),
           onInterrupt: () => this._handleInterrupt()
         });
@@ -6559,6 +6560,7 @@ class CodeLabWorkbench {
       panelMaximized: Boolean(this.panelMaximized),
       drawerTab: this.drawerTab || undefined,
       sqlHistory: this._sanitizeSqlHistory(this.sqlHistory),
+      replHistory: this._sanitizeReplHistory(this.replHistory),
       gitState,
       updatedAt: Date.now()
     };
@@ -16959,6 +16961,9 @@ class CodeLabWorkbench {
         fontSize: fontPx || 13,
         maxScrollback: this._getTerminalScrollback(),
         initialLogs: Array.isArray(session.logs) ? session.logs : [],
+        history: Array.isArray(session.replHistory)
+          ? [...session.replHistory]
+          : [...this.replHistory],
         onCommand: (cmd) => {
           if (this._activeTerminalSessionId !== session.id) {
             this.switchTerminalSession(session.id);
@@ -34595,6 +34600,43 @@ class CodeLabWorkbench {
       }));
   }
 
+  _containsReplHistorySecret(cmd) {
+    if (typeof cmd !== 'string' || !cmd) return false;
+    return (
+      /\bauthorization\s*:/i.test(cmd) ||
+      /\bbearer\s+[A-Za-z0-9._~+/=-]{8,}/i.test(cmd) ||
+      /(?:^|[\s;&|('"`])(?:export\s+)?[A-Z0-9_]*?(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|CLIENT_?SECRET|CREDENTIALS?)\s*=\s*\S+/i.test(
+        cmd
+      ) ||
+      /(?:^|\s)--(?:password|passwd|token|api-?key|secret|access-?token|auth-?token|client-?secret)(?:=|\s+)\S+/i.test(
+        cmd
+      ) ||
+      /(?:^|\s)(?:curl|wget)\b[^\n]*?\s(?:-u|--user)\s+\S+:\S+/i.test(cmd) ||
+      /[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:[^/\s@]+@/i.test(cmd) ||
+      /\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-(?:live|test|proj|ant-api\d*-)?[A-Za-z0-9_-]{16,}|(?:AKIA|ASIA)[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/.test(
+        cmd
+      ) ||
+      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(cmd)
+    );
+  }
+
+  _sanitizeReplHistory(list) {
+    if (!Array.isArray(list)) return [];
+    const out = [];
+    for (let i = 0; i < list.length; i++) {
+      const raw = list[i];
+      if (typeof raw !== 'string') continue;
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      if (this._containsReplHistorySecret(trimmed)) continue;
+      const capped = trimmed.length > 4096 ? trimmed.slice(0, 4096) : trimmed;
+      if (out.length === 0 || out[out.length - 1] !== capped) {
+        out.push(capped);
+      }
+    }
+    return out.length > 200 ? out.slice(out.length - 200) : out;
+  }
+
   _introspectWorkspaceSqlSchema() {
     const p = getSqlPack();
     if (!p?.introspectSqliteSchema || !root.CodeLabRuntime?.createSqliteDatabase) return null;
@@ -36920,8 +36962,13 @@ class CodeLabWorkbench {
     const wasAlreadyRunning = Boolean(this.isRunning);
     const trimmed = (cmd || '').trim();
     if (!trimmed) return;
+    if (!Array.isArray(this.replHistory)) this.replHistory = [];
     if (this.replHistory[this.replHistory.length - 1] !== trimmed) {
       this.replHistory.push(trimmed);
+      if (this.replHistory.length > 200) {
+        this.replHistory.splice(0, this.replHistory.length - 200);
+      }
+      this._scheduleSaveState();
     }
     this.replHistoryIdx = -1;
     const skipEcho = Boolean(opts && opts.skipEcho);
@@ -43498,7 +43545,7 @@ class CodeLabWorkbench {
       logs: [],
       inRepl: false,
       replLang: 'node',
-      replHistory: [],
+      replHistory: Array.isArray(this.replHistory) ? [...this.replHistory] : [],
       replHistoryIdx: -1,
       beforeCursor: '',
       afterCursor: ''
