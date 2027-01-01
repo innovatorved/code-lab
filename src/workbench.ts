@@ -13514,12 +13514,15 @@ class CodeLabWorkbench {
     return true;
   }
 
-  _confirmDeletePath(kind, rawTarget) {
+  _confirmDeletePath(kind, rawTarget, opts: any = {}) {
     if (Array.isArray(kind)) {
-      return this._confirmDeletePaths(kind);
+      return this._confirmDeletePaths(
+        kind,
+        rawTarget && typeof rawTarget === 'object' ? rawTarget : opts
+      );
     }
     if (Array.isArray(rawTarget)) {
-      return this._confirmDeletePaths(rawTarget);
+      return this._confirmDeletePaths(rawTarget, opts);
     }
     const cleanTarget = this._normalizeWorkspaceRelPath(rawTarget);
     if (!cleanTarget) return Promise.resolve(false);
@@ -13536,7 +13539,12 @@ class CodeLabWorkbench {
       }
       return Promise.resolve(Boolean(ok));
     }
-    this._captureModalReturnFocus();
+    const explicitReturnFocusEl = opts && opts.returnFocusEl ? opts.returnFocusEl : null;
+    if (explicitReturnFocusEl) {
+      this._modalReturnFocusEl = explicitReturnFocusEl;
+    } else {
+      this._captureModalReturnFocus();
+    }
     const isFolder = kind === 'folder';
     const childCount = isFolder
       ? Object.keys(this.files || {}).filter((f) => f.startsWith(cleanTarget + '/')).length
@@ -13590,7 +13598,10 @@ class CodeLabWorkbench {
             </div>
           </dialog>
         `;
-      this._openModalDialog(slot, { initialFocus: '[data-cl-action="cancel-delete"]' });
+      this._openModalDialog(slot, {
+        initialFocus: '[data-cl-action="cancel-delete"]',
+        returnFocusEl: explicitReturnFocusEl || undefined
+      });
       const cancelBtn = slot.querySelector('[data-cl-action="cancel-delete"]');
       const confirmBtn = slot.querySelector('[data-cl-action="confirm-delete"]');
       const closeBtn = slot.querySelector('[data-cl-action="close-modal"]');
@@ -13607,7 +13618,7 @@ class CodeLabWorkbench {
     });
   }
 
-  _confirmDeletePaths(rawPaths) {
+  _confirmDeletePaths(rawPaths, opts: any = {}) {
     const prune =
       _wbComponents && typeof _wbComponents.pruneDescendantPaths === 'function'
         ? _wbComponents.pruneDescendantPaths
@@ -13621,7 +13632,7 @@ class CodeLabWorkbench {
     if (pruned.length === 1) {
       const only = pruned[0];
       const kind = knownFolders.has(only) && this.files[only] === undefined ? 'folder' : 'file';
-      return this._confirmDeletePath(kind, only);
+      return this._confirmDeletePath(kind, only, opts);
     }
 
     const executeBatchDelete = () => {
@@ -13643,7 +13654,12 @@ class CodeLabWorkbench {
       return Promise.resolve(true);
     }
 
-    this._captureModalReturnFocus();
+    const explicitReturnFocusEl = opts && opts.returnFocusEl ? opts.returnFocusEl : null;
+    if (explicitReturnFocusEl) {
+      this._modalReturnFocusEl = explicitReturnFocusEl;
+    } else {
+      this._captureModalReturnFocus();
+    }
     const count = pruned.length;
     const previewNames = pruned.slice(0, 3).join(', ');
     const moreSuffix = count > 3 ? `, and ${count - 3} more` : '';
@@ -13686,7 +13702,10 @@ class CodeLabWorkbench {
             </div>
           </dialog>
         `;
-      this._openModalDialog(slot, { initialFocus: '[data-cl-action="cancel-delete"]' });
+      this._openModalDialog(slot, {
+        initialFocus: '[data-cl-action="cancel-delete"]',
+        returnFocusEl: explicitReturnFocusEl || undefined
+      });
       const cancelBtn = slot.querySelector('[data-cl-action="cancel-delete"]');
       const confirmBtn = slot.querySelector('[data-cl-action="confirm-delete"]');
       const closeBtn = slot.querySelector('[data-cl-action="close-modal"]');
@@ -25767,6 +25786,7 @@ class CodeLabWorkbench {
         e.stopPropagation();
         const act = ctxBtn.dataset.ctxAction;
         const target = ctxBtn.dataset.ctxTarget || '';
+        const ctxReturnFocusEl = this._contextMenuReturnFocusEl || null;
         this.closeContextMenu();
         if (act === 'open-file' && target) this.openFile(target);
         else if (act === 'rename-file' && target) this.startInlineRename('file', target);
@@ -25797,7 +25817,8 @@ class CodeLabWorkbench {
         } else if (act === 'explorer-delete-selected') {
           const ctrl = this._getExplorerTree();
           const paths = ctrl ? ctrl.getPrunedSelection() : [];
-          if (paths.length > 0) this._confirmDeletePaths(paths);
+          if (paths.length > 0)
+            this._confirmDeletePaths(paths, { returnFocusEl: ctxReturnFocusEl });
         } else if (act === 'explorer-compare-selected') {
           const ctrl = this._getExplorerTree();
           const selectedFiles = (ctrl ? ctrl.getSelectedPaths() : []).filter(
@@ -25820,11 +25841,13 @@ class CodeLabWorkbench {
           this.openFile(target);
           this.showDiffModal(target, 'starter');
         } else if (act === 'download-file' && target) this.downloadFile(target);
-        else if (act === 'delete-file' && target) this._confirmDeletePath('file', target);
+        else if (act === 'delete-file' && target)
+          this._confirmDeletePath('file', target, { returnFocusEl: ctxReturnFocusEl });
         else if (act === 'new-file-in-folder') this.startInlineCreate('file', target);
         else if (act === 'new-subfolder') this.startInlineCreate('folder', target);
         else if (act === 'rename-folder-ctx' && target) this.startInlineRename('folder', target);
-        else if (act === 'delete-folder-ctx' && target) this._confirmDeletePath('folder', target);
+        else if (act === 'delete-folder-ctx' && target)
+          this._confirmDeletePath('folder', target, { returnFocusEl: ctxReturnFocusEl });
         else if (act === 'close-tab' && target)
           this.closeTab(target, this._contextMenuGroupId || null);
         else if (act === 'close-other-tabs' && target)
@@ -34233,8 +34256,15 @@ class CodeLabWorkbench {
         }
       });
       this._activeModalController = ctrl;
+      if (opts && opts.returnFocusEl !== undefined) {
+        this._modalReturnFocusEl = opts.returnFocusEl || null;
+      }
+      const resolvedReturnFocusEl =
+        opts && opts.returnFocusEl !== undefined
+          ? opts.returnFocusEl
+          : this._modalReturnFocusEl || undefined;
       ctrl.open({
-        returnFocusEl: this._modalReturnFocusEl || null,
+        returnFocusEl: resolvedReturnFocusEl,
         initialFocus: opts && opts.initialFocus !== undefined ? opts.initialFocus : undefined
       });
       return dlg;
@@ -34335,6 +34365,7 @@ class CodeLabWorkbench {
       }
       slot.innerHTML = '';
     }
+    const seqBeforeCloseCb = this._modalOpenSeq || 0;
     if (typeof onCloseCb === 'function') {
       try {
         onCloseCb();
@@ -34342,7 +34373,11 @@ class CodeLabWorkbench {
         void _err;
       }
     }
-    if (hadModal && (!opts || opts.restoreFocus !== false)) {
+    if (
+      hadModal &&
+      (!opts || opts.restoreFocus !== false) &&
+      (this._modalOpenSeq || 0) === seqBeforeCloseCb
+    ) {
       this._restoreWorkbenchFocus(prior);
     }
   }
@@ -35493,11 +35528,11 @@ class CodeLabWorkbench {
     }
 
     slot.innerHTML = `
-        <div class="codelab-modal-backdrop" data-cl-backdrop="share-snapshot">
-          <div class="codelab-modal codelab-share-modal" id="share-snapshot-modal" data-cl-modal="share-snapshot" data-cl-share-mode="${escapeHtml(mode)}" role="dialog" aria-modal="true" aria-labelledby="cl-share-modal-title" aria-describedby="cl-share-modal-desc" style="max-width:520px;">
+        <dialog class="codelab-dialog" id="share-snapshot-modal" data-cl-modal="share-snapshot" data-cl-backdrop="share-snapshot" data-cl-share-mode="${escapeHtml(mode)}" role="dialog" aria-modal="true" closedby="any" aria-labelledby="cl-share-modal-title" aria-describedby="cl-share-modal-desc" style="max-width:520px;">
+          <div class="codelab-modal codelab-share-modal" role="document">
             <div class="codelab-modal__header">
               <h3 id="cl-share-modal-title" class="codelab-modal__title">${escapeHtml(titleText)}</h3>
-              <button type="button" class="codelab-modal__close" data-cl-action="close-modal" aria-label="Close dialog">×</button>
+              ${this._renderModalCloseButton()}
             </div>
             <div class="codelab-modal__body">
               <p id="cl-share-modal-desc" class="codelab-share-modal__desc">${escapeHtml(descText)}</p>
@@ -35525,25 +35560,16 @@ class CodeLabWorkbench {
               </div>
             </div>
           </div>
-        </div>
+        </dialog>
       `;
 
-    const backdrop =
-      typeof slot.querySelector === 'function'
-        ? slot.querySelector('.codelab-modal-backdrop')
-        : null;
-    let pointerStartedOnBackdrop = false;
-    if (backdrop && typeof backdrop.addEventListener === 'function') {
-      backdrop.addEventListener('pointerdown', (ev) => {
-        pointerStartedOnBackdrop = ev.target === backdrop;
-      });
-      backdrop.addEventListener('click', (ev) => {
-        if (ev.target === backdrop && pointerStartedOnBackdrop) {
-          this.closeModal();
-        }
-        pointerStartedOnBackdrop = false;
-      });
-    }
+    this._openModalDialog(slot, {
+      initialFocus: url
+        ? '#cl-share-url-input'
+        : mode === 'too-large' || mode === 'length-warning'
+          ? '[data-cl-action="export-share-zip"]'
+          : '[data-cl-action="close-modal"]'
+    });
 
     const closeBtns =
       typeof slot.querySelectorAll === 'function'
@@ -35611,11 +35637,8 @@ class CodeLabWorkbench {
       });
     }
 
-    if (urlInput) {
-      if (typeof urlInput.focus === 'function') urlInput.focus();
-      if (typeof urlInput.select === 'function') urlInput.select();
-    } else if (exportZipBtn && typeof exportZipBtn.focus === 'function') {
-      exportZipBtn.focus();
+    if (urlInput && typeof urlInput.select === 'function') {
+      urlInput.select();
     }
 
     return true;
@@ -44260,11 +44283,11 @@ class CodeLabWorkbench {
       };
 
       slot.innerHTML = `
-          <div class="codelab-modal-backdrop" data-cl-backdrop="delete-workspace-confirm">
-            <div class="codelab-modal codelab-confirm-modal" id="delete-workspace-confirm-modal" data-cl-modal="delete-workspace-confirm" role="dialog" aria-modal="true" aria-labelledby="cl-delete-ws-modal-title" aria-describedby="cl-delete-ws-modal-desc" style="max-width:440px;">
+          <dialog class="codelab-dialog" id="delete-workspace-confirm-modal" data-cl-modal="delete-workspace-confirm" data-cl-backdrop="delete-workspace-confirm" role="dialog" aria-modal="true" closedby="any" aria-labelledby="cl-delete-ws-modal-title" aria-describedby="cl-delete-ws-modal-desc" style="max-width:440px;">
+            <div class="codelab-modal codelab-confirm-modal" role="document">
               <div class="codelab-modal__header">
                 <h3 id="cl-delete-ws-modal-title" class="codelab-modal__title">Delete Workspace "${escapeHtml(label)}"?</h3>
-                <button type="button" class="codelab-modal__close" data-cl-action="close-modal" aria-label="Close dialog">×</button>
+                ${this._renderModalCloseButton()}
               </div>
               <div class="codelab-modal__body">
                 <p id="cl-delete-ws-modal-desc" class="codelab-confirm-modal__desc">${escapeHtml(descText)}</p>
@@ -44274,28 +44297,15 @@ class CodeLabWorkbench {
                 </div>
               </div>
             </div>
-          </div>
+          </dialog>
         `;
 
-      const backdrop = slot.querySelector('.codelab-modal-backdrop');
-      let pointerStartedOnBackdrop = false;
-      if (backdrop) {
-        backdrop.addEventListener('pointerdown', (ev) => {
-          pointerStartedOnBackdrop = ev.target === backdrop;
-        });
-        backdrop.addEventListener('click', (ev) => {
-          if (ev.target === backdrop && pointerStartedOnBackdrop) {
-            finish(false);
-          }
-          pointerStartedOnBackdrop = false;
-        });
-      }
+      this._openModalDialog(slot, { initialFocus: '[data-cl-action="cancel-delete-workspace"]' });
       const cancelBtn = slot.querySelector('[data-cl-action="cancel-delete-workspace"]');
       const confirmBtn = slot.querySelector('[data-cl-action="confirm-delete-workspace"]');
       const closeBtn = slot.querySelector('[data-cl-action="close-modal"]');
       if (cancelBtn) {
         cancelBtn.addEventListener('click', () => finish(false));
-        if (typeof cancelBtn.focus === 'function') cancelBtn.focus();
       }
       if (closeBtn) {
         closeBtn.addEventListener('click', () => finish(false));

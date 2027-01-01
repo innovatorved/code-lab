@@ -226,5 +226,34 @@ test('A9: Shared CSS utility classes exist in src/code-lab.css', () => {
   assert.ok(css.includes('.codelab-skip-link:not(:focus):not(:focus-visible) {'));
 });
 
+test('A10: Share snapshot and delete workspace modals use native <dialog> via _openModalDialog and Cloud IDE keeps persistent <h1>', () => {
+  const wbSrc = fs.readFileSync(path.join(ROOT, 'src', 'workbench.ts'), 'utf8');
+  assert.ok(
+    wbSrc.includes('<dialog class="codelab-dialog" id="share-snapshot-modal"'),
+    '#share-snapshot-modal must render as <dialog class="codelab-dialog">'
+  );
+  assert.ok(
+    wbSrc.includes('<dialog class="codelab-dialog" id="delete-workspace-confirm-modal"'),
+    '#delete-workspace-confirm-modal must render as <dialog class="codelab-dialog">'
+  );
+  assert.ok(
+    !wbSrc.includes('class="codelab-modal-backdrop"'),
+    'src/workbench.ts must not render legacy .codelab-modal-backdrop wrappers'
+  );
+
+  const astro = fs.readFileSync(
+    path.join(ROOT, 'examples', 'cloud-ide', 'src', 'pages', 'index.astro'),
+    'utf8'
+  );
+  assert.ok(
+    astro.includes('<h1 class="cloud-topbar__workspace" id="cloud-topbar-workspace"'),
+    '#cloud-topbar must contain persistent <h1>#cloud-topbar-workspace'
+  );
+  assert.ok(
+    astro.includes('<h2 id="landing-title" class="landing-title">'),
+    '#landing-title inside #landing-overlay must use <h2>'
+  );
+});
+
 console.log(`\nAccessibility Suite Complete: ${passed} passed, ${failed} failed\n`);
 if (failed > 0) process.exit(1);
