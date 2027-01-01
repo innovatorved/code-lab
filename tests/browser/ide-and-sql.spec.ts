@@ -656,4 +656,145 @@ test.describe('Cloud IDE deferred boot and on-demand SQL styles', () => {
 
     expect(pageErrors).toEqual([]);
   });
+
+  test('SQL Query History drawer contains split panes with inline subbar filters at 1280x800', async ({
+    page
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/tests/browser/fixtures/');
+    await page.evaluate(async () => {
+      (window as any).__codelabTest.unmount();
+      (window as any).__codelabTest.mount({
+        id: 'sql-history-containment-e2e',
+        lang: 'sql',
+        sqlDialect: 'sqlite',
+        persistState: false,
+        files: {
+          'schema.sql': `
+            CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT NOT NULL, tier TEXT);
+            CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL, status TEXT, total_cents INTEGER NOT NULL);
+          `,
+          'seed.sql': `
+            INSERT INTO customers (id, name, tier) VALUES (1, 'Ada Lovelace', 'pro'), (2, 'Grace Hopper', 'enterprise');
+            INSERT INTO orders (id, customer_id, status, total_cents) VALUES (101, 1, 'paid', 4500), (102, 2, 'paid', 9200);
+          `,
+          'query.sql': [
+            'SELECT',
+            '  c.name,',
+            '  c.tier,',
+            '  COUNT(o.id) AS paid_orders,',
+            '  SUM(o.total_cents) / 100.0 AS revenue_usd',
+            'FROM customers c',
+            'JOIN orders o ON o.customer_id = c.id',
+            "WHERE o.status = 'paid'",
+            'GROUP BY c.id, c.name, c.tier',
+            'ORDER BY revenue_usd DESC;'
+          ].join('\n')
+        }
+      });
+
+      const ide = (window as any).__codelabTest.ide;
+      await ide.runSql('run', {
+        sql: 'SELECT * FROM customers;',
+        selectedSql: '',
+        effectiveSql: 'SELECT * FROM customers;'
+      });
+      await ide.runSql('run', {
+        sql: 'SELECT * FROM orders;',
+        selectedSql: '',
+        effectiveSql: 'SELECT * FROM orders;'
+      });
+      await ide.runSql('run', {
+        sql: 'SELECT * FROM nonexistent_table;',
+        selectedSql: '',
+        effectiveSql: 'SELECT * FROM nonexistent_table;'
+      });
+      await ide.runSql('run');
+    });
+
+    // Results sub-view does not render history filter controls in the subbar
+    await expect(page.locator('.cl-sql-drawer-subbar .cl-sql-history-toolbar')).toHaveCount(0);
+
+    // Switch to History sub-view
+    await page.locator('[data-cl-sql-subview="history"]').click();
+    await expect(page.locator('.cl-sql-drawer-subbar #cl-sql-history-filter')).toBeVisible();
+    await expect(page.locator('.cl-sql-drawer-subbar [data-cl-sql-history-status]')).toHaveCount(3);
+    await expect(
+      page.locator('.cl-sql-drawer-subbar [data-cl-action="sql-history-clear"]')
+    ).toBeVisible();
+    await expect(page.locator('.cl-sql-history-panel .cl-sql-history-toolbar')).toHaveCount(0);
+
+    // Verify vertical containment, single-row header, visible SQL lines, and independent scrolling
+    const layout = await page.evaluate(() => {
+      const panel = document.querySelector('.cl-sql-history-panel') as HTMLElement;
+      const list = document.querySelector('.cl-sql-history-list') as HTMLElement;
+      const detail = document.querySelector('.cl-sql-history-detail') as HTMLElement;
+      const header = document.querySelector('.cl-sql-history-detail__header') as HTMLElement;
+      const sql = document.querySelector('.cl-sql-history-detail__sql') as HTMLElement;
+      const sqlCs = getComputedStyle(sql);
+      const lineHeight = parseFloat(sqlCs.lineHeight);
+      const innerHeight =
+        sql.clientHeight - parseFloat(sqlCs.paddingTop) - parseFloat(sqlCs.paddingBottom);
+      const actionTops = Array.from(
+        document.querySelectorAll('.cl-sql-history-detail__actions button')
+      ).map((btn) => Math.round(btn.getBoundingClientRect().top));
+      return {
+        panelClientHeight: panel.clientHeight,
+        panelScrollHeight: panel.scrollHeight,
+        detailBottom: detail.getBoundingClientRect().bottom,
+        viewportHeight: window.innerHeight,
+        headerHeight: header.getBoundingClientRect().height,
+        actionTops,
+        listClientHeight: list.clientHeight,
+        listScrollHeight: list.scrollHeight,
+        sqlClientHeight: sql.clientHeight,
+        sqlScrollHeight: sql.scrollHeight,
+        visibleSqlLines: innerHeight / lineHeight
+      };
+    });
+
+    expect(layout.panelScrollHeight).toBeLessThanOrEqual(layout.panelClientHeight);
+    expect(layout.detailBottom).toBeLessThanOrEqual(layout.viewportHeight);
+    expect(layout.headerHeight).toBeLessThanOrEqual(34);
+    expect(new Set(layout.actionTops).size).toBe(1);
+    expect(layout.visibleSqlLines).toBeGreaterThanOrEqual(3);
+    expect(layout.listScrollHeight).toBeGreaterThan(layout.listClientHeight);
+    expect(layout.sqlScrollHeight).toBeGreaterThan(layout.sqlClientHeight);
+
+    // Resizing bottom panel taller expands both panes beyond legacy 180px/300px caps
+    await page.evaluate(() => {
+      const drawer = document.querySelector('.codelab-drawer, #cl-drawer') as HTMLElement | null;
+      if (drawer) drawer.style.height = '460px';
+    });
+    const resized = await page.evaluate(() => {
+      const list = document.querySelector('.cl-sql-history-list') as HTMLElement;
+      const sql = document.querySelector('.cl-sql-history-detail__sql') as HTMLElement;
+      return { listClientHeight: list.clientHeight, sqlClientHeight: sql.clientHeight };
+    });
+    expect(resized.listClientHeight).toBeGreaterThan(300);
+    expect(resized.sqlClientHeight).toBeGreaterThan(180);
+
+    // Inline filter controls & actions continue to work
+    await page.locator('[data-cl-sql-history-status="error"]').click();
+    await expect(page.locator('.cl-sql-history-item')).toHaveCount(1);
+    await page.locator('[data-cl-sql-history-status="all"]').click();
+    await expect(page.locator('.cl-sql-history-item')).toHaveCount(4);
+
+    await page.locator('#cl-sql-history-filter').fill('orders');
+    await expect(page.locator('.cl-sql-history-item')).toHaveCount(2);
+    await page.locator('#cl-sql-history-filter').fill('');
+    await expect(page.locator('.cl-sql-history-item')).toHaveCount(4);
+
+    await page.locator('[data-cl-action="sql-history-inspect"]').click();
+    await expect(page.locator('.cl-sql-results-table')).toBeVisible();
+
+    await page.locator('[data-cl-sql-subview="history"]').click();
+    await page.locator('[data-cl-action="sql-history-clear"]').click();
+    await expect(page.locator('.cl-sql-history-item')).toHaveCount(0);
+
+    expect(pageErrors).toEqual([]);
+  });
 });

@@ -755,27 +755,9 @@ function renderSqlResultBodyHtml(
   return `<div style="padding:10px;">${inspectedBanner}${verificationHtml}${errHtml}${tableHtml}${planHtml}</div>`;
 }
 
-function renderSqlHistorySubViewHtml(opts: SqlDrawerRenderOptions): string {
-  const filterQuery = String(opts.historyFilter || '')
-    .trim()
-    .toLowerCase();
+function renderSqlHistoryToolbarHtml(opts: SqlDrawerRenderOptions): string {
   const statusFilter = opts.historyStatusFilter || 'all';
-  const filtered = opts.history.filter((entry) => {
-    if (statusFilter === 'error' && !entry.error) return false;
-    if (statusFilter === 'success' && entry.error) return false;
-    if (!filterQuery) return true;
-    return (
-      entry.sql.toLowerCase().includes(filterQuery) ||
-      entry.dialect.toLowerCase().includes(filterQuery) ||
-      entry.mode.toLowerCase().includes(filterQuery) ||
-      (entry.error ? entry.error.toLowerCase().includes(filterQuery) : false)
-    );
-  });
-
-  const selectedEntry =
-    filtered.find((e) => e.id === opts.selectedHistoryId) || filtered[0] || null;
-
-  const toolbarHtml = `
+  return `
     <div class="cl-sql-history-toolbar">
       <input
         type="search"
@@ -799,11 +781,31 @@ function renderSqlHistorySubViewHtml(opts: SqlDrawerRenderOptions): string {
       }
     </div>
   `;
+}
+
+function renderSqlHistorySubViewHtml(opts: SqlDrawerRenderOptions): string {
+  const filterQuery = String(opts.historyFilter || '')
+    .trim()
+    .toLowerCase();
+  const statusFilter = opts.historyStatusFilter || 'all';
+  const filtered = opts.history.filter((entry) => {
+    if (statusFilter === 'error' && !entry.error) return false;
+    if (statusFilter === 'success' && entry.error) return false;
+    if (!filterQuery) return true;
+    return (
+      entry.sql.toLowerCase().includes(filterQuery) ||
+      entry.dialect.toLowerCase().includes(filterQuery) ||
+      entry.mode.toLowerCase().includes(filterQuery) ||
+      (entry.error ? entry.error.toLowerCase().includes(filterQuery) : false)
+    );
+  });
+
+  const selectedEntry =
+    filtered.find((e) => e.id === opts.selectedHistoryId) || filtered[0] || null;
 
   if (opts.history.length === 0) {
     return `
       <div class="cl-sql-history-panel">
-        ${toolbarHtml}
         <div class="codelab-sidebar-empty" role="status">
           No SQL queries executed yet. Run a query to record execution timing, row counts, and errors here.
         </div>
@@ -814,7 +816,6 @@ function renderSqlHistorySubViewHtml(opts: SqlDrawerRenderOptions): string {
   if (filtered.length === 0) {
     return `
       <div class="cl-sql-history-panel">
-        ${toolbarHtml}
         <div class="codelab-sidebar-empty" role="status">
           No history entries match the current filter.
         </div>
@@ -887,7 +888,6 @@ function renderSqlHistorySubViewHtml(opts: SqlDrawerRenderOptions): string {
 
   return `
     <div class="cl-sql-history-panel">
-      ${toolbarHtml}
       <div class="cl-sql-history-split">
         <div class="cl-sql-history-list" role="listbox" aria-label="Executed SQL queries">
           ${listHtml}
@@ -910,27 +910,30 @@ export function renderSqlResultsDrawerHtml(opts: SqlDrawerRenderOptions): string
       : opts.lastResult;
 
   const headerHtml = `
-    <div class="cl-sql-drawer-subbar" role="tablist" aria-label="SQL Results View">
-      <button
-        type="button"
-        role="tab"
-        id="cl-sql-subtab-results-${escapeHtml(opts.instanceId)}"
-        class="cl-sql-drawer-subtab ${subView === 'results' ? 'active' : ''}"
-        aria-selected="${subView === 'results' ? 'true' : 'false'}"
-        data-cl-sql-subview="results"
-      >
-        Results
-      </button>
-      <button
-        type="button"
-        role="tab"
-        id="cl-sql-subtab-history-${escapeHtml(opts.instanceId)}"
-        class="cl-sql-drawer-subtab ${subView === 'history' ? 'active' : ''}"
-        aria-selected="${subView === 'history' ? 'true' : 'false'}"
-        data-cl-sql-subview="history"
-      >
-        History <span class="cl-sql-drawer-subtab__count" id="cl-sql-history-count">${count}</span>
-      </button>
+    <div class="cl-sql-drawer-subbar">
+      <div class="cl-sql-drawer-subtabs" role="tablist" aria-label="SQL Results View">
+        <button
+          type="button"
+          role="tab"
+          id="cl-sql-subtab-results-${escapeHtml(opts.instanceId)}"
+          class="cl-sql-drawer-subtab ${subView === 'results' ? 'active' : ''}"
+          aria-selected="${subView === 'results' ? 'true' : 'false'}"
+          data-cl-sql-subview="results"
+        >
+          Results
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="cl-sql-subtab-history-${escapeHtml(opts.instanceId)}"
+          class="cl-sql-drawer-subtab ${subView === 'history' ? 'active' : ''}"
+          aria-selected="${subView === 'history' ? 'true' : 'false'}"
+          data-cl-sql-subview="history"
+        >
+          History <span class="cl-sql-drawer-subtab__count" id="cl-sql-history-count">${count}</span>
+        </button>
+      </div>
+      ${subView === 'history' ? renderSqlHistoryToolbarHtml(opts) : ''}
     </div>
   `;
 
