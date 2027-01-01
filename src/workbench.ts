@@ -2167,6 +2167,11 @@ class CodeLabWorkbench {
     this._stepDecorations = null;
     this._stepDecorationsEditor = null;
     this.cursorPos = { lineNumber: 1, column: 1 };
+    this._navHistory = [];
+    this._navHistoryIndex = -1;
+    this._isNavigatingHistory = false;
+    this._lastEditLocation = null;
+    this._lastCursorTrack = null;
     this.lastRunDurationMs = null;
     this.runtimeStatusState = 'idle';
     this.runtimeStatusText =
@@ -3033,12 +3038,59 @@ class CodeLabWorkbench {
     if (typeof editorInstance.onDidChangeCursorPosition === 'function') {
       editorInstance.onDidChangeCursorPosition((e) => {
         if (e && e.position && this.activeGroupId === groupId) {
+          const prevTrack = this._lastCursorTrack;
+          const nextLine = e.position.lineNumber;
+          const nextCol = e.position.column;
           this.cursorPos = {
-            lineNumber: e.position.lineNumber,
-            column: e.position.column,
-            ln: e.position.lineNumber,
-            col: e.position.column
+            lineNumber: nextLine,
+            column: nextCol,
+            ln: nextLine,
+            col: nextCol
           };
+          const activeFile = this.activeFile;
+          if (
+            !this._isNavigatingHistory &&
+            activeFile &&
+            this.files &&
+            this.files[activeFile] !== undefined
+          ) {
+            if (prevTrack && prevTrack.filename === activeFile && prevTrack.groupId === groupId) {
+              const lineDelta = Math.abs(nextLine - prevTrack.lineNumber);
+              if (lineDelta > 1) {
+                this._pushNavHistory(prevTrack);
+                this._pushNavHistory({
+                  filename: activeFile,
+                  lineNumber: nextLine,
+                  column: nextCol,
+                  groupId
+                });
+              } else if (lineDelta === 0) {
+                const curEntry =
+                  this._navHistoryIndex >= 0 ? this._navHistory[this._navHistoryIndex] : null;
+                if (
+                  curEntry &&
+                  curEntry.filename === activeFile &&
+                  curEntry.groupId === groupId &&
+                  curEntry.lineNumber === nextLine
+                ) {
+                  curEntry.column = Math.max(1, Math.floor(Number(nextCol) || 1));
+                }
+              }
+            } else if (!this._navHistory || this._navHistory.length === 0) {
+              this._pushNavHistory({
+                filename: activeFile,
+                lineNumber: nextLine,
+                column: nextCol,
+                groupId
+              });
+            }
+            this._lastCursorTrack = {
+              filename: activeFile,
+              lineNumber: nextLine,
+              column: nextCol,
+              groupId
+            };
+          }
           this._updateCursorStatusBar();
           this._scheduleBreadcrumbs();
           this._updateEditorGitBlame();
@@ -3499,6 +3551,13 @@ class CodeLabWorkbench {
       this.files[fname] = nextVal;
       this._userEditSeq = (this._userEditSeq || 0) + 1;
       this._markFileDirty(fname);
+      const editUpTo = nextVal.slice(0, selStart).split('\n');
+      this._recordLastEditLocation(
+        fname,
+        editUpTo.length,
+        editUpTo[editUpTo.length - 1].length + 1,
+        'secondary'
+      );
       this._updateSecondaryFallbackGutter();
       const primary = this._getPrimaryGroup();
       if (primary && primary.activeFile === fname) {
@@ -4437,6 +4496,24 @@ class CodeLabWorkbench {
           handler: () => this.openProblemsPanel()
         });
         this.commands.registerCommand({
+          id: 'workbench.action.navigateBack',
+          title: 'Go: Back',
+          category: 'Go',
+          handler: () => this.navigateBack()
+        });
+        this.commands.registerCommand({
+          id: 'workbench.action.navigateForward',
+          title: 'Go: Forward',
+          category: 'Go',
+          handler: () => this.navigateForward()
+        });
+        this.commands.registerCommand({
+          id: 'workbench.action.navigateToLastEditLocation',
+          title: 'Go: Last Edit Location',
+          category: 'Go',
+          handler: () => this.navigateToLastEditLocation()
+        });
+        this.commands.registerCommand({
           id: 'workbench.action.gotoLine',
           title: 'Go: Go to Line/Column...',
           category: 'Go',
@@ -4685,6 +4762,11 @@ class CodeLabWorkbench {
           { key: 'Mod+\\', command: 'workbench.action.splitEditorRight' },
           { key: 'Mod+p', command: 'workbench.action.quickOpen' },
           { key: 'Mod+Shift+p', command: 'workbench.action.showCommands' },
+          { key: 'Ctrl+-', command: 'workbench.action.navigateBack' },
+          { key: 'Alt+Left', command: 'workbench.action.navigateBack' },
+          { key: 'Ctrl+Shift+-', command: 'workbench.action.navigateForward' },
+          { key: 'Alt+Right', command: 'workbench.action.navigateForward' },
+          { key: 'Ctrl+k Ctrl+q', command: 'workbench.action.navigateToLastEditLocation' },
           { key: 'Ctrl+g', command: 'workbench.action.gotoLine' },
           { key: 'Mod+Shift+o', command: 'workbench.action.gotoSymbol' },
           { key: 'Mod+Shift+.', command: 'breadcrumbs.focusAndSelect' },
@@ -14661,6 +14743,7 @@ class CodeLabWorkbench {
     this._clearDiagnosticsForPath(cleanSrc, false);
     this._evictDocumentSymbolCache(cleanSrc);
     this._evictDocumentSymbolCache(targetPath);
+    this._remapNavHistoryPath(cleanSrc, targetPath);
 
     const oldModel = this.models.get(cleanSrc);
     if (oldModel) {
@@ -14972,6 +15055,7 @@ class CodeLabWorkbench {
       this.files[newPath] = content;
       this._evictDocumentSymbolCache(oldPath);
       this._evictDocumentSymbolCache(newPath);
+      this._remapNavHistoryPath(oldPath, newPath);
       if (this._compareSelectedFile === oldPath) {
         this._compareSelectedFile = null;
       }
@@ -15323,6 +15407,7 @@ class CodeLabWorkbench {
     for (const f of matchingFiles) {
       delete this.files[f];
       this._evictDocumentSymbolCache(f);
+      this._pruneNavHistoryForDeletedFile(f);
       if (this._compareSelectedFile === f) {
         this._compareSelectedFile = null;
       }
@@ -16031,6 +16116,7 @@ class CodeLabWorkbench {
     delete this.files[clean];
     this._syncSearchWorkerDelta(null, [clean]);
     this._evictDocumentSymbolCache(clean);
+    this._pruneNavHistoryForDeletedFile(clean);
     if (this._compareSelectedFile === clean) {
       this._compareSelectedFile = null;
     }
@@ -17916,7 +18002,235 @@ class CodeLabWorkbench {
     this._bindProblemItemKeyboard(bodyEl);
   }
 
+  _clampLocationToFile(filename, rawLine, rawCol) {
+    const content =
+      this.files && typeof this.files[filename] === 'string' ? this.files[filename] : '';
+    const lines = content.split('\n');
+    const maxLine = Math.max(1, lines.length);
+    const lineNumber = Math.min(Math.max(1, Math.floor(Number(rawLine) || 1)), maxLine);
+    const lineText = lines[lineNumber - 1] || '';
+    const column = Math.min(Math.max(1, Math.floor(Number(rawCol) || 1)), lineText.length + 1);
+    return { lineNumber, column };
+  }
+
+  _getCurrentNavLocation(groupIdOverride = null) {
+    const groupId =
+      groupIdOverride === 'secondary' && this._isSplitOpen()
+        ? 'secondary'
+        : groupIdOverride === 'primary'
+          ? 'primary'
+          : this.activeGroupId === 'secondary' && this._isSplitOpen()
+            ? 'secondary'
+            : 'primary';
+    const grp = this._getGroupById(groupId) || this._getPrimaryGroup();
+    const filename = grp ? grp.activeFile : this.activeFile;
+    if (!filename || !this.files || this.files[filename] === undefined) return null;
+    let rawLine = (this.cursorPos && (this.cursorPos.lineNumber || this.cursorPos.ln)) || 1;
+    let rawCol = (this.cursorPos && (this.cursorPos.column || this.cursorPos.col)) || 1;
+    if (grp && grp.editor && typeof grp.editor.getPosition === 'function') {
+      try {
+        const pos = grp.editor.getPosition();
+        if (pos && typeof pos.lineNumber === 'number') {
+          rawLine = pos.lineNumber;
+          rawCol = typeof pos.column === 'number' ? pos.column : 1;
+        }
+      } catch (_err) {
+        void _err;
+      }
+    }
+    const clamped = this._clampLocationToFile(filename, rawLine, rawCol);
+    return {
+      filename,
+      lineNumber: clamped.lineNumber,
+      column: clamped.column,
+      groupId
+    };
+  }
+
+  _pushNavHistory(loc) {
+    if (this._isNavigatingHistory) return;
+    if (!loc || !loc.filename || !this.files || this.files[loc.filename] === undefined) return;
+    if (!Array.isArray(this._navHistory)) {
+      this._navHistory = [];
+      this._navHistoryIndex = -1;
+    }
+    const clamped = this._clampLocationToFile(loc.filename, loc.lineNumber, loc.column);
+    const entry = {
+      filename: loc.filename,
+      lineNumber: clamped.lineNumber,
+      column: clamped.column,
+      groupId: loc.groupId === 'secondary' ? 'secondary' : 'primary'
+    };
+    const cur =
+      this._navHistoryIndex >= 0 && this._navHistoryIndex < this._navHistory.length
+        ? this._navHistory[this._navHistoryIndex]
+        : null;
+    if (
+      cur &&
+      cur.filename === entry.filename &&
+      cur.groupId === entry.groupId &&
+      cur.lineNumber === entry.lineNumber
+    ) {
+      cur.column = entry.column;
+      return;
+    }
+    if (this._navHistoryIndex < this._navHistory.length - 1) {
+      this._navHistory.splice(this._navHistoryIndex + 1);
+    }
+    this._navHistory.push(entry);
+    const maxEntries = 50;
+    if (this._navHistory.length > maxEntries) {
+      this._navHistory.splice(0, this._navHistory.length - maxEntries);
+    }
+    this._navHistoryIndex = this._navHistory.length - 1;
+  }
+
+  _recordLastEditLocation(filename, lineNumber, column, groupId = 'primary') {
+    if (!filename || !this.files || this.files[filename] === undefined) return;
+    const clamped = this._clampLocationToFile(filename, lineNumber, column);
+    this._lastEditLocation = {
+      filename,
+      lineNumber: clamped.lineNumber,
+      column: clamped.column,
+      groupId: groupId === 'secondary' ? 'secondary' : 'primary'
+    };
+  }
+
+  _restoreNavLocation(entry) {
+    if (!entry || !entry.filename || !this.files || this.files[entry.filename] === undefined) {
+      return false;
+    }
+    const clamped = this._clampLocationToFile(entry.filename, entry.lineNumber, entry.column);
+    const targetGroupId =
+      entry.groupId === 'secondary' && this._isSplitOpen() ? 'secondary' : 'primary';
+    this._isNavigatingHistory = true;
+    try {
+      const grp = this._getGroupById(targetGroupId) || this._getPrimaryGroup();
+      if (this.activeGroupId !== targetGroupId || !grp || grp.activeFile !== entry.filename) {
+        this.openFile(entry.filename, '', { groupId: targetGroupId });
+      }
+      this._revealLineColInActiveEditor(clamped.lineNumber, clamped.column);
+      this._lastCursorTrack = {
+        filename: entry.filename,
+        lineNumber: clamped.lineNumber,
+        column: clamped.column,
+        groupId: targetGroupId
+      };
+      return true;
+    } finally {
+      this._isNavigatingHistory = false;
+    }
+  }
+
+  navigateBack() {
+    if (!Array.isArray(this._navHistory) || this._navHistory.length === 0) return false;
+    if (this._navHistoryIndex <= 0) return false;
+    for (let idx = this._navHistoryIndex - 1; idx >= 0; idx--) {
+      const candidate = this._navHistory[idx];
+      if (candidate && this.files && this.files[candidate.filename] !== undefined) {
+        this._navHistoryIndex = idx;
+        return this._restoreNavLocation(candidate);
+      }
+    }
+    return false;
+  }
+
+  navigateForward() {
+    if (!Array.isArray(this._navHistory) || this._navHistory.length === 0) return false;
+    if (this._navHistoryIndex < 0 || this._navHistoryIndex >= this._navHistory.length - 1) {
+      return false;
+    }
+    for (let idx = this._navHistoryIndex + 1; idx < this._navHistory.length; idx++) {
+      const candidate = this._navHistory[idx];
+      if (candidate && this.files && this.files[candidate.filename] !== undefined) {
+        this._navHistoryIndex = idx;
+        return this._restoreNavLocation(candidate);
+      }
+    }
+    return false;
+  }
+
+  navigateToLastEditLocation() {
+    const loc = this._lastEditLocation;
+    if (!loc || !loc.filename || !this.files || this.files[loc.filename] === undefined) {
+      return false;
+    }
+    const before = this._getCurrentNavLocation();
+    if (before) {
+      this._pushNavHistory(before);
+    }
+    const clamped = this._clampLocationToFile(loc.filename, loc.lineNumber, loc.column);
+    const targetGroupId =
+      loc.groupId === 'secondary' && this._isSplitOpen() ? 'secondary' : 'primary';
+    const dest = {
+      filename: loc.filename,
+      lineNumber: clamped.lineNumber,
+      column: clamped.column,
+      groupId: targetGroupId
+    };
+    this._pushNavHistory(dest);
+    return this._restoreNavLocation(dest);
+  }
+
+  _pruneNavHistoryForDeletedFile(filename) {
+    if (!filename) return;
+    if (Array.isArray(this._navHistory) && this._navHistory.length > 0) {
+      const nextHistory = [];
+      let nextIndex = this._navHistoryIndex;
+      for (let i = 0; i < this._navHistory.length; i++) {
+        const entry = this._navHistory[i];
+        if (entry && entry.filename === filename) {
+          if (i <= this._navHistoryIndex) {
+            nextIndex--;
+          }
+        } else if (entry) {
+          const prev = nextHistory[nextHistory.length - 1];
+          if (
+            prev &&
+            prev.filename === entry.filename &&
+            prev.groupId === entry.groupId &&
+            prev.lineNumber === entry.lineNumber
+          ) {
+            if (i <= this._navHistoryIndex) {
+              nextIndex--;
+            }
+            prev.column = entry.column;
+          } else {
+            nextHistory.push(entry);
+          }
+        }
+      }
+      this._navHistory = nextHistory;
+      this._navHistoryIndex =
+        nextHistory.length === 0 ? -1 : Math.max(0, Math.min(nextIndex, nextHistory.length - 1));
+    }
+    if (this._lastEditLocation && this._lastEditLocation.filename === filename) {
+      this._lastEditLocation = null;
+    }
+    if (this._lastCursorTrack && this._lastCursorTrack.filename === filename) {
+      this._lastCursorTrack = null;
+    }
+  }
+
+  _remapNavHistoryPath(oldPath, newPath) {
+    if (!oldPath || !newPath || oldPath === newPath) return;
+    if (Array.isArray(this._navHistory)) {
+      for (const entry of this._navHistory) {
+        if (entry && entry.filename === oldPath) {
+          entry.filename = newPath;
+        }
+      }
+    }
+    if (this._lastEditLocation && this._lastEditLocation.filename === oldPath) {
+      this._lastEditLocation.filename = newPath;
+    }
+    if (this._lastCursorTrack && this._lastCursorTrack.filename === oldPath) {
+      this._lastCursorTrack.filename = newPath;
+    }
+  }
+
   _revealLineColInActiveEditor(rawLine, rawCol) {
+    const beforeLoc = !this._isNavigatingHistory ? this._getCurrentNavLocation() : null;
     const line = Math.max(1, Math.floor(Number(rawLine) || 1));
     const col = Math.max(1, Math.floor(Number(rawCol) || 1));
     this.cursorPos = { lineNumber: line, column: col, ln: line, col };
@@ -18013,6 +18327,25 @@ class CodeLabWorkbench {
         if (!sqlTa && typeof this._updateFallbackGutter === 'function') {
           this._updateFallbackGutter();
         }
+      }
+    }
+    if (!this._isNavigatingHistory) {
+      const activeFile = this.activeFile;
+      if (beforeLoc && (beforeLoc.lineNumber !== line || this._navHistory.length === 0)) {
+        this._pushNavHistory(beforeLoc);
+      }
+      if (activeFile && this.files && this.files[activeFile] !== undefined) {
+        const groupId =
+          this.activeGroupId === 'secondary' && this._isSplitOpen() ? 'secondary' : 'primary';
+        const clamped = this._clampLocationToFile(activeFile, line, col);
+        const destLoc = {
+          filename: activeFile,
+          lineNumber: clamped.lineNumber,
+          column: clamped.column,
+          groupId
+        };
+        this._pushNavHistory(destLoc);
+        this._lastCursorTrack = { ...destLoc };
       }
     }
     this._updateStatusBar();
@@ -24137,6 +24470,13 @@ class CodeLabWorkbench {
       this.files[fname] = nextVal;
       this._userEditSeq = (this._userEditSeq || 0) + 1;
       this._markFileDirty(fname);
+      const editUpTo = nextVal.slice(0, selStart).split('\n');
+      this._recordLastEditLocation(
+        fname,
+        editUpTo.length,
+        editUpTo[editUpTo.length - 1].length + 1,
+        'primary'
+      );
       this._updateFallbackGutter();
       const sec = this._getSecondaryGroup();
       if (sec && sec.activeFile === fname && this.container) {
@@ -24971,12 +25311,47 @@ class CodeLabWorkbench {
         }
       }
       if (model && typeof model.onDidChangeContent === 'function') {
-        model.onDidChangeContent(() => {
+        model.onDidChangeContent((e) => {
           const val = model.getValue();
           this.files[filename] = val;
           if (!this._syncingWorkspaceSettingsFile && !this._syncingModelFromFiles) {
             this._userEditSeq = (this._userEditSeq || 0) + 1;
             this._markFileDirty(filename);
+            const editGroupId =
+              this.activeGroupId === 'secondary' &&
+              this._isSplitOpen() &&
+              this._getSecondaryGroup()?.activeFile === filename
+                ? 'secondary'
+                : 'primary';
+            const editGrp = this._getGroupById(editGroupId) || this._getPrimaryGroup();
+            let editLine =
+              (this.cursorPos && (this.cursorPos.lineNumber || this.cursorPos.ln)) || 1;
+            let editCol = (this.cursorPos && (this.cursorPos.column || this.cursorPos.col)) || 1;
+            if (editGrp && editGrp.editor && typeof editGrp.editor.getPosition === 'function') {
+              try {
+                const pos = editGrp.editor.getPosition();
+                if (pos && typeof pos.lineNumber === 'number') {
+                  editLine = pos.lineNumber;
+                  editCol = typeof pos.column === 'number' ? pos.column : 1;
+                }
+              } catch (_err) {
+                void _err;
+              }
+            } else if (
+              e &&
+              Array.isArray(e.changes) &&
+              e.changes.length > 0 &&
+              e.changes[0].range
+            ) {
+              const ch = e.changes[0];
+              const insertedLines = String(ch.text || '').split('\n');
+              editLine = (ch.range.startLineNumber || 1) + insertedLines.length - 1;
+              editCol =
+                insertedLines.length > 1
+                  ? insertedLines[insertedLines.length - 1].length + 1
+                  : (ch.range.startColumn || 1) + insertedLines[0].length;
+            }
+            this._recordLastEditLocation(filename, editLine, editCol, editGroupId);
           }
           this._scheduleSaveState();
           this._notifyCodeChange(filename, val);
@@ -33332,6 +33707,10 @@ class CodeLabWorkbench {
     if (!this.files || this.files[filename] === undefined) return;
     this._closeBreadcrumbPicker({ restoreFocus: false });
     this._dismissActiveInlineDiffs({ skipSync: true });
+    const prevGroupId =
+      this.activeGroupId === 'secondary' && this._isSplitOpen() ? 'secondary' : 'primary';
+    const prevGrp = this._getGroupById(prevGroupId) || this._getPrimaryGroup();
+    const prevFile = prevGrp ? prevGrp.activeFile : null;
     const targetGroupId =
       opts && opts.groupId === 'secondary' && this._isSplitOpen()
         ? 'secondary'
@@ -33340,6 +33719,13 @@ class CodeLabWorkbench {
           : this.activeGroupId === 'secondary' && this._isSplitOpen()
             ? 'secondary'
             : 'primary';
+    const isFileOrGroupSwitch = prevFile !== filename || prevGroupId !== targetGroupId;
+    if (!this._isNavigatingHistory && prevFile && isFileOrGroupSwitch) {
+      const prevLoc = this._getCurrentNavLocation(prevGroupId);
+      if (prevLoc) {
+        this._pushNavHistory(prevLoc);
+      }
+    }
     this.activeGroupId = targetGroupId;
     const grp = this._getGroupById(targetGroupId) || this._getPrimaryGroup();
     if (
@@ -33426,6 +33812,39 @@ class CodeLabWorkbench {
           }
         }
       }
+    }
+
+    if (
+      !this._isNavigatingHistory &&
+      (isFileOrGroupSwitch || !this._navHistory || this._navHistory.length === 0)
+    ) {
+      let destLine = 1;
+      let destCol = 1;
+      if (targetEditor && typeof targetEditor.getPosition === 'function') {
+        try {
+          const pos = targetEditor.getPosition();
+          if (pos && typeof pos.lineNumber === 'number') {
+            destLine = pos.lineNumber;
+            destCol = typeof pos.column === 'number' ? pos.column : 1;
+          }
+        } catch (_err) {
+          void _err;
+        }
+      } else if (!prevFile || prevFile === filename) {
+        destLine = (this.cursorPos && (this.cursorPos.lineNumber || this.cursorPos.ln)) || 1;
+        destCol = (this.cursorPos && (this.cursorPos.column || this.cursorPos.col)) || 1;
+      } else {
+        this.cursorPos = { lineNumber: 1, column: 1, ln: 1, col: 1 };
+      }
+      const clampedDest = this._clampLocationToFile(filename, destLine, destCol);
+      const nextLoc = {
+        filename,
+        lineNumber: clampedDest.lineNumber,
+        column: clampedDest.column,
+        groupId: grp.id
+      };
+      this._pushNavHistory(nextLoc);
+      this._lastCursorTrack = { ...nextLoc };
     }
   }
 
@@ -46760,6 +47179,28 @@ class CodeLabWorkbench {
       ],
       go: [
         {
+          label: 'Back',
+          shortcut:
+            this.formatCommandShortcut('workbench.action.navigateBack') ||
+            this._formatShortcutKey('Alt+Left'),
+          cmd: 'go:back'
+        },
+        {
+          label: 'Forward',
+          shortcut:
+            this.formatCommandShortcut('workbench.action.navigateForward') ||
+            this._formatShortcutKey('Alt+Right'),
+          cmd: 'go:forward'
+        },
+        {
+          label: 'Last Edit Location',
+          shortcut:
+            this.formatCommandShortcut('workbench.action.navigateToLastEditLocation') ||
+            this._formatShortcutKey('Ctrl+k Ctrl+q'),
+          cmd: 'go:last-edit'
+        },
+        { divider: true },
+        {
           label: 'Go to File...',
           shortcut: this.formatCommandShortcut('workbench.action.quickOpen'),
           cmd: 'go:file'
@@ -47189,6 +47630,12 @@ class CodeLabWorkbench {
       this.setTheme('light');
     } else if (cmd === 'view:theme-hc') {
       this.setTheme('high-contrast');
+    } else if (cmd === 'go:back') {
+      this.navigateBack();
+    } else if (cmd === 'go:forward') {
+      this.navigateForward();
+    } else if (cmd === 'go:last-edit') {
+      this.navigateToLastEditLocation();
     } else if (cmd === 'go:file') {
       this.openCommandPalette('files');
     } else if (cmd === 'go:symbol-editor') {
@@ -48541,6 +48988,7 @@ class CodeLabWorkbench {
         const parts = String(input.value || '').split(':');
         const ln = Math.max(1, parseInt(parts[0], 10) || 1);
         const col = Math.max(1, parseInt(parts[1], 10) || 1);
+        const beforeLoc = !this._isNavigatingHistory ? this._getCurrentNavLocation() : null;
         this.closeModal();
         if (this.editor && typeof this.editor.setPosition === 'function') {
           this.cursorPos = { lineNumber: ln, column: col, ln, col };
@@ -48591,6 +49039,14 @@ class CodeLabWorkbench {
           }
         } else {
           this.cursorPos = { lineNumber: ln, column: col, ln, col };
+        }
+        if (!this._isNavigatingHistory) {
+          if (beforeLoc) this._pushNavHistory(beforeLoc);
+          const afterLoc = this._getCurrentNavLocation();
+          if (afterLoc) {
+            this._pushNavHistory(afterLoc);
+            this._lastCursorTrack = { ...afterLoc };
+          }
         }
         this._updateStatusBar();
         this._renderBreadcrumbs();
