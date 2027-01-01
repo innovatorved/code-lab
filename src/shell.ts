@@ -6741,17 +6741,56 @@ function collectPreviewAssetFiles(vfs, rootDir, maxFiles = 200) {
   return files;
 }
 
-function injectPreviewExtras(html, importMap) {
+function encodeBase64Utf8(str) {
+  const text = String(str || '');
+  if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
+    return Buffer.from(text, 'utf8').toString('base64');
+  }
+  if (typeof TextEncoder !== 'undefined' && typeof btoa === 'function') {
+    const bytes = new TextEncoder().encode(text);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+    return btoa(binary);
+  }
+  return '';
+}
+
+function toCanonicalPreviewSourceUrl(relPath) {
+  return `codelab://workspace/${String(relPath || '').replace(/^\/+/, '')}`;
+}
+
+function appendPreviewSourceMapComments(code, canonicalUrl, map) {
+  let out = String(code || '');
+  if (!out.endsWith('\n')) out += '\n';
+  out += `//# sourceURL=${canonicalUrl}\n`;
+  if (map && typeof map === 'object') {
+    try {
+      const b64 = encodeBase64Utf8(JSON.stringify(map));
+      if (b64) {
+        out += `//# sourceMappingURL=data:application/json;charset=utf-8;base64,${b64}\n`;
+      }
+    } catch (err) {
+      _shellLogger.debug('Preview source map encoding skipped.', canonicalUrl, err);
+    }
+  }
+  return out;
+}
+
+function injectPreviewExtras(html, importMap, sourceMaps = null) {
   let out = html;
   const safeImportMapJson = JSON.stringify({ imports: importMap }, null, 2).replace(
     /</g,
     '\\u003c'
   );
-  const importMapTag = `<script type="importmap">\n${safeImportMapJson}\n</script>`;
+  let headTags = `<script type="importmap">\n${safeImportMapJson}\n</script>`;
+  if (sourceMaps && typeof sourceMaps === 'object' && Object.keys(sourceMaps).length > 0) {
+    const safeSourceMapsJson = JSON.stringify(sourceMaps).replace(/</g, '\\u003c');
+    headTags += `\n    <script type="application/json" id="codelab-preview-sourcemaps">${safeSourceMapsJson}</script>`;
+  }
   if (/<head[^>]*>/i.test(out)) {
-    out = out.replace(/<head[^>]*>/i, (m) => `${m}\n    ${importMapTag}`);
+    out = out.replace(/<head[^>]*>/i, (m) => `${m}\n    ${headTags}`);
   } else {
-    out = importMapTag + '\n' + out;
+    out = headTags + '\n' + out;
   }
   const shim = '<script>window.__CODELAB_PREVIEW__ = true;</script>';
   if (/<\/body>/i.test(out)) out = out.replace(/<\/body>/i, `${shim}\n</body>`);
@@ -6829,19 +6868,28 @@ function registerPreviewServer(ctx, rootDir, preferredPort) {
     return null;
   };
 
-  const toLocalImportKey = (fullPath) => {
-    const rel = fullPath.startsWith(rootDir + '/')
+  const toRelPath = (fullPath) =>
+    fullPath.startsWith(rootDir + '/')
       ? fullPath.slice(rootDir.length + 1)
       : fullPath.replace(/^\/+/, '');
-    return `@codelab-local/${rel}`;
-  };
+
+  const toLocalImportKey = (fullPath) => `@codelab-local/${toRelPath(fullPath)}`;
 
   const transpileAndRewriteLocalImports = (code, sourcePath) => {
+    const rel = toRelPath(sourcePath);
+    const url = toCanonicalPreviewSourceUrl(rel);
     let out = code;
+    let map = null;
     try {
       const rm = getRuntimeModule();
       if (rm && typeof rm.transpileForBrowser === 'function') {
-        out = rm.transpileForBrowser(out, sourcePath);
+        const res = rm.transpileForBrowser(out, rel, { keepEsm: true, sourceMap: true });
+        if (res && typeof res === 'object' && typeof res.code === 'string') {
+          out = res.code;
+          map = res.map || null;
+        } else if (typeof res === 'string') {
+          out = res;
+        }
       }
     } catch (err) {
       _shellLogger.warn(`Preview script transpilation failed for ${sourcePath}.`, err);
@@ -6860,7 +6908,12 @@ function registerPreviewServer(ctx, rootDir, preferredPort) {
       /(\bimport\s*\(\s*['"])(\.{1,2}\/[^'"]+|\/[^'"]+)(['"]\s*\))/g,
       (_, pre, spec, post) => `${pre}${rewriteSpec(spec)}${post}`
     );
-    return out;
+    return {
+      code: appendPreviewSourceMapComments(out, url, map),
+      map,
+      rel,
+      url
+    };
   };
 
   const inlineLocalCssImports = (cssText, cssDir) => {
@@ -6886,10 +6939,11 @@ function registerPreviewServer(ctx, rootDir, preferredPort) {
     const assetFiles = collectPreviewAssetFiles(ctx.vfs, rootDir);
     const specifiers = new Set();
     const compiledScripts = [];
+    const sourceMaps = {};
     for (const f of scriptFiles) {
       for (const s of extractBareSpecifiers(f.content)) specifiers.add(s);
       const compiled = transpileAndRewriteLocalImports(f.content, f.full);
-      for (const s of extractBareSpecifiers(compiled)) specifiers.add(s);
+      for (const s of extractBareSpecifiers(compiled.code)) specifiers.add(s);
       compiledScripts.push({ file: f, compiled });
     }
     // Also scan inline module scripts in HTML for bare specifiers
@@ -6906,7 +6960,12 @@ function registerPreviewServer(ctx, rootDir, preferredPort) {
     aliasPinnedCdnUrls(ctx.vfs, rootDir, htmlBody, importMap);
     for (const { file, compiled } of compiledScripts) {
       const key = toLocalImportKey(file.full);
-      importMap[key] = `data:text/javascript;charset=utf-8,${encodeURIComponent(compiled)}`;
+      importMap[key] = `data:text/javascript;charset=utf-8,${encodeURIComponent(compiled.code)}`;
+      sourceMaps[compiled.url] = {
+        file: compiled.rel,
+        source: file.content,
+        map: compiled.map
+      };
     }
 
     let needsTailwindBrowser = false;
@@ -6989,16 +7048,33 @@ function registerPreviewServer(ctx, rootDir, preferredPort) {
         if (!scriptTarget || !isPreviewScriptPath(scriptTarget)) return fullTag;
         const rawScript = readText(scriptTarget);
         if (rawScript === null) return fullTag;
-        const compiled = transpileAndRewriteLocalImports(rawScript, scriptTarget).replace(
-          /<\/script/gi,
-          '<\\/script'
-        );
+        const escapedSrc = srcMatch[1].replace(/"/g, '&quot;');
+        const key = toLocalImportKey(scriptTarget);
         const isMod =
           /\btype\s*=\s*["']module["']/i.test(attrs) ||
           /\.(?:tsx|ts|jsx|mjs)$/i.test(scriptTarget) ||
           /^\s*(?:import|export)\b/m.test(rawScript);
-        const typeAttr = isMod ? ' type="module"' : '';
-        return `<script${typeAttr} data-codelab-src="${srcMatch[1].replace(/"/g, '&quot;')}">\n${compiled}\n</script>`;
+        if (isMod) {
+          if (!Object.hasOwn(importMap, key)) {
+            const compiled = transpileAndRewriteLocalImports(rawScript, scriptTarget);
+            importMap[key] =
+              `data:text/javascript;charset=utf-8,${encodeURIComponent(compiled.code)}`;
+            sourceMaps[compiled.url] = {
+              file: compiled.rel,
+              source: rawScript,
+              map: compiled.map
+            };
+          }
+          return `<script type="module" data-codelab-src="${escapedSrc}">import ${JSON.stringify(key)};</script>`;
+        }
+        const compiled = transpileAndRewriteLocalImports(rawScript, scriptTarget);
+        sourceMaps[compiled.url] = {
+          file: compiled.rel,
+          source: rawScript,
+          map: compiled.map
+        };
+        const dataSrc = `data:text/javascript;charset=utf-8,${encodeURIComponent(compiled.code)}`;
+        return `<script src="${dataSrc}" data-codelab-src="${escapedSrc}"></script>`;
       }
     );
 
@@ -7011,7 +7087,7 @@ function registerPreviewServer(ctx, rootDir, preferredPort) {
       }
     }
 
-    return injectPreviewExtras(transformedHtml, importMap);
+    return injectPreviewExtras(transformedHtml, importMap, sourceMaps);
   };
 
   const handler = async (request) => {
@@ -7100,14 +7176,24 @@ function registerPreviewServer(ctx, rootDir, preferredPort) {
     if (/\.html?$/i.test(target)) {
       body = buildHtmlPreviewResponse(body, target);
     } else if (isPreviewScriptPath(target)) {
+      const scriptRel = toRelPath(target);
+      const scriptUrl = toCanonicalPreviewSourceUrl(scriptRel);
+      let scriptMap = null;
       try {
         const rm = getRuntimeModule();
         if (rm && typeof rm.transpileForBrowser === 'function') {
-          body = rm.transpileForBrowser(body, target);
+          const res = rm.transpileForBrowser(body, scriptRel, { keepEsm: true, sourceMap: true });
+          if (res && typeof res === 'object' && typeof res.code === 'string') {
+            body = res.code;
+            scriptMap = res.map || null;
+          } else if (typeof res === 'string') {
+            body = res;
+          }
         }
       } catch (err) {
         _shellLogger.warn(`Preview script transpilation failed for ${target}.`, err);
       }
+      body = appendPreviewSourceMapComments(body, scriptUrl, scriptMap);
     }
 
     return new Response(body, { status: 200, headers: { 'content-type': mimeType } });

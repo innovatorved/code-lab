@@ -475,6 +475,210 @@ async function runSuite() {
     wb.destroy();
   });
 
+  await test('9. transpileForBrowser emits Source Map v3 that reverses React auto-import, JSX, and TS shifts', async () => {
+    const { runtime } = require('./helpers/load');
+    const tsxSource = [
+      'interface Props {',
+      '  label: string;',
+      '}',
+      'export function BrokenCard(props: Props): any {',
+      '  const value: number = computeValue(props.label as any);',
+      '  return (',
+      '    <section className="card">',
+      '      <button',
+      '        onClick={() => {',
+      '          throw new Error("tsx-boom");',
+      '        }}',
+      '      >',
+      '        {value}',
+      '      </button>',
+      '    </section>',
+      '  );',
+      '}'
+    ].join('\n');
+
+    const res = runtime.transpileForBrowser(tsxSource, 'src/BrokenCard.tsx', { sourceMap: true });
+    assert.equal(typeof res.code, 'string');
+    assert.ok(res.code.startsWith('import React from "react";\n'), 'auto-injects React import');
+    assert.ok(res.map && res.map.version === 3, 'returns Source Map v3');
+    assert.deepEqual(res.map.sources, ['src/BrokenCard.tsx']);
+    assert.deepEqual(res.map.sourcesContent, [tsxSource]);
+
+    const genLines = res.code.split('\n');
+    const genThrowIdx = genLines.findIndex((l) => l.includes('throw new Error("tsx-boom")'));
+    const origThrowIdx = tsxSource
+      .split('\n')
+      .findIndex((l) => l.includes('throw new Error("tsx-boom")'));
+    assert.equal(
+      genThrowIdx,
+      origThrowIdx + 1,
+      'generated throw line is shifted by +1 from React import'
+    );
+
+    const wb = await setupPreviewWorkbench({
+      'index.html': '<!doctype html><html><body></body></html>',
+      'src/BrokenCard.tsx': tsxSource
+    });
+    const mapped = wb._resolvePreviewSourceLocation(
+      'codelab://workspace/src/BrokenCard.tsx',
+      genThrowIdx + 1,
+      11,
+      null
+    );
+    assert.deepEqual(mapped, {
+      file: 'src/BrokenCard.tsx',
+      line: origThrowIdx + 1,
+      col: 11
+    });
+
+    // Column mapping after stripped `: number` type annotation on line 5
+    const genConstIdx = genLines.findIndex((l) => l.includes('computeValue('));
+    const genCallCol = genLines[genConstIdx].indexOf('computeValue') + 1;
+    const origConstLine = tsxSource.split('\n')[4];
+    const origCallCol = origConstLine.indexOf('computeValue') + 1;
+    const mappedCol = wb._resolvePreviewSourceLocation(
+      'codelab://workspace/src/BrokenCard.tsx',
+      genConstIdx + 1,
+      genCallCol,
+      null
+    );
+    assert.equal(mappedCol.line, 5);
+    assert.equal(mappedCol.col, origCallCol);
+    wb.destroy();
+  });
+
+  await test('10. Preview server attaches canonical sourceURL, inline source maps, and #codelab-preview-sourcemaps registry', async () => {
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'preview-sourcemap-serve-' + Math.random().toString(36).slice(2, 8),
+      files: {
+        'index.html':
+          '<!doctype html><html><head></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>',
+        'src/main.tsx': [
+          'import { boom } from "./util.ts";',
+          'export function Main() {',
+          '  boom();',
+          '  return <div>Hello</div>;',
+          '}',
+          'Main();'
+        ].join('\n'),
+        'src/util.ts':
+          'export function boom(msg: string = "fail"): never {\n  throw new Error(msg);\n}\n'
+      }
+    });
+    const port = await wb.previewApp();
+    assert.ok(port, 'preview server started');
+    const res = await wb.portTable.dispatchRequest(`http://127.0.0.1:${port}/`);
+    const html = await res.text();
+
+    const importMapMatch = /<script type="importmap">\n([\s\S]*?)\n<\/script>/.exec(html);
+    assert.ok(importMapMatch, 'import map present');
+    const imports = JSON.parse(importMapMatch[1]).imports;
+    const mainDataUrl = imports['@codelab-local/src/main.tsx'];
+    const utilDataUrl = imports['@codelab-local/src/util.ts'];
+    assert.ok(mainDataUrl && mainDataUrl.startsWith('data:text/javascript;charset=utf-8,'));
+    assert.ok(utilDataUrl && utilDataUrl.startsWith('data:text/javascript;charset=utf-8,'));
+
+    const decodedMain = decodeURIComponent(
+      mainDataUrl.slice('data:text/javascript;charset=utf-8,'.length)
+    );
+    const decodedUtil = decodeURIComponent(
+      utilDataUrl.slice('data:text/javascript;charset=utf-8,'.length)
+    );
+    assert.ok(decodedMain.includes('//# sourceURL=codelab://workspace/src/main.tsx'));
+    assert.ok(
+      decodedMain.includes('//# sourceMappingURL=data:application/json;charset=utf-8;base64,')
+    );
+    assert.ok(decodedUtil.includes('//# sourceURL=codelab://workspace/src/util.ts'));
+    assert.ok(
+      decodedUtil.includes('//# sourceMappingURL=data:application/json;charset=utf-8;base64,')
+    );
+
+    // Entry module script imports via import map instead of raw inline about:srcdoc body
+    assert.match(
+      html,
+      /<script type="module" data-codelab-src="\/src\/main\.tsx">import "@codelab-local\/src\/main\.tsx";<\/script>/
+    );
+
+    // Embedded source-map registry contains both modules
+    const regMatch =
+      /<script type="application\/json" id="codelab-preview-sourcemaps">([\s\S]*?)<\/script>/.exec(
+        html
+      );
+    assert.ok(regMatch, 'source map registry script tag present');
+    const registry = JSON.parse(regMatch[1]);
+    assert.equal(registry['codelab://workspace/src/main.tsx'].file, 'src/main.tsx');
+    assert.equal(registry['codelab://workspace/src/util.ts'].file, 'src/util.ts');
+    assert.equal(registry['codelab://workspace/src/main.tsx'].map.version, 3);
+    wb.destroy();
+  });
+
+  await test('11. codelab:preview-open-source postMessage jumps to workspace file and rejects external URLs; malformed maps fall back safely', async () => {
+    const wb = await setupPreviewWorkbench({
+      'index.html': '<!doctype html><html><body></body></html>',
+      'src/App.tsx': 'export function App() {\n  throw new Error("boom");\n  return <div />;\n}\n'
+    });
+    wb._togglePreviewConsole();
+
+    let openedFile = null;
+    let revealed = null;
+    const origOpen = wb.openFile.bind(wb);
+    const origReveal = wb._revealLineColInActiveEditor.bind(wb);
+    wb.openFile = (f, ...rest) => {
+      openedFile = f;
+      return origOpen(f, ...rest);
+    };
+    wb._revealLineColInActiveEditor = (ln, col) => {
+      revealed = { ln, col };
+      return origReveal(ln, col);
+    };
+
+    // Valid canonical workspace jump from overlay
+    wb._previewViolationHandler({
+      data: {
+        type: 'codelab:preview-open-source',
+        file: 'codelab://workspace/src/App.tsx',
+        line: 2,
+        col: 9
+      }
+    });
+    assert.equal(openedFile, 'src/App.tsx');
+    assert.deepEqual(revealed, { ln: 2, col: 9 });
+
+    // External URL must be ignored
+    openedFile = null;
+    revealed = null;
+    wb._previewViolationHandler({
+      data: {
+        type: 'codelab:preview-open-source',
+        file: 'https://cdn.jsdelivr.net/npm/react@19.0.0/+esm',
+        line: 10,
+        col: 1
+      }
+    });
+    assert.equal(openedFile, null);
+    assert.equal(revealed, null);
+
+    // Malformed source map in srcdoc must fall back safely without throwing or hiding error
+    wb.previewState.srcdoc =
+      '<script type="application/json" id="codelab-preview-sourcemaps">{not-valid-json</script>';
+    wb._previewViolationHandler({
+      data: {
+        type: 'codelab:preview-error',
+        message: 'Error: boom',
+        file: null,
+        line: null,
+        col: null,
+        stack: 'Error: boom\n    at App (codelab://workspace/src/App.tsx:3:3)'
+      }
+    });
+    const strip = wb.container.querySelector('#cl-preview-console-error-strip');
+    const body = wb.container.querySelector('#cl-preview-console-body');
+    assert.match(strip.innerHTML, /data-cl-action="preview-console-jump"/);
+    assert.match(strip.innerHTML, /src\/App\.tsx:2/);
+    assert.match(body.innerHTML, /src\/App\.tsx:2/);
+    wb.destroy();
+  });
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
   if (failed > 0) {
     process.exit(1);

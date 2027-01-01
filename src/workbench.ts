@@ -18566,6 +18566,7 @@ class CodeLabWorkbench {
           file: data.file ? String(data.file) : null,
           line: typeof data.line === 'number' ? data.line : null,
           col: typeof data.col === 'number' ? data.col : null,
+          mapped: Boolean(data.mapped),
           stack: data.stack ? String(data.stack) : null
         };
         this.previewState.runtimeError = runtimeErr;
@@ -18580,11 +18581,18 @@ class CodeLabWorkbench {
           file: runtimeErr.file,
           line: runtimeErr.line,
           col: runtimeErr.col,
+          mapped: runtimeErr.mapped,
           stack: runtimeErr.stack,
           timestamp: new Date().toLocaleTimeString()
         });
         this._updatePreviewConsoleUI();
         this._emitEvent('preview-error', this.previewState.runtimeError);
+      } else if (data.type === 'codelab:preview-open-source') {
+        this._jumpToPreviewSource(
+          data.file ? String(data.file) : '',
+          typeof data.line === 'number' ? data.line : Number(data.line) || 1,
+          typeof data.col === 'number' ? data.col : Number(data.col) || 1
+        );
       } else if (data.type === 'codelab:preview-error-clear') {
         this.previewState.runtimeError = null;
         this._updatePreviewConsoleUI();
@@ -19621,7 +19629,11 @@ class CodeLabWorkbench {
     }
 
     let candidatePath = trimmed;
-    if (lower.startsWith('http://') || lower.startsWith('https://')) {
+    if (lower.startsWith('codelab://workspace/')) {
+      candidatePath = trimmed.slice('codelab://workspace/'.length);
+    } else if (lower.startsWith('codelab:///')) {
+      candidatePath = trimmed.slice('codelab:///'.length);
+    } else if (lower.startsWith('http://') || lower.startsWith('https://')) {
       try {
         const u = new URL(trimmed);
         const hostOrigin =
@@ -19669,29 +19681,153 @@ class CodeLabWorkbench {
     return null;
   }
 
-  _resolvePreviewSourceLocation(file, line, col, stack) {
+  _getPreviewSourceMap(filePath) {
+    if (!filePath || typeof filePath !== 'string') return null;
+    const canonKey = `codelab://workspace/${filePath.replace(/^\/+/, '')}`;
+    const srcdoc = this.previewState && this.previewState.srcdoc;
+    if (typeof srcdoc === 'string' && srcdoc) {
+      if (this._cachedPreviewSrcdoc !== srcdoc) {
+        this._cachedPreviewSrcdoc = srcdoc;
+        this._cachedPreviewSourceMaps = null;
+        const m =
+          /<script\b[^>]*\bid=["']codelab-preview-sourcemaps["'][^>]*>([\s\S]*?)<\/script>/i.exec(
+            srcdoc
+          );
+        if (m && m[1]) {
+          try {
+            const parsed = JSON.parse(m[1]);
+            if (parsed && typeof parsed === 'object') {
+              this._cachedPreviewSourceMaps = parsed;
+            }
+          } catch (err) {
+            void err;
+          }
+        }
+      }
+      if (
+        this._cachedPreviewSourceMaps &&
+        Object.hasOwn(this._cachedPreviewSourceMaps, canonKey) &&
+        this._cachedPreviewSourceMaps[canonKey] &&
+        this._cachedPreviewSourceMaps[canonKey].map
+      ) {
+        return this._cachedPreviewSourceMaps[canonKey].map;
+      }
+    }
+
+    const content =
+      this.files && typeof this.files[filePath] === 'string' ? this.files[filePath] : null;
+    if (content === null) return null;
+    if (!this._fallbackSourceMapCache) this._fallbackSourceMapCache = new Map();
+    const cached = this._fallbackSourceMapCache.get(filePath);
+    if (cached && cached.content === content) return cached.map;
+    try {
+      const transpileFn =
+        root && root.CodeLabRuntime && typeof root.CodeLabRuntime.transpileForBrowser === 'function'
+          ? root.CodeLabRuntime.transpileForBrowser
+          : null;
+      if (transpileFn) {
+        const res = transpileFn(content, filePath, { keepEsm: true, sourceMap: true });
+        const map = res && typeof res === 'object' && res.map ? res.map : null;
+        this._fallbackSourceMapCache.set(filePath, { content, map });
+        return map;
+      }
+    } catch (err) {
+      void err;
+    }
+    return null;
+  }
+
+  _decodePreviewSourceMapPosition(filePath, genLine1, genCol1) {
+    try {
+      const map = this._getPreviewSourceMap(filePath);
+      if (!map || typeof map.mappings !== 'string' || !genLine1 || genLine1 < 1) return null;
+      const lines = map.mappings.split(';');
+      const targetLine = genLine1 - 1;
+      if (targetLine >= lines.length) return null;
+      const targetCol = Math.max(0, (genCol1 || 1) - 1);
+      const vlqChars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+      let origLine = 0;
+      let origCol = 0;
+      for (let ln = 0; ln <= targetLine; ln++) {
+        const segStr = lines[ln];
+        if (!segStr) continue;
+        let genCol = 0;
+        let best = null;
+        let first = null;
+        let pos = 0;
+        while (pos < segStr.length) {
+          if (segStr[pos] === ',') {
+            pos++;
+            continue;
+          }
+          const fields = [];
+          while (pos < segStr.length && segStr[pos] !== ',') {
+            let res = 0;
+            let shift = 0;
+            let cont = true;
+            while (cont && pos < segStr.length) {
+              const digit = vlqChars.indexOf(segStr[pos++]);
+              if (digit === -1) return null;
+              cont = (digit & 32) !== 0;
+              res += (digit & 31) << shift;
+              shift += 5;
+            }
+            const neg = (res & 1) === 1;
+            const val = res >> 1;
+            fields.push(neg ? -val : val);
+          }
+          if (fields.length >= 4) {
+            genCol += fields[0];
+            origLine += fields[2];
+            origCol += fields[3];
+            if (ln === targetLine) {
+              const cand = { line: origLine + 1, origCol, genCol };
+              if (!first) first = cand;
+              if (genCol <= targetCol) best = cand;
+            }
+          }
+        }
+        if (ln === targetLine) {
+          const chosen = best || first;
+          if (!chosen) return null;
+          const colShift = best ? Math.max(0, targetCol - best.genCol) : 0;
+          return { line: chosen.line, col: Math.max(1, chosen.origCol + colShift + 1) };
+        }
+      }
+    } catch (err) {
+      void err;
+    }
+    return null;
+  }
+
+  _resolvePreviewSourceLocation(file, line, col, stack, opts = null) {
+    const alreadyMapped = Boolean(opts && opts.mapped);
+    const finalize = (resolvedFile, rawLine, rawCol) => {
+      const safeLine = Math.max(1, Math.floor(Number(rawLine) || 1));
+      const safeCol = Math.max(1, Math.floor(Number(rawCol) || 1));
+      if (!alreadyMapped) {
+        const mappedPos = this._decodePreviewSourceMapPosition(resolvedFile, safeLine, safeCol);
+        if (mappedPos) {
+          return { file: resolvedFile, line: mappedPos.line, col: mappedPos.col };
+        }
+      }
+      return { file: resolvedFile, line: safeLine, col: safeCol };
+    };
+
     const directWorkspaceFile = this._resolveWorkspacePreviewFile(file);
     if (directWorkspaceFile) {
-      return {
-        file: directWorkspaceFile,
-        line: Math.max(1, Math.floor(Number(line) || 1)),
-        col: Math.max(1, Math.floor(Number(col) || 1))
-      };
+      return finalize(directWorkspaceFile, line, col);
     }
     if (typeof stack === 'string' && stack) {
       const lines = stack.split('\n');
       const locRe =
-        /\(?((?:https?:\/\/[^\s)]+|\/[^\s):]+|[^\s():/]+(?:\/[^\s):]+)*)):(\d+)(?::(\d+))?\)?/;
+        /\(?((?:codelab:\/\/[^\s):]+|https?:\/\/[^\s)]+|\/[^\s):]+|[^\s():/]+(?:\/[^\s):]+)*)):(\d+)(?::(\d+))?\)?/;
       for (const stackLine of lines) {
         const match = stackLine.match(locRe);
         if (!match) continue;
         const resolved = this._resolveWorkspacePreviewFile(match[1]);
         if (resolved) {
-          return {
-            file: resolved,
-            line: Math.max(1, Math.floor(Number(match[2]) || 1)),
-            col: Math.max(1, Math.floor(Number(match[3]) || 1))
-          };
+          return finalize(resolved, match[2], match[3]);
         }
       }
     }
@@ -19964,7 +20100,8 @@ class CodeLabWorkbench {
           rtErr.file,
           rtErr.line,
           rtErr.col,
-          rtErr.stack
+          rtErr.stack,
+          { mapped: Boolean(rtErr.mapped) }
         );
         const locHtml = loc
           ? `<button type="button" class="codelab-preview-console__source-link" data-cl-action="preview-console-jump" data-file="${escapeHtml(loc.file)}" data-line="${loc.line}" data-col="${loc.col}">${escapeHtml(loc.file)}:${loc.line}</button>`
@@ -20011,7 +20148,8 @@ class CodeLabWorkbench {
                       entry.file,
                       entry.line,
                       entry.col,
-                      entry.stack
+                      entry.stack,
+                      { mapped: Boolean(entry.mapped) }
                     )
                   : null;
               const sourceHtml = loc
