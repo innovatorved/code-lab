@@ -5773,6 +5773,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
       }
     }
 
+    const preserveLines = Boolean(o && o.preserveLines);
     const props = [];
     let selfClosing = false;
     if (!isFragment) {
@@ -5790,12 +5791,13 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
           j++;
           break;
         }
+        const propOffset = j;
         if (c === '{') {
           const br = jsxReadBraced(source, j, o);
           const inner = br.inner.trim();
           if (inner.slice(0, 3) !== '...')
             jsxThrow('jsx: only a spread {...} may appear where an attribute is expected');
-          props.push({ spread: jsxTransform(inner.slice(3), o) });
+          props.push({ spread: jsxTransform(inner.slice(3), o), origOffset: propOffset });
           j = br.next;
           continue;
         }
@@ -5831,7 +5833,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
         const propKey = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(attrName)
           ? attrName
           : JSON.stringify(attrName);
-        props.push({ key: propKey, value: valueExpr });
+        props.push({ key: propKey, value: valueExpr, origOffset: propOffset });
       }
     }
 
@@ -5852,9 +5854,10 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
           j++;
           break;
         }
+        const childOffset = j;
         if (c === '<') {
           const el = jsxParseElement(source, j, o);
-          children.push(el.code);
+          children.push({ code: el.code, origOffset: childOffset });
           j = el.next;
           continue;
         }
@@ -5863,9 +5866,10 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
           if (!isJsxCommentOnly(br.inner)) {
             const inner = jsxTransform(br.inner, o);
             if (inner && inner.trim()) {
-              children.push(
-                inner.indexOf('//') !== -1 && !inner.endsWith('\n') ? inner + '\n' : inner
-              );
+              children.push({
+                code: inner.indexOf('//') !== -1 && !inner.endsWith('\n') ? inner + '\n' : inner,
+                origOffset: childOffset
+              });
             }
           }
           j = br.next;
@@ -5874,21 +5878,63 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
         let k = j;
         while (k < source.length && source[k] !== '<' && source[k] !== '{') k++;
         const text = normalizeJsxText(source.slice(j, k));
-        if (text) children.push(text);
+        if (text) children.push({ code: text, origOffset: childOffset });
         j = k;
       }
     }
 
-    let propsCode = 'null';
-    if (props.length) {
-      const parts = props.map((p) =>
-        p.spread !== undefined ? '...(' + p.spread + ')' : p.key + ': ' + p.value
-      );
-      propsCode = '{ ' + parts.join(', ') + ' }';
+    if (!preserveLines) {
+      let propsCode = 'null';
+      if (props.length) {
+        const parts = props.map((p) =>
+          p.spread !== undefined ? '...(' + p.spread + ')' : p.key + ': ' + p.value
+        );
+        propsCode = '{ ' + parts.join(', ') + ' }';
+      }
+      const args = [typeExpr, propsCode].concat(children.map((ch) => ch.code));
+      return { code: o.pragma + '(' + args.join(', ') + ')', next: j };
     }
 
-    const args = [typeExpr, propsCode].concat(children);
-    return { code: o.pragma + '(' + args.join(', ') + ')', next: j };
+    const countNl = (s) => {
+      let n = 0;
+      for (let idx = 0; idx < s.length; idx++) if (s.charCodeAt(idx) === 10) n++;
+      return n;
+    };
+    const lineOfOffset = (off) => countNl(source.slice(0, off));
+    let emittedLine = lineOfOffset(i);
+    const padTo = (off) => {
+      const target = lineOfOffset(off);
+      if (target > emittedLine) {
+        const diff = target - emittedLine;
+        emittedLine = target;
+        return '\n'.repeat(diff);
+      }
+      return '';
+    };
+
+    let propsCode = 'null';
+    if (props.length) {
+      let pOut = '{ ';
+      for (let pi = 0; pi < props.length; pi++) {
+        const p = props[pi];
+        if (pi > 0) pOut += ', ';
+        pOut += padTo(p.origOffset);
+        const pText = p.spread !== undefined ? '...(' + p.spread + ')' : p.key + ': ' + p.value;
+        pOut += pText;
+        emittedLine += countNl(pText);
+      }
+      pOut += ' }';
+      propsCode = pOut;
+    }
+
+    let outCode = o.pragma + '(' + typeExpr + ', ' + propsCode;
+    for (let ci = 0; ci < children.length; ci++) {
+      const ch = children[ci];
+      outCode += ', ' + padTo(ch.origOffset) + ch.code;
+      emittedLine += countNl(ch.code);
+    }
+    outCode += padTo(j) + ')';
+    return { code: outCode, next: j };
   }
 
   function jsxTransform(source, opts) {
@@ -5922,6 +5968,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
   // =========================================================================
   // 8. FAST TYPESCRIPT & ESM-TO-CJS TRANSPILER
   // =========================================================================
+<<<<<<< HEAD
   const REGEX_PREFIX_OPS = new Set('(,=:[!&|?{};+-*/%~^<>');
   const REGEX_PREFIX_KEYWORDS = new Set([
     'return',
@@ -5963,17 +6010,125 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
     transpileCache.set(key, { output, chars: entryChars });
     transpileCacheChars += entryChars;
     return output;
+=======
+  const VLQ_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  function encodeVlq(value) {
+    let vlq = value < 0 ? (-value << 1) + 1 : value << 1;
+    let out = '';
+    do {
+      let digit = vlq & 31;
+      vlq >>>= 5;
+      if (vlq > 0) digit |= 32;
+      out += VLQ_CHARS[digit];
+    } while (vlq > 0);
+    return out;
+  }
+
+  function buildTranspileSourceMap(originalSource, generatedCode, filename, prependedLines = 0) {
+    const origLines = String(originalSource || '').split('\n');
+    const genLines = String(generatedCode || '').split('\n');
+    const tokenRe =
+      /[A-Za-z_$][A-Za-z0-9_$]*|\d+(?:\.\d+)?|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|=>|[{}()[\].,;:=+\-*/<>!&|?]/g;
+    const scanTokens = (line) => {
+      const toks = [];
+      tokenRe.lastIndex = 0;
+      let m;
+      while ((m = tokenRe.exec(line)) !== null) {
+        toks.push({ text: m[0], col: m.index });
+      }
+      return toks;
+    };
+
+    let prevSourceIdx = 0;
+    let prevOrigLine = 0;
+    let prevOrigCol = 0;
+    const lineMappings = [];
+
+    for (let g = 0; g < genLines.length; g++) {
+      if (g < prependedLines) {
+        lineMappings.push('');
+        continue;
+      }
+      const origLineIdx = Math.max(0, Math.min(origLines.length - 1, g - prependedLines));
+      const genLine = genLines[g];
+      const origLine = origLines[origLineIdx] || '';
+      const segs = [];
+      let prevGenCol = 0;
+      const pushSeg = (genCol, origCol) => {
+        segs.push(
+          encodeVlq(genCol - prevGenCol) +
+            encodeVlq(0 - prevSourceIdx) +
+            encodeVlq(origLineIdx - prevOrigLine) +
+            encodeVlq(origCol - prevOrigCol)
+        );
+        prevGenCol = genCol;
+        prevSourceIdx = 0;
+        prevOrigLine = origLineIdx;
+        prevOrigCol = origCol;
+      };
+
+      if (genLine === origLine) {
+        pushSeg(0, 0);
+      } else {
+        const genToks = scanTokens(genLine);
+        const origToks = scanTokens(origLine);
+        let oi = 0;
+        const matched = [];
+        for (let gi = 0; gi < genToks.length; gi++) {
+          const gt = genToks[gi];
+          let found = -1;
+          for (let k = oi; k < origToks.length && k < oi + 16; k++) {
+            if (origToks[k].text === gt.text) {
+              found = k;
+              break;
+            }
+          }
+          if (found !== -1) {
+            matched.push([gt.col, origToks[found].col]);
+            oi = found + 1;
+          }
+        }
+        if (matched.length === 0) {
+          pushSeg(0, 0);
+        } else {
+          if (matched[0][0] > 0) {
+            const firstLead = (origLine.match(/^[ \t]*/) || [''])[0].length;
+            pushSeg(0, firstLead);
+          }
+          for (let mi = 0; mi < matched.length; mi++) {
+            pushSeg(matched[mi][0], matched[mi][1]);
+          }
+        }
+      }
+      lineMappings.push(segs.join(','));
+    }
+
+    return {
+      version: 3,
+      file: filename,
+      sources: [filename],
+      sourcesContent: [originalSource],
+      names: [],
+      mappings: lineMappings.join(';')
+    };
   }
 
   function transpileTS(source, filename = 'module.ts', opts: any = {}) {
     // `keepEsm` leaves `import`/`export` statements intact so the output can run
     // natively in a browser as an ES module (used by the built-in preview server).
+    const originalSource = source;
     const keepEsm = Boolean(opts && (opts.keepEsm || opts.expressionOnly));
     const expressionOnly = Boolean(opts && opts.expressionOnly);
+    const wantSourceMap = Boolean(opts && opts.sourceMap && !expressionOnly);
+    const preserveNewlines = (str) => (wantSourceMap ? str.replace(/[^\n]/g, '') : '');
+    let prependedLines = 0;
     const isTsExt = /\.(ts|tsx|mts|cts)$/i.test(filename || '');
     const isJsxExt = /\.(jsx|tsx)$/i.test(filename || '');
     const canCache =
-      !expressionOnly && typeof source === 'string' && source.length <= TRANSPILE_CACHE_MAX_CHARS;
+      !expressionOnly &&
+      !wantSourceMap &&
+      typeof source === 'string' &&
+      source.length <= TRANSPILE_CACHE_MAX_CHARS;
     const cacheKey = canCache
       ? `${(isTsExt ? 1 : 0) | (isJsxExt ? 2 : 0) | (keepEsm ? 4 : 0)}:${source}`
       : '';
@@ -5985,7 +6140,6 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
         return cached.output;
       }
     }
-
     const isTS =
       expressionOnly ||
       isTsExt ||
@@ -6000,6 +6154,9 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
         /\bexport\s+default\b/.test(source));
     const hasJsx = isJsxExt || detectJsxSyntax(source, '');
     if (!isTS && !hasESM && !hasJsx) {
+      if (wantSourceMap) {
+        return { code: source, map: buildTranspileSourceMap(originalSource, source, filename, 0) };
+      }
       return canCache ? setTranspileCache(cacheKey, source) : source;
     }
 
@@ -6014,7 +6171,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
         !expressionOnly &&
         pragma === 'React.createElement' &&
         (keepEsm ? !hasReactBinding : !/\bReact\b/.test(source));
-      const transformed = jsxTransform(source, { pragma, frag });
+      const transformed = jsxTransform(source, { pragma, frag, preserveLines: wantSourceMap });
       if (transformed !== source) {
         source = transformed;
         // The classic runtime needs a React binding available to the JSX output.
@@ -6022,8 +6179,15 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
           source =
             (keepEsm ? 'import React from "react";\n' : 'const React = require("react");\n') +
             source;
+          prependedLines += 1;
         }
       } else if (!isTS && !hasESM) {
+        if (wantSourceMap) {
+          return {
+            code: source,
+            map: buildTranspileSourceMap(originalSource, source, filename, 0)
+          };
+        }
         return canCache ? setTranspileCache(cacheKey, source) : source;
       }
     }
@@ -6328,7 +6492,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
       // Remove `declare ...` statements
       code = code.replace(
         /^\s*(?:export\s+)?declare\s+(?:const|let|var|function|class|type|interface)\s+[^;{}\n]+(?:;|\{[^}]*\})?/gm,
-        ''
+        (m) => preserveNewlines(m)
       );
 
       // Remove `export interface ... { ... }` and `interface ... { ... }` with balanced braces
@@ -6346,8 +6510,9 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
             else if (result[k] === '}') depth--;
             k++;
           }
-          result = result.slice(0, start) + result.slice(k);
-          headerRe.lastIndex = start;
+          const nlPad = preserveNewlines(result.slice(start, k));
+          result = result.slice(0, start) + nlPad + result.slice(k);
+          headerRe.lastIndex = start + nlPad.length;
         }
         return result;
       };
@@ -6360,7 +6525,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
       // Transform `enum Name { A, B = 1, C = 'c' }` into runtime IIFE (stripping any masked comments inside enum body)
       code = code.replace(
         /\b(export\s+)?(?:const\s+)?enum\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\{([^}]*)\}/g,
-        (_, isExp, name, body) => {
+        (fullMatch, isExp, name, body) => {
           const cleanBody = body.replace(/\x00__LIT_(\d+)__\x00/g, (m, id) => {
             const lit = placeholders[Number(id)] || '';
             return lit.startsWith('//') || lit.startsWith('/*') ? '' : m;
@@ -6390,12 +6555,14 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
               );
             }
           }
-          return `${isExp ? 'export ' : ''}const ${name} = {}; (function(${name}){ ${assigns.join(' ')} })(${name});`;
+          return `${isExp ? 'export ' : ''}const ${name} = {}; (function(${name}){ ${assigns.join(' ')} })(${name});${preserveNewlines(fullMatch)}`;
         }
       );
 
       // Remove `export type { ... } from ...` or `export type { ... }` (single or multi-line)
-      code = code.replace(/^\s*export\s+type\s*\{[\s\S]*?\}(?:\s*from\s*[^\n;]+)?;?/gm, '');
+      code = code.replace(/^\s*export\s+type\s*\{[\s\S]*?\}(?:\s*from\s*[^\n;]+)?;?/gm, (m) =>
+        preserveNewlines(m)
+      );
 
       // Remove `type Foo<...> = ...;` (including multi-line object type aliases)
       code = stripBracedBlock(
@@ -6404,12 +6571,14 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
       );
       code = code.replace(
         /^\s*(?:export\s+)?type\s+[A-Za-z_$][A-Za-z0-9_$]*(?:\s*<[^>]*>)?\s*=\s*[^;]+;?/gm,
-        ''
+        (m) => preserveNewlines(m)
       );
 
       // Remove `import type ...` (including multi-line `import type { ... } from ...`)
-      code = code.replace(/^\s*import\s+type\s*\{[\s\S]*?\}\s*from\s*[^\n;]+;?/gm, '');
-      code = code.replace(/^\s*import\s+type\s+[^;\n]+;?/gm, '');
+      code = code.replace(/^\s*import\s+type\s*\{[\s\S]*?\}\s*from\s*[^\n;]+;?/gm, (m) =>
+        preserveNewlines(m)
+      );
+      code = code.replace(/^\s*import\s+type\s+[^;\n]+;?/gm, (m) => preserveNewlines(m));
 
       // Convert `abstract class` -> `class`
       code = code.replace(/\b(export\s+(?:default\s+)?)?abstract\s+class\b/g, '$1class');
@@ -6688,7 +6857,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
           if (foundBodyStart !== -1) {
             const typeSegment = input.slice(k + 1, foundBodyStart).trim();
             if (typeSegment.length > 0 && !/^[0-9]/.test(typeSegment)) {
-              out += ' ';
+              out += ' ' + preserveNewlines(input.slice(k + 1, foundBodyStart));
               idx = foundBodyStart;
               continue;
             }
@@ -6854,8 +7023,9 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
           }
 
           if (consumedAny && k > typeStart) {
-            result = result.slice(0, match.index + 1) + result.slice(k);
-            kwRe.lastIndex = match.index;
+            const nlPad = preserveNewlines(result.slice(match.index + 1, k));
+            result = result.slice(0, match.index + 1) + nlPad + result.slice(k);
+            kwRe.lastIndex = match.index + nlPad.length;
           }
         }
         return result;
@@ -7052,6 +7222,12 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
 
     // Restore masked literals
     code = code.replace(/\x00__LIT_(\d+)__\x00/g, (_, idx) => placeholders[Number(idx)]);
+    if (wantSourceMap) {
+      return {
+        code,
+        map: buildTranspileSourceMap(originalSource, code, filename, prependedLines)
+      };
+    }
     return canCache ? setTranspileCache(cacheKey, code) : code;
   }
 
@@ -11638,8 +11814,12 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
   // JSX is compiled to the classic runtime (auto-importing React when needed) and
   // TypeScript annotations are stripped, but `import`/`export` are preserved so an
   // import map can resolve bare specifiers to CDN ESM builds.
-  function transpileForBrowser(source, filename = 'module.js') {
-    return transpileTS(source, filename, { keepEsm: true });
+  function transpileForBrowser(source, filename = 'module.js', opts: any = null) {
+    return transpileTS(
+      source,
+      filename,
+      opts && typeof opts === 'object' ? { ...opts, keepEsm: true } : { keepEsm: true }
+    );
   }
 
   function createSqliteDatabase(vfs = null, getCwd = null) {
