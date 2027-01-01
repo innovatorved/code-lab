@@ -392,6 +392,303 @@ async function main() {
     }
   );
 
+  function createMockMonacoHarness(hostEl, initialDescribedBy) {
+    const editorDom = doc.createElement('div');
+    editorDom.className = 'monaco-editor';
+    const inputArea = doc.createElement('textarea');
+    inputArea.className = 'inputarea';
+    inputArea.setAttribute('aria-label', 'Editor content');
+    if (initialDescribedBy) {
+      inputArea.setAttribute('aria-describedby', initialDescribedBy);
+    }
+    editorDom.appendChild(inputArea);
+    hostEl.appendChild(editorDom);
+
+    const options = {
+      tabFocusMode: false,
+      readOnly: false
+    };
+    const updateCalls = [];
+    const contentListeners = new Set();
+    const configListeners = new Set();
+    const blurListeners = new Set();
+    let selections = [
+      {
+        startLineNumber: 1,
+        startColumn: 1,
+        endLineNumber: 1,
+        endColumn: 1,
+        isEmpty: () => true
+      }
+    ];
+
+    const editor = {
+      getDomNode: () => editorDom,
+      updateOptions: (patch) => {
+        updateCalls.push({ ...patch });
+        if (patch && Object.hasOwn(patch, 'tabFocusMode')) {
+          options.tabFocusMode = Boolean(patch.tabFocusMode);
+        }
+        if (patch && Object.hasOwn(patch, 'readOnly')) {
+          options.readOnly = Boolean(patch.readOnly);
+        }
+      },
+      getOption: (id) => {
+        if (id === 145) return options.tabFocusMode;
+        if (id === 92) return options.readOnly;
+        return undefined;
+      },
+      getSelections: () => selections,
+      setSelections: (next) => {
+        selections = next;
+      },
+      onDidChangeModelContent: (fn) => {
+        contentListeners.add(fn);
+        return { dispose: () => contentListeners.delete(fn) };
+      },
+      onDidChangeConfiguration: (fn) => {
+        configListeners.add(fn);
+        return { dispose: () => configListeners.delete(fn) };
+      },
+      onDidBlurEditorWidget: (fn) => {
+        blurListeners.add(fn);
+        return { dispose: () => blurListeners.delete(fn) };
+      },
+      onDidFocusEditorWidget: () => ({ dispose: () => {} }),
+      onDidFocusEditorText: () => ({ dispose: () => {} }),
+      onDidChangeCursorPosition: () => ({ dispose: () => {} }),
+      dispose: () => {},
+      _emitContentChange: () => {
+        for (const fn of [...contentListeners]) fn();
+      },
+      _emitConfigChange: (changedIds) => {
+        const set = new Set(changedIds);
+        for (const fn of [...configListeners]) {
+          fn({ hasChanged: (id) => set.has(id) });
+        }
+      },
+      _emitBlur: () => {
+        for (const fn of [...blurListeners]) fn();
+      },
+      _setTabFocusExternal: (enabled) => {
+        options.tabFocusMode = Boolean(enabled);
+        editor._emitConfigChange([145]);
+      }
+    };
+
+    return {
+      editor,
+      editorDom,
+      inputArea,
+      options,
+      updateCalls,
+      contentListeners,
+      configListeners,
+      blurListeners
+    };
+  }
+
+  await runTest(
+    '[E6] Primary Monaco editor links aria-describedby hint, supports Escape->Tab/Shift+Tab, guards open popups/selections, resets on input/blur, and syncs Ctrl+M',
+    () => {
+      localStorageStore.clear();
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
+
+      const wb = new CodeLabWorkbench(mountEl, {
+        lang: 'js',
+        persistState: false,
+        terminalEngine: 'dom',
+        code: 'const x = 1;\n'
+      });
+
+      const hintEl = mountEl.querySelector('#cl-monaco-editor-hint');
+      assert.ok(hintEl, '#cl-monaco-editor-hint exists');
+      assert.match(hintEl.textContent, /Press Escape then Tab to move focus/i);
+
+      const a11yEl = mountEl.querySelector('#cl-status-a11y');
+      assert.ok(a11yEl, '#cl-status-a11y exists');
+      assert.equal(a11yEl.getAttribute('role'), 'status');
+      assert.equal(a11yEl.getAttribute('aria-live'), 'polite');
+
+      const monacoHost = mountEl.querySelector('#cl-monaco-host');
+      wb.monaco = { editor: { EditorOption: { tabFocusMode: 145, readOnly: 92 } } };
+      const mock = createMockMonacoHarness(monacoHost, 'existing-monaco-desc');
+      wb._getPrimaryGroup().editor = mock.editor;
+      wb._attachMonacoEditorListeners(mock.editor, 'primary');
+
+      // aria-describedby preserves existing token and adds hint ID without modifying aria-label
+      assert.equal(
+        mock.inputArea.getAttribute('aria-describedby'),
+        'existing-monaco-desc cl-monaco-editor-hint'
+      );
+      assert.equal(mock.inputArea.getAttribute('aria-label'), 'Editor content');
+      assert.equal(monacoHost.getAttribute('data-tab-moves-focus'), 'false');
+
+      // Escape enables tabFocusMode, sets data attribute, and announces status
+      const escOn = fireKey(mock.inputArea, { key: 'Escape' });
+      assert.equal(escOn.defaultPrevented, true, 'Escape toggles tab-escape mode');
+      assert.equal(mock.options.tabFocusMode, true);
+      assert.equal(monacoHost.getAttribute('data-tab-moves-focus'), 'true');
+      assert.match(mountEl.querySelector('#cl-status-tab-mode').textContent, /Tab moves focus/i);
+      assert.match(a11yEl.textContent, /Tab moves focus/i);
+
+      // Tab and Shift+Tab allow browser focus movement (not prevented, propagation stopped before Monaco)
+      const tabOut = fireKey(mock.inputArea, { key: 'Tab' });
+      assert.equal(tabOut.defaultPrevented, false, 'Tab moves focus after Escape');
+      assert.equal(tabOut._stopped, true, 'Tab stops propagation so Monaco does not trap it');
+
+      const shiftTabOut = fireKey(mock.inputArea, { key: 'Tab', shiftKey: true });
+      assert.equal(shiftTabOut.defaultPrevented, false, 'Shift+Tab moves focus after Escape');
+      assert.equal(shiftTabOut._stopped, true);
+
+      // Printable keydown resets mode back to normal indentation
+      fireKey(mock.inputArea, { key: 'a' });
+      assert.equal(mock.options.tabFocusMode, false);
+      assert.equal(monacoHost.getAttribute('data-tab-moves-focus'), 'false');
+      assert.match(a11yEl.textContent, /Tab inserts indentation/i);
+
+      // Model content change resets mode
+      fireKey(mock.inputArea, { key: 'Escape' });
+      assert.equal(mock.options.tabFocusMode, true);
+      mock.editor._emitContentChange();
+      assert.equal(mock.options.tabFocusMode, false);
+      assert.equal(monacoHost.getAttribute('data-tab-moves-focus'), 'false');
+
+      // Blur resets mode
+      fireKey(mock.inputArea, { key: 'Escape' });
+      assert.equal(mock.options.tabFocusMode, true);
+      mock.editor._emitBlur();
+      assert.equal(mock.options.tabFocusMode, false);
+      assert.equal(monacoHost.getAttribute('data-tab-moves-focus'), 'false');
+
+      // Open popup widget lets Escape pass through without toggling tabFocusMode
+      const suggest = doc.createElement('div');
+      suggest.className = 'suggest-widget visible';
+      mock.editorDom.appendChild(suggest);
+      const escWithSuggest = fireKey(mock.inputArea, { key: 'Escape' });
+      assert.equal(
+        Boolean(escWithSuggest._stopped),
+        false,
+        'Escape passes through when suggest widget is visible'
+      );
+      assert.equal(mock.options.tabFocusMode, false);
+      suggest.remove();
+
+      // Active non-empty selection or multi-cursor lets Escape pass through
+      mock.editor.setSelections([
+        {
+          startLineNumber: 1,
+          startColumn: 1,
+          endLineNumber: 1,
+          endColumn: 5,
+          isEmpty: () => false
+        }
+      ]);
+      const escWithSelection = fireKey(mock.inputArea, { key: 'Escape' });
+      assert.equal(
+        Boolean(escWithSelection._stopped),
+        false,
+        'Escape passes through with active selection'
+      );
+      assert.equal(mock.options.tabFocusMode, false);
+
+      mock.editor.setSelections([
+        { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 1, isEmpty: () => true },
+        { startLineNumber: 2, startColumn: 1, endLineNumber: 2, endColumn: 1, isEmpty: () => true }
+      ]);
+      const escWithMultiCursor = fireKey(mock.inputArea, { key: 'Escape' });
+      assert.equal(
+        Boolean(escWithMultiCursor._stopped),
+        false,
+        'Escape passes through with multiple cursors'
+      );
+      assert.equal(mock.options.tabFocusMode, false);
+
+      // Restore single empty cursor
+      mock.editor.setSelections([
+        { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 1, isEmpty: () => true }
+      ]);
+
+      // External Ctrl+M toggle via onDidChangeConfiguration syncs state without feedback loop
+      const callsBefore = mock.updateCalls.length;
+      mock.editor._setTabFocusExternal(true);
+      assert.equal(monacoHost.getAttribute('data-tab-moves-focus'), 'true');
+      assert.match(a11yEl.textContent, /Tab moves focus/i);
+      assert.equal(
+        mock.updateCalls.length,
+        callsBefore,
+        'external config sync must not loop into updateOptions'
+      );
+
+      wb.destroy();
+    }
+  );
+
+  await runTest(
+    '[E7] Secondary split Monaco editor isolates tab-escape state and disposes listeners on teardown',
+    () => {
+      localStorageStore.clear();
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
+
+      const wb = new CodeLabWorkbench(mountEl, {
+        lang: 'js',
+        persistState: false,
+        terminalEngine: 'dom',
+        files: {
+          'index.js': 'console.log("a");\n',
+          'helper.js': 'export const b = 2;\n'
+        }
+      });
+
+      wb.splitEditor('horizontal');
+      const secHintEl = mountEl.querySelector('#cl-monaco-editor-secondary-hint');
+      assert.ok(secHintEl, '#cl-monaco-editor-secondary-hint exists in split view');
+      assert.match(secHintEl.textContent, /Press Escape then Tab to move focus/i);
+
+      const primaryHost = mountEl.querySelector('#cl-monaco-host');
+      const secondaryHost = mountEl.querySelector('#cl-monaco-host-secondary');
+      assert.ok(secondaryHost, '#cl-monaco-host-secondary exists');
+
+      wb.monaco = { editor: { EditorOption: { tabFocusMode: 145, readOnly: 92 } } };
+      const primaryMock = createMockMonacoHarness(primaryHost);
+      const secondaryMock = createMockMonacoHarness(secondaryHost);
+
+      wb._getPrimaryGroup().editor = primaryMock.editor;
+      wb._getSecondaryGroup().editor = secondaryMock.editor;
+      wb._attachMonacoEditorListeners(primaryMock.editor, 'primary');
+      wb._attachMonacoEditorListeners(secondaryMock.editor, 'secondary');
+
+      assert.equal(
+        secondaryMock.inputArea.getAttribute('aria-describedby'),
+        'cl-monaco-editor-secondary-hint'
+      );
+
+      // Toggling Escape in secondary does not affect primary
+      fireKey(secondaryMock.inputArea, { key: 'Escape' });
+      assert.equal(secondaryMock.options.tabFocusMode, true);
+      assert.equal(secondaryHost.getAttribute('data-tab-moves-focus'), 'true');
+      assert.equal(primaryMock.options.tabFocusMode, false);
+      assert.equal(primaryHost.getAttribute('data-tab-moves-focus'), 'false');
+
+      // Disposing secondary editor cleans up all listeners and resets controller
+      wb._disposeSecondaryMonacoEditor();
+      assert.equal(secondaryMock.contentListeners.size, 0);
+      assert.equal(secondaryMock.configListeners.size, 0);
+      assert.equal(secondaryMock.blurListeners.size, 0);
+      assert.equal(secondaryHost.getAttribute('data-tab-moves-focus'), 'false');
+
+      // Subsequent Escape on detached secondary DOM does not re-enable tabFocusMode
+      secondaryMock.options.tabFocusMode = false;
+      const escAfterDispose = fireKey(secondaryMock.inputArea, { key: 'Escape' });
+      assert.equal(Boolean(escAfterDispose._stopped), false);
+      assert.equal(secondaryMock.options.tabFocusMode, false);
+
+      wb.destroy();
+    }
+  );
+
   console.log('\n' + '─'.repeat(78));
   if (failures.length > 0) {
     console.error(`Tab Escape Suite FAILED: ${passed} passed, ${failures.length} failed`);
