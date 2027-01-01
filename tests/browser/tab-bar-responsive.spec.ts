@@ -24,6 +24,12 @@ const SQL_STUDIO_OPTIONS = {
       title: 'Query Orders',
       instructions: 'Select all orders.',
       checks: [{ type: 'contains', file: 'query.sql', pattern: 'SELECT' }]
+    },
+    {
+      id: 'step-2',
+      title: 'Filter High-Value Orders',
+      instructions: 'Filter orders with total > 150.',
+      checks: [{ type: 'contains', file: 'query.sql', pattern: 'WHERE' }]
     }
   ],
   files: {
@@ -164,7 +170,7 @@ test('tablet 768x1024 keeps .codelab-tabs readable (>= 160px) and collapses seco
   await expect(overflowMenu.locator('[data-cl-action="share-snapshot"]')).toBeVisible();
 });
 
-test('SQL Studio with query.sql active scrolls active tab into view and applies overflow fade mask', async ({
+test('SQL Studio at 768x1024 keeps compact Run and Explain Plan inline, avoids overflow duplication, and keeps guide tabs single-line', async ({
   page
 }) => {
   await page.setViewportSize({ width: 768, height: 1024 });
@@ -179,11 +185,47 @@ test('SQL Studio with query.sql active scrolls active tab into view and applies 
     const activeTab = tabsEl.querySelector('.codelab-tab.active') as HTMLElement;
     const tabsRect = tabsEl.getBoundingClientRect();
     const activeRect = activeTab.getBoundingClientRect();
+    const guideBar = document.querySelector('.codelab-guide__bar') as HTMLElement;
+    const guideBarRect = guideBar.getBoundingClientRect();
+    const guideTabs = Array.from(document.querySelectorAll('.codelab-guide__tab')).map((el) => {
+      const span = el.querySelector('span') as HTMLElement;
+      const rect = el.getBoundingClientRect();
+      const spanRect = span.getBoundingClientRect();
+      const lineHeight = parseFloat(window.getComputedStyle(span).lineHeight) || 16;
+      return {
+        text: (el.textContent || '').trim(),
+        width: rect.width,
+        right: rect.right,
+        spanHeight: spanRect.height,
+        lineHeight,
+        clipped: el.scrollWidth > el.clientWidth + 1
+      };
+    });
+    const collapseBtn = document
+      .querySelector('.codelab-guide__collapse-btn')!
+      .getBoundingClientRect();
+    const runBtn = document.querySelector(
+      '#cl-editor-actions [data-cl-action="run-demo"]'
+    ) as HTMLElement;
+    const runSuffix = runBtn.querySelector('.codelab-btn__label-suffix') as HTMLElement;
+    const explainBtn = document.querySelector(
+      '#cl-editor-actions [data-cl-action="explain-sql"]'
+    ) as HTMLElement;
+    const explainSpan = explainBtn.querySelector('span') as HTMLElement;
     return {
       tabsWidth: tabsRect.width,
       activeFile: activeTab.dataset.clFile,
       activeVisible: activeRect.left >= tabsRect.left - 2 && activeRect.right <= tabsRect.right + 2,
-      hasOverflowLeft: tabsEl.classList.contains('has-overflow-left')
+      hasOverflowLeft: tabsEl.classList.contains('has-overflow-left'),
+      guideBarRight: guideBarRect.right,
+      collapseLeft: collapseBtn.left,
+      guideTabs,
+      runLabelVisible: window.getComputedStyle(runBtn.querySelector('.codelab-btn__label')!)
+        .display,
+      runSuffixDisplay: window.getComputedStyle(runSuffix).display,
+      explainSpanDisplay: window.getComputedStyle(explainSpan).display,
+      explainAriaLabel: explainBtn.getAttribute('aria-label'),
+      explainTitle: explainBtn.getAttribute('title')
     };
   });
 
@@ -192,12 +234,129 @@ test('SQL Studio with query.sql active scrolls active tab into view and applies 
   expect(metrics.activeVisible).toBe(true);
   expect(metrics.hasOverflowLeft).toBe(true);
 
-  // Verify SQL guided actions are folded into overflow menu at narrow width
+  // Compact Run button shows short "Run" label and Explain Plan is compact icon-only with accessible label/tooltip
+  expect(metrics.runLabelVisible).not.toBe('none');
+  expect(metrics.runSuffixDisplay).toBe('none');
+  expect(metrics.explainSpanDisplay).toBe('none');
+  expect(metrics.explainAriaLabel).toBe('Explain Plan');
+  expect(metrics.explainTitle).toBe('Explain Query Plan');
+
+  // Guided Steps (2) and Architecture Brief tabs stay on a single line without clipping
+  expect(metrics.guideTabs).toHaveLength(2);
+  for (const tab of metrics.guideTabs) {
+    expect(tab.spanHeight).toBeLessThanOrEqual(tab.lineHeight * 1.5);
+    expect(tab.clipped).toBe(false);
+    expect(tab.right).toBeLessThanOrEqual(metrics.collapseLeft + 1);
+  }
+
+  // Both Run and Explain Plan are visible inline and NOT duplicated in the overflow menu
+  const inlineRun = page.locator('#cl-editor-actions [data-cl-action="run-demo"]');
+  const inlineExplain = page.locator('#cl-editor-actions [data-cl-action="explain-sql"]');
+  await expect(inlineRun).toBeVisible();
+  await expect(inlineExplain).toBeVisible();
+
   const overflowBtn = page.locator('#cl-toolbar-overflow-btn');
   await expect(overflowBtn).toBeVisible();
   await overflowBtn.click();
   const overflowMenu = page.locator('#cl-toolbar-overflow-menu');
-  await expect(overflowMenu.locator('[data-cl-action="run-demo"]')).toBeVisible();
+  await expect(overflowMenu).toBeVisible();
+  await expect(overflowMenu.locator('[data-cl-action="run-demo"]')).toHaveCount(0);
+  await expect(overflowMenu.locator('[data-cl-action="explain-sql"]')).toHaveCount(0);
+});
+
+test('SQL Studio at 1280x800 with Guided Steps and Schema Explorer open keeps Run and Explain Plan clickable and functional', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/tests/browser/fixtures/');
+  await page.evaluate((opts) => {
+    (window as any).__codelabTest.unmount();
+    (window as any).__codelabTest.mount({
+      ...opts,
+      sqlRunner: async (payload: any) => {
+        if (payload?.mode === 'explain') {
+          return {
+            columns: ['QUERY PLAN'],
+            rows: [['Index Scan using idx_orders_total on orders']],
+            rowCount: 1,
+            durationMs: 0.8
+          };
+        }
+        return {
+          columns: ['id', 'total'],
+          rows: [
+            [1, 100],
+            [2, 250]
+          ],
+          rowCount: 2,
+          durationMs: 1.2
+        };
+      }
+    });
+  }, SQL_STUDIO_OPTIONS);
+
+  // Open Schema Explorer beside Guided Steps so the editor column narrows below 640px
+  await page.locator('#cl-activity-sql-schema').click();
+  await expect(page.locator('#cl-sidebar-sql-schema')).toBeVisible();
+
+  const layout = await page.evaluate(() => {
+    const col = document.querySelector('.codelab-editor-col')!.getBoundingClientRect();
+    const tabs = document.querySelector('#cl-tabs')!.getBoundingClientRect();
+    const actions = document.querySelector('#cl-editor-actions')!.getBoundingClientRect();
+    return {
+      colWidth: Math.round(col.width),
+      tabsRight: tabs.right,
+      actionsLeft: actions.left
+    };
+  });
+  expect(layout.colWidth).toBeLessThanOrEqual(640);
+  expect(layout.colWidth).toBeGreaterThan(360);
+  expect(layout.tabsRight).toBeLessThanOrEqual(layout.actionsLeft + 1);
+
+  const inlineRun = page.locator('#cl-editor-actions [data-cl-action="run-demo"]');
+  const inlineExplain = page.locator('#cl-editor-actions [data-cl-action="explain-sql"]');
+  await expect(inlineRun).toBeVisible();
+  await expect(inlineExplain).toBeVisible();
+
+  // Clicking Run executes the active SQL query and populates Query Results
+  await inlineRun.click();
+  await expect(page.locator('.cl-sql-results-table')).toContainText('250');
+
+  // Clicking Explain Plan renders the query plan
+  await inlineExplain.click();
+  await expect(page.locator('.codelab-drawer')).toContainText('Index Scan using idx_orders_total');
+
+  // Overflow menu does not duplicate visible Run or Explain Plan buttons
+  await page.locator('#cl-toolbar-overflow-btn').click();
+  const overflowMenu = page.locator('#cl-toolbar-overflow-menu');
+  await expect(overflowMenu).toBeVisible();
+  await expect(overflowMenu.locator('[data-cl-action="run-demo"]')).toHaveCount(0);
+  await expect(overflowMenu.locator('[data-cl-action="explain-sql"]')).toHaveCount(0);
+});
+
+test('SQL Studio at 390x844 mobile keeps Run visible inline and folds only Explain Plan into overflow menu', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/tests/browser/fixtures/');
+  await page.evaluate((opts) => {
+    (window as any).__codelabTest.unmount();
+    (window as any).__codelabTest.mount(opts);
+  }, SQL_STUDIO_OPTIONS);
+
+  const colWidth = await page.evaluate(() =>
+    Math.round(document.querySelector('.codelab-editor-col')!.getBoundingClientRect().width)
+  );
+  expect(colWidth).toBeLessThanOrEqual(360);
+
+  // Run stays visible inline; Explain Plan folds into overflow menu below 360px
+  await expect(page.locator('#cl-editor-actions [data-cl-action="run-demo"]')).toBeVisible();
+  await expect(page.locator('#cl-editor-actions [data-cl-action="explain-sql"]')).toBeHidden();
+
+  await page.locator('#cl-toolbar-overflow-btn').click();
+  const overflowMenu = page.locator('#cl-toolbar-overflow-menu');
+  await expect(overflowMenu).toBeVisible();
+  await expect(overflowMenu.locator('[data-cl-action="run-demo"]')).toHaveCount(0);
   await expect(overflowMenu.locator('[data-cl-action="explain-sql"]')).toBeVisible();
 });
 

@@ -775,6 +775,7 @@ code-lab {
   padding: 0 10px;
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
   color: var(--cl-fg-muted);
   background: transparent;
   border: none;
@@ -4304,6 +4305,28 @@ code-lab {
   .codelab-workbench {
     --cl-guide-width: 280px;
     --cl-explorer-width: 185px;
+  }
+  .codelab-guide__bar {
+    padding: 0 6px;
+    gap: 4px;
+  }
+  .codelab-guide__tabs {
+    gap: 2px;
+    min-width: 0;
+  }
+  .codelab-guide__tab {
+    font-size: 11px;
+    padding: 0 3px;
+    gap: 3px;
+  }
+  .codelab-guide__tab svg {
+    width: 12px;
+    height: 12px;
+    flex-shrink: 0;
+  }
+  .codelab-guide__collapse-btn {
+    width: 20px;
+    height: 20px;
   }
   .codelab-workspace {
     grid-template-columns: 1fr;
@@ -13029,7 +13052,8 @@ dialog.codelab-dialog::backdrop {
 @container codelab-editor (max-width: 860px) {
   .codelab-tabs-actions .codelab-pkg-btn[data-cl-action='open-packages'] > span,
   .codelab-editor-actions__lab .codelab-mode-btn span,
-  .codelab-editor-actions__run .codelab-btn--run span,
+  .codelab-editor-actions__run .codelab-btn--run:not(.codelab-btn--sql-run) span,
+  .codelab-editor-actions__run > .codelab-btn--sql-run .codelab-btn__label-suffix,
   .codelab-editor-actions__run .codelab-btn--test span,
   .codelab-editor-actions__run .codelab-btn--stop span,
   .codelab-editor-actions__run > [data-cl-action='explain-sql'] span,
@@ -13071,11 +13095,22 @@ dialog.codelab-dialog::backdrop {
   .codelab-editor-actions__run > #cloud-ide-launcher-btn,
   .codelab-editor-actions__run > .cl-launcher-btn,
   .codelab-editor-actions__run > [data-cl-action='share-snapshot'],
-  .codelab-editor-actions__run > [data-cl-action='run-demo'],
-  .codelab-editor-actions__run > [data-cl-action='explain-sql'],
+  .codelab-editor-actions__run > [data-cl-action='run-demo']:not(.codelab-btn--sql-run),
   .codelab-editor-actions__run > [data-cl-action='preview-app'],
   .codelab-editor-actions__run > [data-cl-action='close-lab'] {
     display: none !important;
+  }
+  .codelab-editor-actions__run > .codelab-btn--sql-run {
+    background: var(--cl-accent);
+    border-color: var(--cl-accent);
+    color: var(--cl-accent-fg);
+    font-weight: 600;
+    gap: 4px;
+  }
+  .codelab-editor-actions__run > .codelab-btn--sql-run:hover:not(:disabled) {
+    background: var(--cl-btn-primary-hover);
+    border-color: var(--cl-btn-primary-hover);
+    color: var(--cl-accent-fg);
   }
   .codelab-toolbar-overflow {
     display: inline-flex;
@@ -13095,7 +13130,8 @@ dialog.codelab-dialog::backdrop {
   #cl-file-tabs-actions #cl-split-editor-btn,
   #cl-file-tabs-actions [data-cl-action='new-file'],
   #cl-file-tabs-actions [data-cl-action='toggle-md-preview'],
-  #cl-file-tabs-actions [data-cl-action='toggle-svg-preview'] {
+  #cl-file-tabs-actions [data-cl-action='toggle-svg-preview'],
+  .codelab-editor-actions__run > [data-cl-action='explain-sql'] {
     display: none !important;
   }
   .codelab-editor-actions {

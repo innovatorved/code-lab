@@ -10865,15 +10865,15 @@ class CodeLabWorkbench {
               ${
                 this.hasGuidedLab && this.mode === 'guided'
                   ? `
-                <button type="button" class="codelab-btn codelab-btn--run" data-cl-action="run-demo" title="${escapeHtml(this._formatTitleWithShortcut(this.lang === 'sql' ? 'Run Query' : 'Run demo.js', 'codeLab.runActiveFile'))}">
+                <button type="button" class="codelab-btn codelab-btn--run${this.lang === 'sql' ? ' codelab-btn--sql-run' : ''}" data-cl-action="run-demo"${this.lang === 'sql' ? ' aria-label="Run Query"' : ''} title="${escapeHtml(this._formatTitleWithShortcut(this.lang === 'sql' ? 'Run Query' : 'Run demo.js', 'codeLab.runActiveFile'))}">
                   ${CL_ICONS.play}
-                  <span>${this.lang === 'sql' ? 'Run Query' : 'Run Demo'}</span>
+                  ${this.lang === 'sql' ? '<span class="codelab-btn__label">Run<span class="codelab-btn__label-suffix"> Query</span></span>' : '<span>Run Demo</span>'}
                   ${this.formatCommandShortcut('codeLab.runActiveFile') ? `<span class="codelab-btn__kbd">${escapeHtml(this.formatCommandShortcut('codeLab.runActiveFile'))}</span>` : ''}
                 </button>
                 ${
                   this.lang === 'sql'
                     ? `
-                <button type="button" class="codelab-btn" data-cl-action="explain-sql" title="Explain Query Plan">
+                <button type="button" class="codelab-btn" data-cl-action="explain-sql" aria-label="Explain Plan" title="Explain Query Plan">
                   ${CL_ICONS.zap || CL_ICONS.activity}
                   <span>Explain Plan</span>
                 </button>
