@@ -20344,6 +20344,7 @@ class CodeLabWorkbench {
         portSelect.value = String(this.previewState.port || 3000);
       }
       this._renderWebPreviewControls();
+      this._updatePreviewCspStatus();
       if (targetChanged) {
         this._previewLoadedTarget = nextTarget;
         this._loadPreviewFrame();
@@ -20406,7 +20407,6 @@ class CodeLabWorkbench {
               <span class="codelab-preview-port-badge" id="cl-preview-port-badge" title="Active preview port" ${activePort ? '' : 'hidden'}>${activePort ? `:${activePort}` : ''}</span>
             </div>
             <span class="codelab-preview-csp codelab-preview-csp--blocked" id="cl-preview-csp-status" role="status" hidden></span>
-            <span class="codelab-sr-only" id="cl-preview-status-live" role="status" aria-live="polite" aria-atomic="true"></span>
             <button type="button" class="codelab-preview-btn ${this.previewState.consoleOpen ? 'active' : ''}" id="cl-preview-console-toggle" data-cl-action="preview-console-toggle" title="Toggle Preview Console" aria-label="${escapeHtml(consoleToggleLabel)}" aria-expanded="${this.previewState.consoleOpen ? 'true' : 'false'}" aria-controls="cl-preview-console">
               ${CL_ICONS.terminal || '>_'} <span class="codelab-preview-console-pill" id="cl-preview-console-pill" aria-hidden="true">${logsCount}</span>
             </button>
@@ -20475,6 +20475,7 @@ class CodeLabWorkbench {
               </div>
             </div>
           </div>
+          <span class="codelab-sr-only" id="cl-preview-status-live" role="status" aria-live="polite" aria-atomic="true"></span>
           <div class="codelab-preview-viewport codelab-preview-viewport--${this.previewState.frameMode}" id="cl-preview-viewport">
             <div class="codelab-preview-stage" id="cl-preview-stage">
               <iframe class="codelab-preview-iframe" id="cl-preview-iframe" sandbox="allow-scripts allow-forms allow-modals" allow="camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; usb 'none'" referrerpolicy="no-referrer-when-downgrade" title="Web Preview"></iframe>
