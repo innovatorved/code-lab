@@ -266,6 +266,7 @@ export class CodeLabDiffEditorManager {
   private originalModel: DiffMonacoTextModelLike | null = null;
   private modifiedModel: DiffMonacoTextModelLike | null = null;
   private editableModifiedFile: string | null = null;
+  private lastSyncedModifiedValue: string | null = null;
   public isActive = false;
   public activeFile = '';
   public currentTarget: 'starter' | 'solution' | 'git' | 'custom' = 'solution';
@@ -455,6 +456,7 @@ export class CodeLabDiffEditorManager {
       this.modifiedModel = null;
     }
     this.editableModifiedFile = null;
+    this.lastSyncedModifiedValue = null;
   }
 
   /**
@@ -477,6 +479,7 @@ export class CodeLabDiffEditorManager {
     this.isActive = true;
     this.activeFile = editableFile || opts.languageFile || opts.modifiedLabel || '';
     this.editableModifiedFile = editableFile;
+    this.lastSyncedModifiedValue = editableFile ? String(opts.modifiedText ?? '') : null;
     this.currentTarget = 'custom';
     this.renderSideBySide = getDiffRenderSideBySidePreference();
 
@@ -548,7 +551,9 @@ export class CodeLabDiffEditorManager {
 
       if (editableFile) {
         modifiedModel.onDidChangeContent(() => {
-          this.syncFileToWorkbench(editableFile, modifiedModel.getValue());
+          const nextVal = modifiedModel.getValue();
+          this.lastSyncedModifiedValue = nextVal;
+          this.syncFileToWorkbench(editableFile, nextVal);
         });
       }
     } else if (slot) {
@@ -601,6 +606,7 @@ export class CodeLabDiffEditorManager {
     this.isActive = true;
     this.activeFile = opts.relPath;
     this.editableModifiedFile = null;
+    this.lastSyncedModifiedValue = null;
     this.currentTarget = 'git';
     this.renderSideBySide =
       typeof opts.sideBySide === 'boolean' ? opts.sideBySide : getDiffRenderSideBySidePreference();
@@ -671,6 +677,7 @@ export class CodeLabDiffEditorManager {
     const { diffContainer } = hosts;
     this.isActive = true;
     this.editableModifiedFile = file;
+    this.lastSyncedModifiedValue = currentCode;
 
     const safeFile = escapeHtml(file);
     const starterMap =
@@ -743,7 +750,9 @@ export class CodeLabDiffEditorManager {
     });
 
     modifiedModel.onDidChangeContent(() => {
-      this.syncFileToWorkbench(file, modifiedModel.getValue());
+      const nextVal = modifiedModel.getValue();
+      this.lastSyncedModifiedValue = nextVal;
+      this.syncFileToWorkbench(file, nextVal);
     });
 
     this._bindDiffNavAndLayoutControls(diffContainer);
@@ -768,6 +777,8 @@ export class CodeLabDiffEditorManager {
       }
       const starterCode = currentStarterMap[file];
       const performRevert = () => {
+        this.editableModifiedFile = null;
+        this.lastSyncedModifiedValue = null;
         if (typeof this.workbench.setFile === 'function') {
           this.workbench.setFile(file, starterCode);
         } else {
@@ -798,11 +809,15 @@ export class CodeLabDiffEditorManager {
         return;
       }
       if (typeof this.workbench.applyReferenceSolution === 'function') {
+        this.editableModifiedFile = null;
+        this.lastSyncedModifiedValue = null;
         this.closeInlineDiff();
         this.workbench.applyReferenceSolution(file);
         return;
       }
       const solutionCode = currentSolutionMap[file];
+      this.editableModifiedFile = null;
+      this.lastSyncedModifiedValue = null;
       if (typeof this.workbench.setFile === 'function') {
         this.workbench.setFile(file, solutionCode);
       } else {
@@ -874,7 +889,11 @@ export class CodeLabDiffEditorManager {
       Object.hasOwn(this.workbench.files, this.editableModifiedFile)
     ) {
       const latestVal = this.modifiedModel.getValue();
-      if (this.workbench.files[this.editableModifiedFile] !== latestVal) {
+      if (
+        latestVal !== this.lastSyncedModifiedValue &&
+        this.workbench.files[this.editableModifiedFile] !== latestVal
+      ) {
+        this.lastSyncedModifiedValue = latestVal;
         this.syncFileToWorkbench(this.editableModifiedFile, latestVal);
       }
     }
