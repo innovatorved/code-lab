@@ -29,6 +29,8 @@ jobs:
     outputs:
       version: ${{ steps.resolve.outputs.version }}
       tag: ${{ steps.resolve.outputs.tag }}
+      tarball_name: ${{ steps.pack.outputs.tarball_name }}
+      tarball_sha256: ${{ steps.pack.outputs.tarball_sha256 }}
 
     steps:
       - name: Checkout
@@ -83,7 +85,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -119,6 +121,7 @@ jobs:
         run: bun run pack:check
 
       - name: Pack release tarball and generate SHA-256 checksums
+        id: pack
         env:
           ARTIFACT_DIR: ${{ runner.temp }}/release-artifacts
           RELEASE_VERSION: ${{ steps.resolve.outputs.version }}
@@ -131,7 +134,17 @@ jobs:
           npm pack --pack-destination "$ARTIFACT_DIR"
           (
             cd "$ARTIFACT_DIR"
-            sha256sum *.tgz > SHA256SUMS.txt
+            shopt -s nullglob
+            tarballs=( *.tgz )
+            if [ "${#tarballs[@]}" -ne 1 ]; then
+              echo "Error: expected exactly 1 .tgz tarball in $ARTIFACT_DIR, found ${#tarballs[@]}." >&2
+              exit 1
+            fi
+            TARBALL_NAME="${tarballs[0]}"
+            sha256sum "$TARBALL_NAME" > SHA256SUMS.txt
+            TARBALL_SHA256="$(awk '{print $1}' SHA256SUMS.txt)"
+            echo "tarball_name=${TARBALL_NAME}" >> "$GITHUB_OUTPUT"
+            echo "tarball_sha256=${TARBALL_SHA256}" >> "$GITHUB_OUTPUT"
           )
           {
             echo "## Release Verification Summary"
@@ -170,23 +183,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.3
-
       # Node 24 ships npm >= 11.5.1, which natively supports npm OIDC Trusted Publishing
       # without requiring any long-lived npm automation token secret.
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
           node-version: 24
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Build
-        run: bun run build
 
       - name: Verify release tag does not already exist
         env:
@@ -198,19 +200,42 @@ jobs:
             exit 1
           fi
 
-      - name: Pack release tarball and compute SHA256SUMS.txt
+      - name: Download verified release artifacts
+        uses: actions/download-artifact@v7
+        with:
+          name: release-artifacts-${{ needs.verify.outputs.tag }}
+          path: ${{ runner.temp }}/release-artifacts
+
+      - name: Verify downloaded tarball and SHA256SUMS.txt
         env:
           ARTIFACT_DIR: ${{ runner.temp }}/release-artifacts
+          EXPECTED_TARBALL: ${{ needs.verify.outputs.tarball_name }}
+          EXPECTED_SHA256: ${{ needs.verify.outputs.tarball_sha256 }}
         run: |
           set -euo pipefail
-          rm -rf "$ARTIFACT_DIR"
-          mkdir -p "$ARTIFACT_DIR"
-          npm pack --pack-destination "$ARTIFACT_DIR"
-          (
-            cd "$ARTIFACT_DIR"
-            sha256sum *.tgz > SHA256SUMS.txt
-          )
-          cat "$ARTIFACT_DIR/SHA256SUMS.txt"
+          cd "$ARTIFACT_DIR"
+          if [ ! -f SHA256SUMS.txt ]; then
+            echo "Error: SHA256SUMS.txt is missing from downloaded release artifacts." >&2
+            exit 1
+          fi
+          shopt -s nullglob
+          tarballs=( *.tgz )
+          if [ "${#tarballs[@]}" -ne 1 ]; then
+            echo "Error: expected exactly 1 .tgz tarball in $ARTIFACT_DIR, found ${#tarballs[@]}." >&2
+            exit 1
+          fi
+          ACTUAL_TARBALL="${tarballs[0]}"
+          if [ "$ACTUAL_TARBALL" != "$EXPECTED_TARBALL" ]; then
+            echo "Error: downloaded tarball '$ACTUAL_TARBALL' does not match verified tarball '$EXPECTED_TARBALL'." >&2
+            exit 1
+          fi
+          sha256sum -c SHA256SUMS.txt
+          ACTUAL_SHA256="$(sha256sum "$ACTUAL_TARBALL" | awk '{print $1}')"
+          if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
+            echo "Error: downloaded tarball SHA-256 '$ACTUAL_SHA256' does not match verified SHA-256 '$EXPECTED_SHA256'." >&2
+            exit 1
+          fi
+          cat SHA256SUMS.txt
 
       - name: Extract release notes from CHANGELOG.md
         env:
@@ -240,13 +265,20 @@ jobs:
           '
 
       - name: Publish to npm with OIDC provenance
-        run: npm publish --provenance --access public
+        env:
+          ARTIFACT_DIR: ${{ runner.temp }}/release-artifacts
+          TARBALL_NAME: ${{ needs.verify.outputs.tarball_name }}
+        run: |
+          set -euo pipefail
+          TARBALL="${ARTIFACT_DIR}/${TARBALL_NAME}"
+          npm publish --provenance --access public "$TARBALL"
 
       - name: Create git tag and GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ needs.verify.outputs.tag }}
           ARTIFACT_DIR: ${{ runner.temp }}/release-artifacts
+          TARBALL_NAME: ${{ needs.verify.outputs.tarball_name }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -254,7 +286,7 @@ jobs:
           git tag -a "$RELEASE_TAG" -m "Release $RELEASE_TAG"
           git push origin "$RELEASE_TAG"
           gh release create "$RELEASE_TAG" \
-            "$ARTIFACT_DIR"/*.tgz \
-            "$ARTIFACT_DIR/SHA256SUMS.txt" \
+            "${ARTIFACT_DIR}/${TARBALL_NAME}" \
+            "${ARTIFACT_DIR}/SHA256SUMS.txt" \
             --title "$RELEASE_TAG" \
-            --notes-file "$ARTIFACT_DIR/RELEASE_NOTES.md"
+            --notes-file "${ARTIFACT_DIR}/RELEASE_NOTES.md"
