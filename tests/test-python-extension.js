@@ -463,6 +463,181 @@ ZeroDivisionError: division by zero
     assert.equal(defRes.range.startLineNumber, 1);
   });
 
+  await test('Python Monaco service omits spacebar trigger, caches per-file symbols across providers, invalidates selectively, and updates getter', () => {
+    const providers = { completion: 0, hover: 0, signature: 0, definition: 0 };
+    let completionProvider = null;
+    let hoverProvider = null;
+    let signatureProvider = null;
+    let definitionProvider = null;
+    const mockMonaco = {
+      Uri: { file: (p) => ({ path: p }) },
+      languages: {
+        CompletionItemKind: { Method: 0, Function: 1, Field: 4, Class: 5, Module: 8 },
+        CompletionItemInsertTextRule: { InsertAsSnippet: 4 },
+        registerCompletionItemProvider(_lang, provider) {
+          providers.completion++;
+          completionProvider = provider;
+        },
+        registerHoverProvider(_lang, provider) {
+          providers.hover++;
+          hoverProvider = provider;
+        },
+        registerSignatureHelpProvider(_lang, provider) {
+          providers.signature++;
+          signatureProvider = provider;
+        },
+        registerDefinitionProvider(_lang, provider) {
+          providers.definition++;
+          definitionProvider = provider;
+        }
+      }
+    };
+
+    const modASrc =
+      'class Ambiguous:\n    pass\n\ndef alpha_py(a, b):\n    """Alpha doc"""\n    return a + b\n';
+    const modBSrc =
+      'def Ambiguous(x, y):\n    """Callable ambiguous"""\n    return x * y\n\ndef beta_py(n):\n    return n\n';
+    const readmeSrc = 'def not_python():\n    pass\n';
+    const wsFiles = {
+      'mod_a.py': modASrc,
+      'mod_b.py': modBSrc,
+      'README.md': readmeSrc
+    };
+
+    assert.equal(
+      pyExtMod.registerMonacoPythonLanguageService(mockMonaco, () => wsFiles),
+      true
+    );
+
+    // Spacebar trigger must be removed while keeping '.' trigger intact
+    assert.deepEqual(completionProvider.triggerCharacters, ['.']);
+    assert.ok(!completionProvider.triggerCharacters.includes(' '));
+
+    const parseCounts = new Map();
+    const origSplit = String.prototype.split;
+    String.prototype.split = function (sep, limit) {
+      if (sep === '\n') {
+        const key = String(this);
+        parseCounts.set(key, (parseCounts.get(key) || 0) + 1);
+      }
+      return origSplit.call(this, sep, limit);
+    };
+
+    try {
+      const mainSrc = 'alpha_py(1, 2)\nAmbiguous(3, ';
+      const makeModel = (word, lineText = 'Ambiguous(3, ') => ({
+        uri: { path: '/workspace/main.py' },
+        getValue: () => mainSrc,
+        getLineContent: () => lineText,
+        getWordUntilPosition: () => ({ startColumn: 1, endColumn: 1 }),
+        getWordAtPosition: () => ({ word, startColumn: 1, endColumn: 1 + word.length })
+      });
+
+      // Repeated completion, hover, definition, and signature help calls parse each unchanged file once
+      const comp1 = completionProvider.provideCompletionItems(makeModel('alpha_py', ''), {
+        lineNumber: 1,
+        column: 1
+      });
+      const comp2 = completionProvider.provideCompletionItems(makeModel('beta_py', ''), {
+        lineNumber: 1,
+        column: 1
+      });
+      assert.ok(comp1.suggestions.some((s) => s.label === 'alpha_py'));
+      assert.ok(comp2.suggestions.some((s) => s.label === 'beta_py'));
+      assert.ok(!comp1.suggestions.some((s) => s.label === 'not_python'));
+
+      // Hover & definition resolve first-match class Ambiguous in mod_a.py
+      const hoverAmb = hoverProvider.provideHover(makeModel('Ambiguous'), {
+        lineNumber: 2,
+        column: 2
+      });
+      assert.ok(hoverAmb && hoverAmb.contents[0].value.includes('class Ambiguous'));
+      const defAmb = definitionProvider.provideDefinition(makeModel('Ambiguous'), {
+        lineNumber: 2,
+        column: 2
+      });
+      assert.ok(defAmb && defAmb.uri.path === '/workspace/mod_a.py');
+
+      // Signature help resolves callable def Ambiguous in mod_b.py and alpha_py in mod_a.py via shared cache
+      const sigAmb = signatureProvider.provideSignatureHelp(
+        makeModel('Ambiguous', 'Ambiguous(3, '),
+        {
+          lineNumber: 2,
+          column: 14
+        }
+      );
+      assert.ok(sigAmb && sigAmb.value.signatures[0].label === 'def Ambiguous(x, y)');
+      assert.equal(sigAmb.value.activeParameter, 1);
+
+      const sigAlpha = signatureProvider.provideSignatureHelp(
+        makeModel('alpha_py', 'alpha_py(1, '),
+        {
+          lineNumber: 1,
+          column: 13
+        }
+      );
+      assert.ok(sigAlpha && sigAlpha.value.signatures[0].label === 'def alpha_py(a, b)');
+
+      assert.equal(parseCounts.get(modASrc), 1, 'mod_a.py should be parsed once');
+      assert.equal(parseCounts.get(modBSrc), 1, 'mod_b.py should be parsed once');
+      assert.equal(parseCounts.get(readmeSrc) || 0, 0, 'non-Python file should never be parsed');
+
+      // Editing mod_b.py invalidates only mod_b.py
+      const modBSrcV2 = 'def beta_v2(k, v):\n    return k + v\n';
+      wsFiles['mod_b.py'] = modBSrcV2;
+      const sigBetaV2 = signatureProvider.provideSignatureHelp(
+        makeModel('beta_v2', 'beta_v2(1, '),
+        {
+          lineNumber: 1,
+          column: 12
+        }
+      );
+      assert.ok(sigBetaV2 && sigBetaV2.value.signatures[0].label === 'def beta_v2(k, v)');
+      assert.equal(
+        definitionProvider.provideDefinition(makeModel('beta_py'), { lineNumber: 1, column: 2 }),
+        null
+      );
+      assert.equal(parseCounts.get(modASrc), 1, 'unchanged mod_a.py must not be reparsed');
+      assert.equal(parseCounts.get(modBSrcV2), 1, 'edited mod_b.py should be parsed once');
+
+      // Deleting mod_a.py evicts its symbols without reparsing mod_b.py
+      delete wsFiles['mod_a.py'];
+      assert.equal(
+        definitionProvider.provideDefinition(makeModel('alpha_py'), { lineNumber: 1, column: 2 }),
+        null
+      );
+      assert.equal(
+        signatureProvider.provideSignatureHelp(makeModel('alpha_py', 'alpha_py(1, '), {
+          lineNumber: 1,
+          column: 13
+        }),
+        null
+      );
+      assert.equal(parseCounts.get(modBSrcV2), 1, 'remaining mod_b.py must not be reparsed');
+
+      // Re-registering with a new workspace getter updates active getter without duplicate providers
+      const nextWsFiles = {
+        'mod_c.py': 'def gamma_py(z):\n    return z\n'
+      };
+      assert.equal(
+        pyExtMod.registerMonacoPythonLanguageService(mockMonaco, () => nextWsFiles),
+        true
+      );
+      assert.deepEqual(providers, { completion: 1, hover: 1, signature: 1, definition: 1 });
+      const defGamma = definitionProvider.provideDefinition(makeModel('gamma_py'), {
+        lineNumber: 1,
+        column: 2
+      });
+      assert.ok(defGamma && defGamma.uri.path === '/workspace/mod_c.py');
+      assert.equal(
+        definitionProvider.provideDefinition(makeModel('beta_v2'), { lineNumber: 1, column: 2 }),
+        null
+      );
+    } finally {
+      String.prototype.split = origSplit;
+    }
+  });
+
   await test('pythonExtension wires shell.options and _pyLintHandler diagnostics store', () => {
     const stored = [];
     const mockWb = {
