@@ -16,6 +16,7 @@
 
 import { createLogger } from './logger';
 import { TerminalLineController, sanitizeLogType } from './terminal-line-controller';
+import { RingScrollbackBuffer } from './terminal-scrollback-buffer';
 
 const _termRoot: any = globalThis;
 const _terminalLogger = createLogger();
@@ -332,8 +333,7 @@ class PTYTerminalEngine {
   options: any;
   maxScrollback: number;
   maxHistory: number;
-  _logBuffer: any[];
-  _logHead: number;
+  _scrollback: RingScrollbackBuffer<any>;
   _lineController: any;
   _logEl: any;
   _surfaceEl: any;
@@ -392,11 +392,10 @@ class PTYTerminalEngine {
         ? this.options.maxHistory
         : 1000;
     const initialLogs = Array.isArray(this.options.logs) ? this.options.logs : [];
-    this._logBuffer =
-      initialLogs.length > this.maxScrollback
-        ? initialLogs.slice(initialLogs.length - this.maxScrollback)
-        : initialLogs;
-    this._logHead = 0;
+    this._scrollback = new RingScrollbackBuffer(initialLogs, {
+      maxSize: this.maxScrollback,
+      preserveIdentity: false
+    });
     this.cwd = this.options.cwd || '/workspace';
     this.replMode = Boolean(this.options.replMode);
     this.promptOverride = this.options.prompt || null;
@@ -450,37 +449,28 @@ class PTYTerminalEngine {
   }
 
   get logs() {
-    if (this._logHead === 0) return this._logBuffer;
-    return this._logBuffer.slice(this._logHead);
+    return this._scrollback.toArray();
   }
 
   set logs(value) {
-    if (Array.isArray(value)) {
-      const start = value.length > this.maxScrollback ? value.length - this.maxScrollback : 0;
-      this._logBuffer = start > 0 ? value.slice(start) : value;
-    } else {
-      this._logBuffer = [];
+    if (this._scrollback.maxSize !== this.maxScrollback) {
+      this._scrollback.setMaxSize(this.maxScrollback);
     }
-    this._logHead = 0;
+    this._scrollback.replaceAll(value, { mutateCallerArray: false });
     this._targetLineIdx = -1;
     this._activeLineCommitted = true;
   }
 
   _logCount() {
-    return this._logBuffer.length - this._logHead;
+    return this._scrollback.count();
   }
 
   _getLogAt(idx) {
-    if (idx < 0 || idx >= this._logCount()) return undefined;
-    return this._logBuffer[this._logHead + idx];
+    return this._scrollback.getAt(idx);
   }
 
   _indexOfLog(entry) {
-    if (!entry) return -1;
-    for (let i = this._logHead; i < this._logBuffer.length; i++) {
-      if (this._logBuffer[i] === entry) return i - this._logHead;
-    }
-    return -1;
+    return this._scrollback.indexOf(entry);
   }
 
   getPrompt() {
@@ -649,26 +639,15 @@ class PTYTerminalEngine {
       type: sanitizeLogType(entry && entry.type),
       text: String(entry && entry.text != null ? entry.text : '')
     };
-    this._logBuffer.push(normalized);
-    const count = this._logBuffer.length - this._logHead;
-    if (count > this.maxScrollback) {
-      const excess = count - this.maxScrollback;
-      for (let i = 0; i < excess; i++) {
-        const evicted = this._logBuffer[this._logHead + i];
-        this._logBuffer[this._logHead + i] = undefined;
-        if (evicted) {
-          this._pendingAppendSet.delete(evicted);
-          this._dirtyLines.delete(evicted);
-        }
-      }
-      this._logHead += excess;
-      if (this._targetLineIdx >= 0) {
-        this._targetLineIdx = Math.max(0, this._targetLineIdx - excess);
-      }
-      if (this._logHead >= this.maxScrollback) {
-        this._logBuffer = this._logBuffer.slice(this._logHead);
-        this._logHead = 0;
-      }
+    if (this._scrollback.maxSize !== this.maxScrollback) {
+      this._scrollback.setMaxSize(this.maxScrollback);
+    }
+    const evictedCount = this._scrollback.push(normalized, (evicted) => {
+      this._pendingAppendSet.delete(evicted);
+      this._dirtyLines.delete(evicted);
+    });
+    if (evictedCount > 0 && this._targetLineIdx >= 0) {
+      this._targetLineIdx = Math.max(0, this._targetLineIdx - evictedCount);
     }
     return normalized;
   }
@@ -749,7 +728,7 @@ class PTYTerminalEngine {
     const count = this._logCount();
     if (this._logEl && this._logEl.children && this._logEl.children.length === count) {
       for (let i = 0; i < count; i++) {
-        const entry = this._logBuffer[this._logHead + i];
+        const entry = this._scrollback.getAt(i);
         if (entry) {
           this._lineDomMap.set(entry, this._logEl.children[i]);
         }
@@ -921,8 +900,7 @@ class PTYTerminalEngine {
 
   clear() {
     this._clearPendingDomUpdates();
-    this._logBuffer = [];
-    this._logHead = 0;
+    this._scrollback.clear();
     this._activeLineCommitted = true;
     this._cursorCol = 0;
     this._targetLineIdx = -1;
@@ -1457,8 +1435,9 @@ class PTYTerminalEngine {
     );
 
     let logsHtml = '';
-    for (let i = this._logHead; i < this._logBuffer.length; i++) {
-      const item = this._logBuffer[i];
+    const logCount = this._scrollback.count();
+    for (let i = 0; i < logCount; i++) {
+      const item = this._scrollback.getAt(i);
       if (!item) continue;
       logsHtml += `<div class="codelab-log-line ${sanitizeLogType(item.type)}">${ansiToHtml(item.text)}</div>`;
     }
