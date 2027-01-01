@@ -1521,6 +1521,55 @@ async function main() {
       assert.ok(md.includes('Hello, "world"<br>line 2'), 'Markdown escapes newlines with <br>');
       assert.ok(md.includes('a \\| b'), 'Markdown escapes pipe characters');
       assert.ok(md.includes('| NULL | NULL |'), 'Markdown displays NULL for nullish cells');
+
+      // Formula-prefixed column headers (=, +, -, @, \t, \r) are neutralized by default
+      const formulaHeaderSet = {
+        columns: ['=1+1', '+2+2', '-3+3', '@SUM(A1:A2)', '\tcmd', '\rcmd', '=HYPERLINK("a","b")'],
+        rows: [['=1+1', '+2+2', '-3+3', '@SUM(A1:A2)', '\tcmd', '\rcmd', '=HYPERLINK("a","b")']],
+        rowCount: 1
+      };
+      const sanitizedHeaderCsv = CodeLabSql.serializeSqlResultToCsv(formulaHeaderSet);
+      const [sanitizedHeaderLine, sanitizedDataLine] = sanitizedHeaderCsv.split('\r\n');
+      const expectedSanitizedLine = `'=1+1,'+2+2,'-3+3,'@SUM(A1:A2),'\tcmd,"'\rcmd","'=HYPERLINK(""a"",""b"")"`;
+      assert.equal(
+        sanitizedHeaderLine,
+        expectedSanitizedLine,
+        'formula-prefixed CSV headers are sanitized and RFC 4180 quoted by default'
+      );
+      assert.equal(
+        sanitizedDataLine,
+        expectedSanitizedLine,
+        'formula-prefixed CSV data cells match header sanitization'
+      );
+
+      // Record-row derived headers are also sanitized by default
+      const recordRowCsv = CodeLabSql.serializeSqlResultToCsv({
+        columns: [],
+        rows: [{ '=1+1': 'ok', '+col': 42 }],
+        rowCount: 1
+      });
+      assert.equal(
+        recordRowCsv.split('\r\n')[0],
+        "'=1+1,'+col",
+        'headers derived from record-row object keys are sanitized by default'
+      );
+
+      // Opting out with sanitizeFormulas: false leaves formula headers and data cells unchanged
+      const rawHeaderCsv = CodeLabSql.serializeSqlResultToCsv(formulaHeaderSet, {
+        sanitizeFormulas: false
+      });
+      const [rawHeaderLine, rawDataLine] = rawHeaderCsv.split('\r\n');
+      const expectedRawLine = `=1+1,+2+2,-3+3,@SUM(A1:A2),\tcmd,"\rcmd","=HYPERLINK(""a"",""b"")"`;
+      assert.equal(
+        rawHeaderLine,
+        expectedRawLine,
+        'formula-prefixed CSV headers are left unchanged when sanitizeFormulas is false'
+      );
+      assert.equal(
+        rawDataLine,
+        expectedRawLine,
+        'formula-prefixed CSV data cells are left unchanged when sanitizeFormulas is false'
+      );
     }
   );
 
