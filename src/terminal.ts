@@ -20,6 +20,11 @@ import { TerminalLineController, sanitizeLogType } from './terminal-line-control
 const _termRoot: any = globalThis;
 const _terminalLogger = createLogger();
 
+const ANSI_CSI_STICKY_RE = /\x1b\[([0-9;?]*)([A-Za-z])/y;
+const ANSI_OSC_STICKY_RE = /\x1b\]([^\x07\x1b]*)(?:\x07|\x1b\\)/y;
+const ANSI_INCOMPLETE_CSI_STICKY_RE = /\x1b\[[0-9;?]*$/y;
+const ANSI_INCOMPLETE_OSC_STICKY_RE = /\x1b\][^\x07\x1b]*(?:\x1b)?$/y;
+
 const ANSI_CODE_MAP = {
   1: 'cl-ansi-bold',
   2: 'cl-ansi-dim',
@@ -526,72 +531,82 @@ class PTYTerminalEngine {
 
     while (i < str.length) {
       if (str[i] === '\x1b') {
-        const rest = str.slice(i);
-        if (
-          rest === '\x1b' ||
-          /^\x1b\[[0-9;?]*$/.test(rest) ||
-          /^\x1b\][^\x07]*(?:\x1b)?$/.test(rest)
-        ) {
-          this._pendingEscape = rest;
+        if (i + 1 >= str.length) {
+          this._pendingEscape = '\x1b';
           break;
         }
-        if (rest.startsWith('\x1bc')) {
+        const nextCh = str[i + 1];
+        if (nextCh === 'c') {
           i += 2;
           this.clear();
           lastDirtyLine = null;
           continue;
         }
-        const oscMatch = /^\x1b\]([^\x07\x1b]*)(?:\x07|\x1b\\)/.exec(rest);
-        if (oscMatch) {
-          i += oscMatch[0].length;
-          continue;
-        }
+        if (nextCh === '[') {
+          ANSI_CSI_STICKY_RE.lastIndex = i;
+          const csiMatch = ANSI_CSI_STICKY_RE.exec(str);
+          if (csiMatch) {
+            const params = csiMatch[1];
+            const cmd = csiMatch[2];
+            const seq = csiMatch[0];
+            i += seq.length;
 
-        const csiMatch = /^\x1b\[([0-9;?]*)([A-Za-z])/.exec(rest);
-        if (csiMatch) {
-          const params = csiMatch[1];
-          const cmd = csiMatch[2];
-          const seq = csiMatch[0];
-          i += seq.length;
-
-          if (cmd === 'K') {
-            const cur = this._getActiveLine(type);
-            if (params === '2') {
-              cur.text = '';
-              this._cursorCol = 0;
-              this._needsRewrite = false;
-            } else {
-              cur.text = cur.text.slice(0, this._cursorCol);
-              this._needsRewrite = false;
-            }
-            markDirty(cur);
-          } else if (cmd === 'A') {
-            const count = parseInt(params, 10) || 1;
-            const logLen = this._logCount();
-            if (logLen > 0) {
-              const baseIdx = this._activeLineCommitted ? logLen : logLen - 1;
-              this._targetLineIdx = Math.max(0, baseIdx - count);
-              this._activeLineCommitted = false;
-              this._cursorCol = 0;
-              this._needsRewrite = false;
-              const targetLine = this._getLogAt(this._targetLineIdx);
-              if (targetLine) {
-                targetLine.text = '';
-                markDirty(targetLine);
+            if (cmd === 'K') {
+              const cur = this._getActiveLine(type);
+              if (params === '2') {
+                cur.text = '';
+                this._cursorCol = 0;
+                this._needsRewrite = false;
+              } else {
+                cur.text = cur.text.slice(0, this._cursorCol);
+                this._needsRewrite = false;
               }
+              markDirty(cur);
+            } else if (cmd === 'A') {
+              const count = parseInt(params, 10) || 1;
+              const logLen = this._logCount();
+              if (logLen > 0) {
+                const baseIdx = this._activeLineCommitted ? logLen : logLen - 1;
+                this._targetLineIdx = Math.max(0, baseIdx - count);
+                this._activeLineCommitted = false;
+                this._cursorCol = 0;
+                this._needsRewrite = false;
+                const targetLine = this._getLogAt(this._targetLineIdx);
+                if (targetLine) {
+                  targetLine.text = '';
+                  markDirty(targetLine);
+                }
+              }
+            } else if (cmd === 'G' || cmd === 'H' || cmd === 'f') {
+              this._cursorCol = 0;
+              if (cmd === 'G') this._needsRewrite = true;
+            } else if (cmd === 'J' && (params === '2' || params === '3')) {
+              this.clear();
+              lastDirtyLine = null;
+            } else if (cmd === 'm') {
+              const cur = this._getActiveLine(type);
+              cur.text += seq;
+              markDirty(cur);
             }
-          } else if (cmd === 'G' || cmd === 'H' || cmd === 'f') {
-            this._cursorCol = 0;
-            if (cmd === 'G') this._needsRewrite = true;
-          } else if (cmd === 'J' && (params === '2' || params === '3')) {
-            this.clear();
-            lastDirtyLine = null;
-          } else if (cmd === 'm') {
-            const cur = this._getActiveLine(type);
-            cur.text += seq;
-            markDirty(cur);
+            continue;
           }
-          continue;
+          ANSI_INCOMPLETE_CSI_STICKY_RE.lastIndex = i;
+          if (ANSI_INCOMPLETE_CSI_STICKY_RE.test(str)) {
+            this._pendingEscape = str.slice(i);
+            break;
+          }
+        } else if (nextCh === ']') {
+          ANSI_OSC_STICKY_RE.lastIndex = i;
+          const oscMatch = ANSI_OSC_STICKY_RE.exec(str);
+          if (oscMatch) {
+            i += oscMatch[0].length;
+            continue;
+          }
+          ANSI_INCOMPLETE_OSC_STICKY_RE.lastIndex = i;
+          if (ANSI_INCOMPLETE_OSC_STICKY_RE.test(str)) {
+            this._pendingEscape = str.slice(i);
+            break;
+          }
         }
       }
 
@@ -610,6 +625,14 @@ class PTYTerminalEngine {
         this._needsRewrite = false;
         i++;
       } else {
+        const start = i;
+        let end = i + 1;
+        while (end < str.length) {
+          const code = str.charCodeAt(end);
+          if (code === 0x1b || code === 0x0d || code === 0x0a) break;
+          end++;
+        }
+        const run = str.slice(start, end);
         const cur = this._getActiveLine(type);
         if (
           this._needsRewrite &&
@@ -617,14 +640,14 @@ class PTYTerminalEngine {
           cur.text.length > 0 &&
           !cur.text.endsWith('\n')
         ) {
-          cur.text = ch;
+          cur.text = run;
           this._needsRewrite = false;
         } else {
-          cur.text += ch;
+          cur.text += run;
         }
-        this._cursorCol++;
+        this._cursorCol += run.length;
         markDirty(cur);
-        i++;
+        i = end;
       }
     }
 
