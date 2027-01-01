@@ -1783,61 +1783,268 @@ function expandSimpleEmmet(abbr: string): string | null {
   return renderNode(0, '', { n: 1 });
 }
 
-function collectCssVariables(
-  files: Record<string, string>
-): Map<string, { value: string; file: string }> {
-  const vars = new Map<string, { value: string; file: string }>();
-  const re = /(--[a-zA-Z0-9_-]+)\s*:\s*([^;}\n]+)/g;
-  for (const [file, content] of Object.entries(files || {})) {
-    if (!/\.(?:css|scss|less|html)$/i.test(file)) continue;
-    re.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(String(content || ''))) !== null) {
-      if (!vars.has(m[1])) {
-        vars.set(m[1], { value: m[2].trim(), file });
-      }
+interface CssVarInfo {
+  value: string;
+  file: string;
+}
+
+interface CssFileCacheEntry {
+  content: string;
+  vars: Map<string, string>;
+}
+
+interface SqlColumnInfo {
+  name: string;
+  type: string;
+}
+
+interface SqlTableInfo {
+  table: string;
+  columns: SqlColumnInfo[];
+}
+
+interface SqlFileCacheEntry {
+  content: string;
+  tables: Map<string, SqlColumnInfo[]>;
+}
+
+interface SqlMergedSnapshot {
+  tables: SqlTableInfo[];
+  byLowerName: Map<string, SqlTableInfo>;
+}
+
+interface MonacoIntellisenseCache {
+  cssFiles: Map<string, CssFileCacheEntry>;
+  cssMerged: Map<string, CssVarInfo>;
+  cssDirty: boolean;
+  cssOrder: string[];
+  sqlFiles: Map<string, SqlFileCacheEntry>;
+  sqlCurrentContent: string | null;
+  sqlCurrentTables: Map<string, SqlColumnInfo[]>;
+  sqlMerged: SqlMergedSnapshot;
+  sqlDirty: boolean;
+  sqlOrder: string[];
+}
+
+const monacoIntellisenseCaches = new WeakMap<object, MonacoIntellisenseCache>();
+
+function getMonacoIntellisenseCache(monaco: object): MonacoIntellisenseCache {
+  let cache = monacoIntellisenseCaches.get(monaco);
+  if (!cache) {
+    cache = {
+      cssFiles: new Map(),
+      cssMerged: new Map(),
+      cssDirty: true,
+      cssOrder: [],
+      sqlFiles: new Map(),
+      sqlCurrentContent: null,
+      sqlCurrentTables: new Map(),
+      sqlMerged: { tables: [], byLowerName: new Map() },
+      sqlDirty: true,
+      sqlOrder: []
+    };
+    monacoIntellisenseCaches.set(monaco, cache);
+  }
+  return cache;
+}
+
+const CSS_VAR_FILE_RE = /\.(?:css|scss|less|html)$/i;
+const CSS_VAR_DECL_RE = /(--[a-zA-Z0-9_-]+)\s*:\s*([^;}\n]+)/g;
+const SQL_FILE_RE = /\.sql$/i;
+const SQL_CREATE_TABLE_RE =
+  /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?\s*\(([\s\S]*?)\)\s*;/gi;
+const SQL_CONSTRAINT_PREFIX_RE = /^(?:PRIMARY|FOREIGN|UNIQUE|CHECK|CONSTRAINT)\b/i;
+const SQL_COLUMN_RE = /^["`[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?\s+([A-Za-z0-9_()]+)/;
+
+function parseCssVariablesFromContent(content: string): Map<string, string> {
+  const vars = new Map<string, string>();
+  if (!content) return vars;
+  CSS_VAR_DECL_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = CSS_VAR_DECL_RE.exec(content)) !== null) {
+    if (!vars.has(m[1])) {
+      vars.set(m[1], m[2].trim());
     }
   }
   return vars;
 }
 
-function collectSqlSchemaTables(
+function collectCssVariables(
   files: Record<string, string>,
-  currentContent = ''
-): Array<{ table: string; columns: Array<{ name: string; type: string }> }> {
-  const tables = new Map<string, Array<{ name: string; type: string }>>();
-  const sources = [
-    ...Object.entries(files || {})
-      .filter(([f]) => /\.sql$/i.test(f))
-      .map(([, c]) => c),
-    currentContent
-  ];
-  const createTableRe =
-    /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?\s*\(([\s\S]*?)\)\s*;/gi;
+  cache: MonacoIntellisenseCache
+): Map<string, CssVarInfo> {
+  const sourceFiles = files || {};
+  const prevOrder = cache.cssOrder;
+  const cssFiles = cache.cssFiles;
+  let dirty = cache.cssDirty;
+  let matchIndex = 0;
+  let nextOrder: string[] | null = null;
 
-  for (const src of sources) {
-    if (!src) continue;
-    createTableRe.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = createTableRe.exec(src)) !== null) {
-      const tableName = m[1];
-      const body = m[2];
-      const cols: Array<{ name: string; type: string }> = [];
-      for (const rawLine of body.split(',')) {
-        const trimmed = rawLine.trim();
-        if (!trimmed || /^(?:PRIMARY|FOREIGN|UNIQUE|CHECK|CONSTRAINT)\b/i.test(trimmed)) continue;
-        const colMatch = trimmed.match(
-          /^["`[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?\s+([A-Za-z0-9_()]+)/
-        );
-        if (colMatch) {
-          cols.push({ name: colMatch[1], type: colMatch[2].toUpperCase() });
-        }
-      }
-      tables.set(tableName, cols);
+  for (const file of Object.keys(sourceFiles)) {
+    if (!CSS_VAR_FILE_RE.test(file)) continue;
+    const raw = sourceFiles[file];
+    const content = typeof raw === 'string' ? raw : String(raw || '');
+    const entry = cssFiles.get(file);
+    if (!entry || entry.content !== content) {
+      cssFiles.set(file, {
+        content,
+        vars: parseCssVariablesFromContent(content)
+      });
+      dirty = true;
     }
+    if (nextOrder !== null) {
+      nextOrder.push(file);
+    } else if (matchIndex >= prevOrder.length || prevOrder[matchIndex] !== file) {
+      nextOrder = prevOrder.slice(0, matchIndex);
+      nextOrder.push(file);
+      dirty = true;
+    }
+    matchIndex++;
   }
 
-  return Array.from(tables.entries()).map(([table, columns]) => ({ table, columns }));
+  if (matchIndex !== prevOrder.length) {
+    if (nextOrder === null) {
+      nextOrder = prevOrder.slice(0, matchIndex);
+    }
+    dirty = true;
+  }
+
+  if (nextOrder !== null) {
+    const activePaths = new Set(nextOrder);
+    for (const cachedPath of cssFiles.keys()) {
+      if (!activePaths.has(cachedPath)) {
+        cssFiles.delete(cachedPath);
+      }
+    }
+    cache.cssOrder = nextOrder;
+  }
+
+  if (dirty) {
+    const merged = new Map<string, CssVarInfo>();
+    for (const file of cache.cssOrder) {
+      const entry = cssFiles.get(file);
+      if (!entry) continue;
+      for (const [name, value] of entry.vars) {
+        if (!merged.has(name)) {
+          merged.set(name, { value, file });
+        }
+      }
+    }
+    cache.cssMerged = merged;
+    cache.cssDirty = false;
+  }
+
+  return cache.cssMerged;
+}
+
+function parseSqlTablesFromContent(content: string): Map<string, SqlColumnInfo[]> {
+  const tables = new Map<string, SqlColumnInfo[]>();
+  if (!content) return tables;
+  SQL_CREATE_TABLE_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = SQL_CREATE_TABLE_RE.exec(content)) !== null) {
+    const tableName = m[1];
+    const body = m[2];
+    const cols: SqlColumnInfo[] = [];
+    for (const rawLine of body.split(',')) {
+      const trimmed = rawLine.trim();
+      if (!trimmed || SQL_CONSTRAINT_PREFIX_RE.test(trimmed)) continue;
+      const colMatch = trimmed.match(SQL_COLUMN_RE);
+      if (colMatch) {
+        cols.push({ name: colMatch[1], type: colMatch[2].toUpperCase() });
+      }
+    }
+    tables.set(tableName, cols);
+  }
+  return tables;
+}
+
+function collectSqlSchemaTables(
+  files: Record<string, string>,
+  currentContent: string,
+  cache: MonacoIntellisenseCache
+): SqlMergedSnapshot {
+  const sourceFiles = files || {};
+  const prevOrder = cache.sqlOrder;
+  const sqlFiles = cache.sqlFiles;
+  let dirty = cache.sqlDirty;
+  let matchIndex = 0;
+  let nextOrder: string[] | null = null;
+
+  for (const file of Object.keys(sourceFiles)) {
+    if (!SQL_FILE_RE.test(file)) continue;
+    const raw = sourceFiles[file];
+    const content = typeof raw === 'string' ? raw : String(raw || '');
+    const entry = sqlFiles.get(file);
+    if (!entry || entry.content !== content) {
+      sqlFiles.set(file, {
+        content,
+        tables: parseSqlTablesFromContent(content)
+      });
+      dirty = true;
+    }
+    if (nextOrder !== null) {
+      nextOrder.push(file);
+    } else if (matchIndex >= prevOrder.length || prevOrder[matchIndex] !== file) {
+      nextOrder = prevOrder.slice(0, matchIndex);
+      nextOrder.push(file);
+      dirty = true;
+    }
+    matchIndex++;
+  }
+
+  if (matchIndex !== prevOrder.length) {
+    if (nextOrder === null) {
+      nextOrder = prevOrder.slice(0, matchIndex);
+    }
+    dirty = true;
+  }
+
+  if (nextOrder !== null) {
+    const activePaths = new Set(nextOrder);
+    for (const cachedPath of sqlFiles.keys()) {
+      if (!activePaths.has(cachedPath)) {
+        sqlFiles.delete(cachedPath);
+      }
+    }
+    cache.sqlOrder = nextOrder;
+  }
+
+  const normalizedCurrent = currentContent || '';
+  if (cache.sqlCurrentContent !== normalizedCurrent) {
+    cache.sqlCurrentContent = normalizedCurrent;
+    cache.sqlCurrentTables = parseSqlTablesFromContent(normalizedCurrent);
+    dirty = true;
+  }
+
+  if (dirty) {
+    const merged = new Map<string, SqlColumnInfo[]>();
+    for (const file of cache.sqlOrder) {
+      const entry = sqlFiles.get(file);
+      if (!entry) continue;
+      for (const [tableName, cols] of entry.tables) {
+        merged.set(tableName, cols);
+      }
+    }
+    for (const [tableName, cols] of cache.sqlCurrentTables) {
+      merged.set(tableName, cols);
+    }
+
+    const tables: SqlTableInfo[] = [];
+    const byLowerName = new Map<string, SqlTableInfo>();
+    for (const [table, columns] of merged) {
+      const info: SqlTableInfo = { table, columns };
+      tables.push(info);
+      const lower = table.toLowerCase();
+      if (!byLowerName.has(lower)) {
+        byLowerName.set(lower, info);
+      }
+    }
+    cache.sqlMerged = { tables, byLowerName };
+    cache.sqlDirty = false;
+  }
+
+  return cache.sqlMerged;
 }
 
 const SQL_KEYWORDS = [
@@ -1984,6 +2191,7 @@ export function initializeMonacoIntelligence(
   if (!monaco.languages?.registerCompletionItemProvider) return;
   const CIK = monaco.languages.CompletionItemKind || {};
   const CITR = monaco.languages.CompletionItemInsertTextRule || {};
+  const cache = getMonacoIntellisenseCache(monaco);
 
   // 3. HTML Emmet abbreviation expansion
   monaco.languages.registerCompletionItemProvider('html', {
@@ -2032,7 +2240,7 @@ export function initializeMonacoIntelligence(
           position.column - 1
         );
         if (!/(?:var\(\s*|--)[a-zA-Z0-9_-]*$/.test(linePrefix)) return { suggestions: [] };
-        const vars = collectCssVariables(getCurrentFiles());
+        const vars = collectCssVariables(getCurrentFiles(), cache);
         const word = model.getWordUntilPosition(position);
         const startCol = Math.max(1, linePrefix.lastIndexOf('--') + 1 || word.startColumn);
         const range = {
@@ -2063,7 +2271,7 @@ export function initializeMonacoIntelligence(
             const start = m.index + 1;
             const end = start + m[0].length;
             if (position.column >= start && position.column <= end) {
-              const info = collectCssVariables(getCurrentFiles()).get(m[0]);
+              const info = collectCssVariables(getCurrentFiles(), cache).get(m[0]);
               if (!info) return null;
               const hoverRange = monaco.Range
                 ? new monaco.Range(position.lineNumber, start, position.lineNumber, end)
@@ -2099,7 +2307,11 @@ export function initializeMonacoIntelligence(
         endLineNumber: position.lineNumber,
         endColumn: word.endColumn
       };
-      const tables = collectSqlSchemaTables(getCurrentFiles(), model.getValue?.() || '');
+      const { tables, byLowerName } = collectSqlSchemaTables(
+        getCurrentFiles(),
+        model.getValue?.() || '',
+        cache
+      );
       const linePrefix = String(model.getLineContent(position.lineNumber) || '').slice(
         0,
         position.column - 1
@@ -2107,7 +2319,7 @@ export function initializeMonacoIntelligence(
       const dotMatch = linePrefix.match(/([A-Za-z_][A-Za-z0-9_]*)\.[A-Za-z0-9_]*$/);
 
       if (dotMatch) {
-        const tableObj = tables.find((t) => t.table.toLowerCase() === dotMatch[1].toLowerCase());
+        const tableObj = byLowerName.get(dotMatch[1].toLowerCase());
         if (tableObj) {
           return {
             suggestions: tableObj.columns.map((col) => ({
@@ -2190,8 +2402,12 @@ export function initializeMonacoIntelligence(
             contents: [{ value: `\`\`\`sql\n${fn.sig}\n\`\`\`` }, { value: fn.doc }]
           };
         }
-        const tables = collectSqlSchemaTables(getCurrentFiles(), model.getValue?.() || '');
-        const table = tables.find((t) => t.table.toLowerCase() === word.word.toLowerCase());
+        const { byLowerName } = collectSqlSchemaTables(
+          getCurrentFiles(),
+          model.getValue?.() || '',
+          cache
+        );
+        const table = byLowerName.get(word.word.toLowerCase());
         if (table) {
           const cols = table.columns.map((c) => `  ${c.name} ${c.type}`).join(',\n');
           const tblRange = monaco.Range
