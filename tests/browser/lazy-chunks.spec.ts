@@ -252,6 +252,7 @@ test.describe('Lazy-loaded optional feature chunks', () => {
 
     expect(requestedUrls.filter((u) => /\/extensions\/python\.js/.test(u)).length).toBe(1);
     expect(requestedUrls.filter((u) => /\/extensions\/cpp\.js/.test(u)).length).toBe(0);
+    expect(requestedUrls.filter((u) => /\/chunks\/python-runtime\.js/.test(u)).length).toBe(0);
     expect(pageErrors).toEqual([]);
   });
 

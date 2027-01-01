@@ -71,7 +71,12 @@ const BUDGETS = [
   {
     label: '@innovatorved/code-lab/extensions/python',
     files: ['extensions/python.js'],
-    maxGzipKb: 25
+    maxGzipKb: 15
+  },
+  {
+    label: '@innovatorved/code-lab/chunks/python-runtime',
+    files: ['chunks/python-runtime.js'],
+    maxGzipKb: 22
   },
   {
     label: '@innovatorved/code-lab/extensions/linux',

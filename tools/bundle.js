@@ -2370,7 +2370,8 @@ try {
     ['isogit-runtime', 'CodeLabIsoGitRuntime', null, [], null, null],
     ['ui-dialogs', 'CodeLabUiDialogs', ['SETTINGS_COMPONENT_CSS'], [], null, null],
     ['diff-editor', 'CodeLabDiffEditor', null, [], null, null],
-    ['intellisense', 'CodeLabIntellisense', null, [], null, null]
+    ['intellisense', 'CodeLabIntellisense', null, [], null, null],
+    ['python-runtime', 'CodeLabPythonRuntime', null, [], null, null]
   ];
   for (const [chunkName, globalName, cssTargets, extraArgs, bannerJs, footerJs] of CHUNKS) {
     if (cssTargets) {
@@ -2398,7 +2399,7 @@ try {
     }
   }
   console.log(
-    '✓ Built dist/chunks/{xterm-runtime,isogit-runtime,ui-dialogs,diff-editor,intellisense}.js'
+    '✓ Built dist/chunks/{xterm-runtime,isogit-runtime,ui-dialogs,diff-editor,intellisense,python-runtime}.js'
   );
 } catch (e) {
   console.error('Failed to bundle lazy runtime chunks:', e.message);

@@ -2014,6 +2014,239 @@ async function test(name, fn) {
     assert.equal(drawerRenders, 1, 'successful xterm retry must re-render terminal drawer');
   });
 
+  await test('dist/extensions/python.{js,esm.js} exclude worker/matplotlib runtime, stay under 15 KB gzip, and emit dist/chunks/python-runtime.js', () => {
+    const zlib = require('node:zlib');
+    const pyIifePath = path.join(DIST, 'extensions', 'python.js');
+    const pyEsmPath = path.join(DIST, 'extensions', 'python.esm.js');
+    const runtimeChunkPath = path.join(DIST, 'chunks', 'python-runtime.js');
+    const cloudRuntimeChunkPath = path.join(
+      ROOT,
+      'examples',
+      'cloud-ide',
+      'public',
+      'dist',
+      'chunks',
+      'python-runtime.js'
+    );
+
+    assert.ok(fs.existsSync(runtimeChunkPath), `Missing ${runtimeChunkPath}`);
+    assert.ok(fs.existsSync(cloudRuntimeChunkPath), `Missing synced ${cloudRuntimeChunkPath}`);
+
+    for (const [label, filePath] of [
+      ['dist/extensions/python.js', pyIifePath],
+      ['dist/extensions/python.esm.js', pyEsmPath]
+    ]) {
+      const raw = fs.readFileSync(filePath);
+      const src = raw.toString('utf8');
+      const gz = zlib.gzipSync(raw, { level: 9 });
+      assert.ok(
+        gz.byteLength <= 15 * 1024,
+        `${label} gzipped size ${(gz.byteLength / 1024).toFixed(2)} KB exceeds 15.00 KB cap`
+      );
+      assert.ok(
+        !src.includes('__pythonWorkerMain') &&
+          !src.includes('_CL_MAX_FIGURES') &&
+          !src.includes('MPLBACKEND'),
+        `${label} must not bundle __pythonWorkerMain or matplotlib capture harness`
+      );
+    }
+
+    const runtimeSrc = fs.readFileSync(runtimeChunkPath, 'utf8');
+    assert.ok(
+      !runtimeSrc.includes('class ListNode:') && !runtimeSrc.includes('def DESCRIBE('),
+      'dist/chunks/python-runtime.js must not duplicate BUILTIN_PYTHON_MODULES'
+    );
+  });
+
+  await test('pythonExtension(preload: false) seeds VFS synchronously without loading python-runtime.js until execution/pip', async () => {
+    const vm = require('node:vm');
+    const pyBundleSrc = fs.readFileSync(path.join(DIST, 'extensions', 'python.js'), 'utf8');
+    const createdScripts = [];
+    let factoryCalls = 0;
+    let swBridgeForwarded = null;
+    let execCalls = 0;
+    let listCalls = 0;
+
+    const fakeRuntimeModule = {
+      createPythonToolchainRuntime(options, builtinModules) {
+        factoryCalls++;
+        assert.ok(
+          builtinModules && builtinModules['/usr/lib/python/codelab_dsa.py'],
+          'builtinModules must be passed from thin entry into runtime factory'
+        );
+        return {
+          options,
+          pyodide: null,
+          _loadingPromise: null,
+          setSwStdinBridge(bridge) {
+            swBridgeForwarded = bridge;
+          },
+          isLoaded() {
+            return execCalls > 0;
+          },
+          interrupt() {
+            return false;
+          },
+          dispose() {},
+          async preload() {
+            return {};
+          },
+          async ensureLoaded() {
+            return {};
+          },
+          async installPackages() {
+            return { ok: true, installed: [], failed: [] };
+          },
+          async listPackages() {
+            listCalls++;
+            return { ok: true, packages: [] };
+          },
+          async freezePackages() {
+            return { ok: true, lines: [] };
+          },
+          async showPackage() {
+            return { ok: false, error: 'not found' };
+          },
+          async uninstallPackages() {
+            return { ok: true, uninstalled: [] };
+          },
+          async execute() {
+            execCalls++;
+            return {
+              ok: true,
+              exitCode: 0,
+              stdout: 'ok\n',
+              stderr: '',
+              peakMemoryBytes: 0,
+              durationMs: 1
+            };
+          }
+        };
+      }
+    };
+
+    const sandbox = {
+      console,
+      setTimeout,
+      clearTimeout,
+      URL,
+      Promise,
+      Object,
+      Array,
+      Map,
+      Set,
+      WeakMap,
+      WeakSet,
+      RegExp,
+      Error,
+      TypeError,
+      JSON,
+      Math,
+      Date,
+      Number,
+      String,
+      Boolean
+    };
+    sandbox.globalThis = sandbox;
+    sandbox.window = sandbox;
+    sandbox.document = {
+      currentScript: { src: 'https://cdn.example.com/pkg/dist/extensions/python.js' },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      head: {
+        appendChild(script) {
+          createdScripts.push(script);
+          setTimeout(() => {
+            sandbox.CodeLabPythonRuntime = fakeRuntimeModule;
+            if (script._listeners.load) {
+              for (const fn of script._listeners.load.slice()) fn();
+            }
+          }, 5);
+        }
+      },
+      createElement() {
+        const attrs = {};
+        const listeners = {};
+        return {
+          src: '',
+          async: false,
+          dataset: {},
+          _attrs: attrs,
+          _listeners: listeners,
+          setAttribute(k, v) {
+            attrs[k] = v;
+          },
+          addEventListener(evt, fn) {
+            listeners[evt] = listeners[evt] || [];
+            listeners[evt].push(fn);
+          },
+          removeEventListener(evt, fn) {
+            if (!listeners[evt]) return;
+            listeners[evt] = listeners[evt].filter((f) => f !== fn);
+          },
+          remove() {}
+        };
+      }
+    };
+
+    vm.runInNewContext(pyBundleSrc, sandbox, { filename: 'dist/extensions/python.js' });
+    const pyMod = sandbox.CodeLabPython;
+    assert.ok(pyMod && typeof pyMod.pythonExtension === 'function');
+
+    const fakeBridge = {
+      isReady: () => true,
+      getEndpoint: () => null,
+      setHandler: () => {}
+    };
+    const mockWb = {
+      enabledLanguages: new Set(['js']),
+      vfs: {},
+      files: {},
+      _getSwStdinBridge: () => fakeBridge
+    };
+
+    pyMod.pythonExtension(mockWb, { preload: false });
+
+    assert.ok(
+      mockWb.vfs['/usr/lib/python/codelab_dsa.py'],
+      'codelab_dsa.py must be seeded synchronously on mount'
+    );
+    assert.ok(
+      mockWb.vfs['/usr/lib/python/codelab_test.py'],
+      'codelab_test.py must be seeded synchronously on mount'
+    );
+    assert.equal(mockWb.pythonToolchain.isLoaded(), false);
+    assert.equal(
+      createdScripts.length,
+      0,
+      'python-runtime.js must not be requested when preload is false'
+    );
+
+    // Synchronous methods must remain non-blocking and must not load chunk
+    assert.equal(mockWb.pythonToolchain.interrupt(), false);
+    assert.equal(createdScripts.length, 0);
+
+    // First async execution triggers exactly one script load from relative ../chunks/python-runtime.js
+    const res = await mockWb.pythonToolchain.execute({ source: 'print("ok")' });
+    assert.equal(res.ok, true);
+    assert.equal(createdScripts.length, 1);
+    assert.equal(
+      createdScripts[0].src,
+      'https://cdn.example.com/pkg/dist/chunks/python-runtime.js',
+      'python-runtime.js must resolve relative to extensions/python.js'
+    );
+    assert.equal(factoryCalls, 1);
+    assert.equal(swBridgeForwarded, fakeBridge, 'queued SW stdin bridge must be forwarded');
+
+    // Subsequent async calls reuse cached runtime with zero extra script requests
+    await mockWb.pythonToolchain.listPackages();
+    await mockWb.pythonToolchain.execute({ source: 'print("again")' });
+    assert.equal(createdScripts.length, 1);
+    assert.equal(factoryCalls, 1);
+    assert.equal(execCalls, 2);
+    assert.equal(listCalls, 1);
+  });
+
   console.log('\n────────────────────────────────────────────────────────────────────────────');
   console.log(`Lazy Bundles Suite Complete: ${passed} passed, ${failed} failed`);
   console.log('────────────────────────────────────────────────────────────────────────────\n');
