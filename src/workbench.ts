@@ -4,7 +4,6 @@
    ═══════════════════════════════════════════════════════════════════════════ */
 
 import {
-  RASTER_IMAGE_MIME_BY_EXT,
   getRasterImageMimeType,
   isAllowlistedRasterImage,
   normalizeWorkspacePath
@@ -37,11 +36,6 @@ const _bootDebug =
 
 const _workbenchTextEncoder = new TextEncoder();
 const _workbenchTextDecoder = new TextDecoder('utf-8', { fatal: false });
-
-const IMAGE_PREVIEW_MIME_BY_EXT: Record<string, string> = {
-  ...RASTER_IMAGE_MIME_BY_EXT,
-  svg: 'image/svg+xml'
-};
 
 const IMAGE_PREVIEW_ZOOM_STEPS = [25, 50, 75, 100, 125, 150, 200, 300, 400];
 
@@ -1094,7 +1088,7 @@ function renderListBlock(blockText, globalTaskCounter) {
   return html;
 }
 
-function renderSimpleMarkdown(md, options: any = {}) {
+function renderSimpleMarkdown(md, _options: any = {}) {
   // Phase 0: Normalization & Array Joining
   if (md === null || md === undefined) return '';
   let text = Array.isArray(md)
@@ -1117,7 +1111,7 @@ function renderSimpleMarkdown(md, options: any = {}) {
   const codeBlocks = [];
   text = text.replace(
     /(?:^|\n)(`{3,}|~{3,})([^\n`~]*)\n([\s\S]*?)\n?\1[ \t]*(?=\n|$)/g,
-    (match, fence, info, code) => {
+    (_match, _fence, info, code) => {
       const lang = (info || '').trim().split(/\s+/)[0] || '';
       const idx = codeBlocks.length;
       codeBlocks.push(renderCodeBlock(code || '', lang));
@@ -1127,7 +1121,7 @@ function renderSimpleMarkdown(md, options: any = {}) {
 
   // Phase 2: Inline Code Span Extraction
   const inlineCodes = [];
-  text = text.replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (match, fence, code) => {
+  text = text.replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (_match, _fence, code) => {
     let clean = code;
     if (clean.startsWith(' ') && clean.endsWith(' ') && clean.trim().length > 0) {
       clean = clean.slice(1, -1);
@@ -11341,66 +11335,6 @@ class CodeLabWorkbench {
       next = tmp;
     }
     return prev[n] === 1;
-  }
-
-  _globToRegExp(globStr) {
-    const pat = this._normalizeGlobPattern(globStr);
-    if (!pat) return null;
-    const mod = getModular();
-    const toRegExp =
-      (mod && typeof mod.globToRegExp === 'function' && mod.globToRegExp) ||
-      (root &&
-        root.CodeLabPath &&
-        typeof root.CodeLabPath.globToRegExp === 'function' &&
-        root.CodeLabPath.globToRegExp) ||
-      null;
-    if (toRegExp) {
-      try {
-        return toRegExp(pat);
-      } catch (err) {
-        void err;
-        return null;
-      }
-    }
-    if (pat.length > 2048) return /(?!)/;
-    let regex = '^';
-    let wildcards = 0;
-    let i = 0;
-    while (i < pat.length) {
-      const c = pat[i];
-      if (c === '*') {
-        wildcards++;
-        if (wildcards > 8) return /(?!)/;
-        if (pat[i + 1] === '*') {
-          if (pat[i + 2] === '/') {
-            regex += '(?:.*/)?';
-            i += 3;
-          } else {
-            regex += '.*';
-            i += 2;
-          }
-        } else {
-          regex += '[^/]*';
-          i++;
-        }
-      } else if (c === '?') {
-        regex += '[^/]';
-        i++;
-      } else if ('.+^${}()|[]\\'.includes(c)) {
-        regex += '\\' + c;
-        i++;
-      } else {
-        regex += c;
-        i++;
-      }
-    }
-    regex += '$';
-    try {
-      return new RegExp(regex);
-    } catch (err) {
-      void err;
-      return null;
-    }
   }
 
   _getExcludePatterns() {
@@ -25757,23 +25691,12 @@ class CodeLabWorkbench {
           this.splitEditor(nextOrient, sec ? sec.activeFile : this.activeFile);
         } else if (action === 'close-editor-group') {
           this.closeEditorGroup(actionBtn.dataset.editorGroup || null);
-        } else if (action === 'open-clone-repo' || action === 'open-clone-modal')
-          this.openCloneDialog();
+        } else if (action === 'open-clone-modal') this.openCloneDialog();
         else if (action === 'cancel-clone') {
           this.cancelClone();
           this.closeModal();
         } else if (action === 'new-blank-workspace') {
           this.openBlankWorkspace();
-        } else if (action === 'confirm-clone-repo') {
-          const form = this.container.querySelector('#cl-clone-repo-form');
-          if (form && typeof form.requestSubmit === 'function') {
-            form.requestSubmit();
-          } else {
-            const input = this.container.querySelector('#cl-clone-repo-input');
-            if (input && typeof this._submitCloneModal === 'function') {
-              this._submitCloneModal();
-            }
-          }
         } else if (action === 'add-package') {
           this._submitPkgModalInput();
         } else if (action === 'remove-package') {
@@ -45568,7 +45491,7 @@ class CodeLabWorkbench {
     let currentIdx = 0;
     const updatedMasked = maskedContent.replace(
       /^([ \t]*(?:[-*+]|\d+\.)[ \t]+\[)([ xX])(\][ \t]+.*)$/gm,
-      (match, prefix, state, suffix) => {
+      (match, prefix, _state, suffix) => {
         if (currentIdx === targetTaskIdx) {
           currentIdx++;
           return `${prefix}${newCheckedState ? 'x' : ' '}${suffix}`;

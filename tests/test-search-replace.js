@@ -364,7 +364,7 @@ async function run() {
     assert.ok(dt < 50, `Expected <50ms, took ${dt.toFixed(2)}ms`);
   });
 
-  await test('T5.4: workbench _isPathExcluded and _globToRegExp handle pathological globs in <50ms', async () => {
+  await test('T5.4: workbench _isPathExcluded handles pathological globs in <50ms', async () => {
     const wb = makeFakeWorkbench([
       repeatedGlobstar,
       nonAdjacentGlobstar,
@@ -374,18 +374,6 @@ async function run() {
     const t0 = performance.now();
     assert.equal(wb._isPathExcluded(deepPath), false);
     assert.equal(wb._isPathExcluded(longA), false);
-
-    const reCollapsed = wb._globToRegExp(repeatedGlobstar);
-    assert.ok(reCollapsed instanceof RegExp);
-    assert.equal(reCollapsed.test(deepPath), false);
-
-    const reCapped = wb._globToRegExp(nonAdjacentGlobstar);
-    assert.ok(reCapped instanceof RegExp);
-    assert.equal(reCapped.test(deepPath), false);
-
-    const reOversized = wb._globToRegExp(oversizedPattern);
-    assert.ok(reOversized instanceof RegExp);
-    assert.equal(reOversized.test(deepPath), false);
 
     const dt = performance.now() - t0;
     assert.ok(dt < 50, `Expected <50ms, took ${dt.toFixed(2)}ms`);
