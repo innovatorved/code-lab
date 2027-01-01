@@ -117,6 +117,7 @@ const SUITES = [
   'tests/test-intellisense-cache.js',
   'tests/test-status-bar-quick-pickers.js',
   'tests/test-breadcrumb-pickers.js',
+  'tests/test-timeline-local-history.js',
   'tests/e2e/run-all-e2e.js'
 ];
 
