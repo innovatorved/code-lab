@@ -106,6 +106,7 @@ const SUITES = [
   'tests/test-split-editor-groups.js',
   'tests/test-image-preview.js',
   'tests/test-github-routing-starters.js',
+  'tests/test-cloud-ide-routing.js',
   'tests/test-explorer-tree-controller.js',
   'tests/test-symbol-cache-debounce.js',
   'tests/test-intellisense-cache.js',
