@@ -24,9 +24,15 @@ const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
 const CodeLab = require(path.join(ROOT, 'dist', 'code-lab.js'));
-const routing = require(
-  path.join(ROOT, 'examples', 'cloud-ide', 'src', 'lib', 'github-routing.js')
+const ROUTING_MODULE_PATH = path.join(
+  ROOT,
+  'examples',
+  'cloud-ide',
+  'src',
+  'lib',
+  'github-routing.js'
 );
+const routing = require(ROUTING_MODULE_PATH);
 
 let passed = 0;
 let failed = 0;
