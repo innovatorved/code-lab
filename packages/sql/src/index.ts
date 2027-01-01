@@ -70,6 +70,7 @@ export {
   type SqlDrawerRenderOptions,
   type SqliteDatabaseLike,
   type SqliteDatabaseCtor,
+  type IntrospectSqliteSchemaOptions,
   formatSqlIdentifier,
   buildQuickPreviewQuery,
   normalizeSqlSchema,
