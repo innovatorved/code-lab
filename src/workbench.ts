@@ -31978,7 +31978,7 @@ class CodeLabWorkbench {
     }
 
     const seq = (this._pkgSearchSeq = (this._pkgSearchSeq || 0) + 1);
-    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const controller = new AbortController();
     this._pkgSearchAbort = controller;
 
     const fetchFn =
@@ -31993,7 +31993,7 @@ class CodeLabWorkbench {
 
     try {
       const url = `https://registry.npmjs.org/-/v1/search?text=${encodeURIComponent(baseQuery)}&size=8`;
-      const res = await fetchFn(url, controller ? { signal: controller.signal } : undefined);
+      const res = await fetchFn(url, { signal: controller.signal });
       if (seq !== this._pkgSearchSeq) return;
       if (!res || !res.ok) {
         const status = res && res.status ? `HTTP ${res.status}` : 'network error';
@@ -32133,7 +32133,7 @@ class CodeLabWorkbench {
       }
     }
 
-    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const controller = new AbortController();
     if (isAddFormSelect) {
       this._pkgVersionAbort = controller;
     } else {
@@ -32153,12 +32153,9 @@ class CodeLabWorkbench {
     }
 
     try {
-      const info = await this._fetchNpmPackageVersions(
-        cleanPkg,
-        controller ? controller.signal : undefined
-      );
+      const info = await this._fetchNpmPackageVersions(cleanPkg, controller.signal);
       if (!info) return;
-      if (controller && controller.signal && controller.signal.aborted) return;
+      if (controller.signal.aborted) return;
       if (seq !== this._getPkgVersionSeq(selectEl)) return;
       if (!this._isPkgVersionSelectConnected(selectEl)) return;
       if (isAddFormSelect) {

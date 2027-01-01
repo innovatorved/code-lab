@@ -1317,53 +1317,49 @@ async function fetchPackageDtsFromCdn(
 ): Promise<string | null> {
   if (typeof fetch !== 'function' || parentSignal?.aborted) return null;
 
-  const raceCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const raceCtrl = new AbortController();
   const onParentAbort = () => {
-    raceCtrl?.abort();
+    raceCtrl.abort();
   };
   if (parentSignal) {
     if (parentSignal.aborted) {
-      raceCtrl?.abort();
+      raceCtrl.abort();
       return null;
     }
     parentSignal.addEventListener('abort', onParentAbort, { once: true });
   }
 
-  const activeSignal = raceCtrl?.signal ?? parentSignal;
+  const activeSignal = raceCtrl.signal;
 
   const fetchWithTimeout = async (
     url: string,
     method: 'GET' | 'HEAD' = 'GET'
   ): Promise<Response | null> => {
-    if (activeSignal?.aborted) return null;
+    if (activeSignal.aborted) return null;
 
     if (limiter) {
       const acquired = await limiter.acquire(activeSignal);
       if (!acquired) return null;
     }
 
-    const reqCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const reqCtrl = new AbortController();
     const onRaceAbort = () => {
-      reqCtrl?.abort();
+      reqCtrl.abort();
     };
-    if (activeSignal && reqCtrl) {
-      if (activeSignal.aborted) {
-        limiter?.release();
-        return null;
-      }
-      activeSignal.addEventListener('abort', onRaceAbort, { once: true });
+    if (activeSignal.aborted) {
+      limiter?.release();
+      return null;
     }
-    const timer = setTimeout(() => reqCtrl?.abort(), ATA_FETCH_TIMEOUT_MS);
+    activeSignal.addEventListener('abort', onRaceAbort, { once: true });
+    const timer = setTimeout(() => reqCtrl.abort(), ATA_FETCH_TIMEOUT_MS);
     try {
-      const res = await fetch(url, { method, signal: reqCtrl?.signal });
+      const res = await fetch(url, { method, signal: reqCtrl.signal });
       return res;
     } catch {
       return null;
     } finally {
       clearTimeout(timer);
-      if (activeSignal && reqCtrl) {
-        activeSignal.removeEventListener('abort', onRaceAbort);
-      }
+      activeSignal.removeEventListener('abort', onRaceAbort);
       limiter?.release();
     }
   };
@@ -1371,13 +1367,13 @@ async function fetchPackageDtsFromCdn(
   // Strategy 1: esm.sh X-TypeScript-Types header
   const probeEsmSh = async (): Promise<string | null> => {
     const esmHead = await fetchWithTimeout(`${ESM_SH_ORIGIN}/${pkgName}`, 'HEAD');
-    if (!esmHead || activeSignal?.aborted) return null;
+    if (!esmHead || activeSignal.aborted) return null;
     const typesUrl =
       esmHead.headers?.get?.('x-typescript-types') || esmHead.headers?.get?.('X-TypeScript-Types');
     const resolvedUrl = resolveEsmShTypesUrl(typesUrl);
     if (!resolvedUrl) return null;
     const dtsRes = await fetchWithTimeout(resolvedUrl, 'GET');
-    if (!dtsRes || !dtsRes.ok || activeSignal?.aborted) return null;
+    if (!dtsRes || !dtsRes.ok || activeSignal.aborted) return null;
     const text = await dtsRes.text().catch(() => '');
     if (text && text.length < ATA_MAX_DTS_CHARS) return text;
     return null;
@@ -1389,14 +1385,14 @@ async function fetchPackageDtsFromCdn(
       `${JSDELIVR_ORIGIN}/npm/${targetPkg}/package.json`,
       'GET'
     );
-    if (!pkgJsonRes || !pkgJsonRes.ok || activeSignal?.aborted) return null;
+    if (!pkgJsonRes || !pkgJsonRes.ok || activeSignal.aborted) return null;
     const meta = await pkgJsonRes.json().catch(() => null);
-    if (!meta || typeof meta !== 'object' || activeSignal?.aborted) return null;
+    if (!meta || typeof meta !== 'object' || activeSignal.aborted) return null;
     const metaObj = meta as Record<string, unknown>;
     const resolvedUrl = resolveJsDelivrTypesUrl(targetPkg, metaObj);
     if (!resolvedUrl) return null;
     const dtsRes = await fetchWithTimeout(resolvedUrl, 'GET');
-    if (!dtsRes || !dtsRes.ok || activeSignal?.aborted) return null;
+    if (!dtsRes || !dtsRes.ok || activeSignal.aborted) return null;
     const text = await dtsRes.text().catch(() => '');
     if (text && text.length < ATA_MAX_DTS_CHARS) return text;
     return null;
@@ -1419,7 +1415,7 @@ async function fetchPackageDtsFromCdn(
           if (settled) return;
           if (result) {
             settled = true;
-            raceCtrl?.abort();
+            raceCtrl.abort();
             resolve(result);
             return;
           }
@@ -1457,7 +1453,7 @@ export class WorkspaceAtaController {
   private readonly maxConcurrency: number;
   private readonly negativeCacheTtlMs: number;
   private readonly fetchLimiter: AtaFetchLimiter;
-  private readonly abortController: AbortController | null;
+  private readonly abortController: AbortController;
 
   constructor(
     monaco: MonacoNamespaceLike | null | undefined,
@@ -1470,7 +1466,7 @@ export class WorkspaceAtaController {
       options?.negativeCacheTtlMs ?? DEFAULT_ATA_NEGATIVE_CACHE_TTL_MS
     );
     this.fetchLimiter = new AtaFetchLimiter(this.maxConcurrency);
-    this.abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    this.abortController = new AbortController();
     activeAtaControllers.add(this);
   }
 
@@ -1587,7 +1583,7 @@ export class WorkspaceAtaController {
       this.negativeCache.set(pkgName, cached.expiresAt);
       return;
     }
-    const signal = this.abortController?.signal;
+    const signal = this.abortController.signal;
     const fetched = await fetchPackageDtsFromCdn(pkgName, signal, this.fetchLimiter);
     if (this.disposed || this.acquired.has(pkgName)) return;
     if (fetched) {
@@ -1597,7 +1593,7 @@ export class WorkspaceAtaController {
       this.injectExtraLib(pkgName, fetched);
       return;
     }
-    if (!signal?.aborted && this.negativeCacheTtlMs > 0) {
+    if (!signal.aborted && this.negativeCacheTtlMs > 0) {
       const expiresAt = Date.now() + this.negativeCacheTtlMs;
       this.negativeCache.set(pkgName, expiresAt);
       await writeAtaNegativeCache(pkgName, expiresAt);
@@ -1612,7 +1608,7 @@ export class WorkspaceAtaController {
     }
     this.queue.length = 0;
     this.queued.clear();
-    this.abortController?.abort();
+    this.abortController.abort();
     for (const d of this.disposables) {
       try {
         d?.dispose?.();

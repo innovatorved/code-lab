@@ -1988,18 +1988,17 @@ export class CppToolchainManager {
       : this._resolveYoWaspBundleUrl();
 
     this._loadingPromise = (async () => {
-      const internalAbortController =
-        typeof AbortController === 'function' ? new AbortController() : null;
-      const effectiveSignal = internalAbortController ? internalAbortController.signal : signal;
+      const internalAbortController = new AbortController();
+      const effectiveSignal = internalAbortController.signal;
       let firstNonAbortError: unknown = null;
       let sharedDb: IDBDatabase | null = null;
 
       const onCallerAbort = () => {
-        if (internalAbortController && !internalAbortController.signal.aborted) {
+        if (!internalAbortController.signal.aborted) {
           internalAbortController.abort(signal?.reason);
         }
       };
-      if (signal && internalAbortController) {
+      if (signal) {
         if (signal.aborted) {
           internalAbortController.abort(signal.reason);
         } else {
@@ -2039,7 +2038,7 @@ export class CppToolchainManager {
 
             if (needsIdbOpen) {
               sharedDb = await openToolchainIdb();
-              if (effectiveSignal && effectiveSignal.aborted) {
+              if (effectiveSignal.aborted) {
                 throw this._createAbortError();
               }
             }
@@ -2059,7 +2058,7 @@ export class CppToolchainManager {
                 if (!this._isAbortError(taskErr, signal) && firstNonAbortError === null) {
                   firstNonAbortError = taskErr;
                 }
-                if (internalAbortController && !internalAbortController.signal.aborted) {
+                if (!internalAbortController.signal.aborted) {
                   internalAbortController.abort(taskErr);
                 }
                 throw taskErr;
@@ -2138,7 +2137,7 @@ export class CppToolchainManager {
             await this._compileCachedModules();
           }
 
-          if (effectiveSignal && effectiveSignal.aborted) {
+          if (effectiveSignal.aborted) {
             throw this._createAbortError();
           }
 
@@ -2250,7 +2249,7 @@ export class CppToolchainManager {
           message: formatCppLoadProgressError(info)
         });
       } finally {
-        if (signal && internalAbortController) {
+        if (signal) {
           signal.removeEventListener('abort', onCallerAbort);
         }
         closeToolchainIdb(sharedDb);
