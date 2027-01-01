@@ -2,9 +2,23 @@
 
 Instructions and verification gates for coding agents working in `@innovatorved/code-lab`.
 
+## Branch Protection & Pull Request Workflow
+
+The `main` branch is protected by an active GitHub Repository Ruleset stored in `.github/rulesets/main-protection.json`:
+
+- **Never push directly to `main`, force-push to `main`, or delete `main`**: All changes — including documentation updates and release version bumps — must be submitted via a pull request from a dedicated branch.
+- **Required CI checks (strict)**: Pull requests must be up to date with `main` and pass all 5 unconditional status checks from `.github/workflows/ci.yml`:
+  - `Build and test`
+  - `Unit tests (Node 20)`
+  - `Unit tests (Node 22)`
+  - `Unit tests (Node 24)`
+  - `Browser tests`
+- **Solo-maintainer merge policy**: `required_approving_review_count` is `0` with no bypass actors for routine pushes, so merges happen through pull requests once all 5 checks pass.
+- **Do not weaken CI or add path filters**: Keep all 5 jobs in `.github/workflows/ci.yml` unconditional (no `paths` or `paths-ignore` filters) so required status checks never hang in a pending state, and do not remove or weaken checks in `.github/workflows/ci.yml`, `.github/workflows/release.yml`, or `.githooks/pre-commit`.
+
 ## Local Verification Commands (CI Parity)
 
-Run these commands locally before opening or updating a pull request. They mirror `.github/workflows/ci.yml` and `CONTRIBUTING.md`:
+Run these commands locally before opening or updating a pull request (including release version bumps). They mirror `.github/workflows/ci.yml` and `CONTRIBUTING.md`. Note that `.githooks/pre-commit` only runs Prettier, lint, and strict typecheck — it does **not** run `tests/run-all.js` (including `tests/test-version-sync.js`):
 
 ```bash
 # 1. Install dependencies (automatically activates .githooks/pre-commit via core.hooksPath)
@@ -18,12 +32,13 @@ bun run format:check
 bun run check:boundaries
 bun audit
 
-# 3. Build bundles, verify Cloud IDE example build & check bundle size budgets
+# 3. Build bundles, verify Cloud IDE example build, bundle size budgets & WCAG theme contrast
 bun run build
 (cd examples/cloud-ide && bun install --frozen-lockfile && bun run build)
 bun run check:size
+node tests/test-theme-contrast.js
 
-# 4. Run all automated test suites under Bun and Node
+# 4. Run all automated test suites under Bun and Node (includes tests/test-version-sync.js)
 bun run tests/run-all.js
 node tests/run-all.js
 
