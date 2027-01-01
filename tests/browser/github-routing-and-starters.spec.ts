@@ -88,9 +88,13 @@ test.describe('Static /github/ Routing & Built-In Starter Catalog', () => {
     expect(currentUrl.pathname).toBe('/github/mdn/todo-react');
     expect(currentUrl.searchParams.get('repo')).toBeNull();
 
-    const badgeBtn = page.locator('#copy-badge-btn');
-    await expect(badgeBtn).toBeVisible();
-    const badgeMarkdown = await badgeBtn.getAttribute('data-badge-markdown');
+    const shareBtn = page.locator('#share-embed-btn');
+    await expect(shareBtn).toBeVisible();
+    await shareBtn.click();
+
+    const badgeInput = page.locator('#cl-share-badge-input');
+    await expect(badgeInput).toBeVisible();
+    const badgeMarkdown = await badgeInput.inputValue();
     expect(badgeMarkdown).toContain('[![Open in CodeLab]');
     expect(badgeMarkdown).toContain('/github/mdn/todo-react)');
 
@@ -131,7 +135,10 @@ test.describe('Static /github/ Routing & Built-In Starter Catalog', () => {
 
     await page.goto('/cloud-ide?demo=react');
     await expect(page.locator('#landing-overlay')).toBeHidden({ timeout: 15_000 });
-    await expect(page.locator('#copy-badge-btn')).toBeHidden();
+    const shareBtn = page.locator('#share-embed-btn');
+    await expect(shareBtn).toBeVisible();
+    await shareBtn.click();
+    await expect(page.locator('#cl-share-badge-input')).toHaveCount(0);
   });
 
   test('Cloud IDE landing screen filters 12+ starters by search, category chip, and empty-state reset', async ({
