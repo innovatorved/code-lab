@@ -39885,16 +39885,26 @@ class CodeLabWorkbench {
     return opts;
   }
 
-  _computeSidebarReplacementPreview(matchText: string, state: any): string {
+  _computeSidebarReplacementPreview(
+    matchText: string,
+    state: any,
+    compiledRegex?: RegExp | null
+  ): string {
     const repStr = String(state.replaceText || '');
     const searchMod = root.CodeLabSearch;
     if (searchMod && typeof searchMod.computeMatchReplacement === 'function') {
-      return searchMod.computeMatchReplacement(matchText, String(state.query || ''), repStr, {
-        regex: Boolean(state.regex),
-        caseSensitive: Boolean(state.caseSensitive),
-        wholeWord: Boolean(state.wholeWord),
-        preserveCase: Boolean(state.preserveCase)
-      });
+      return searchMod.computeMatchReplacement(
+        matchText,
+        String(state.query || ''),
+        repStr,
+        {
+          regex: Boolean(state.regex),
+          caseSensitive: Boolean(state.caseSensitive),
+          wholeWord: Boolean(state.wholeWord),
+          preserveCase: Boolean(state.preserveCase)
+        },
+        compiledRegex
+      );
     }
     return repStr;
   }
@@ -40197,6 +40207,17 @@ class CodeLabWorkbench {
     }
 
     const hasReplacePreview = String(state.replaceText || '').length > 0;
+    let previewRegex: RegExp | null = null;
+    if (hasReplacePreview && state.regex && state.query) {
+      try {
+        const queryStr = String(state.query);
+        const patternStr = state.wholeWord ? `\\b${queryStr}\\b` : queryStr;
+        previewRegex = new RegExp(patternStr, state.caseSensitive ? '' : 'i');
+      } catch (err) {
+        void err;
+        previewRegex = null;
+      }
+    }
     const active = state.activeMatch;
     this._setReplaceAllButtonEnabled(totalMatches > 0);
     const dismissedActionHtml =
@@ -40224,7 +40245,7 @@ class CodeLabWorkbench {
               const mid = lineStr.slice(col - 1, col - 1 + matchLen);
               const after = lineStr.slice(col - 1 + matchLen).trimEnd();
               if (hasReplacePreview) {
-                const previewRep = this._computeSidebarReplacementPreview(mid, state);
+                const previewRep = this._computeSidebarReplacementPreview(mid, state, previewRegex);
                 snippetHtml = `${escapeHtml(before)}<del class="codelab-search-replace-old">${escapeHtml(mid)}</del><ins class="codelab-search-replace-new">${escapeHtml(previewRep)}</ins>${escapeHtml(after)}`;
               } else {
                 snippetHtml = `${escapeHtml(before)}<mark class="codelab-search-highlight">${escapeHtml(mid)}</mark>${escapeHtml(after)}`;
