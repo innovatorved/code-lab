@@ -31,6 +31,7 @@ test.describe('Lazy-loaded optional feature chunks', () => {
     const isRequested = (pattern: RegExp) => requestedUrls.some((u) => pattern.test(u));
     expect(isRequested(/\/chunks\/ui-dialogs\.js/)).toBe(false);
     expect(isRequested(/\/code-lab-sql\.umd\.js/)).toBe(false);
+    expect(isRequested(/\/chunks\/sql-studio\.js/)).toBe(false);
     expect(isRequested(/\/extensions\/cpp\.js/)).toBe(false);
     expect(isRequested(/\/extensions\/python\.js/)).toBe(false);
 
@@ -52,13 +53,22 @@ test.describe('Lazy-loaded optional feature chunks', () => {
     await page.keyboard.press('Escape');
     await expect(page.locator('#cl-modal-slot dialog.codelab-dialog')).toHaveCount(0);
 
-    // 4. ensureSqlPack fetches dist/code-lab-sql.umd.js on demand and caches it
+    // 4. ensureSqlPack fetches dist/code-lab-sql.umd.js on demand without fetching sql-studio.js
     const formattedSql = await page.evaluate(async () => {
       const pack = await (window as any).CodeLab.ensureSqlPack();
       return pack ? pack.formatSql('select id, name from users where active = true') : null;
     });
     expect(formattedSql).toContain('SELECT');
     expect(requestedUrls.filter((u) => /\/code-lab-sql\.umd\.js/.test(u)).length).toBe(1);
+    expect(requestedUrls.filter((u) => /\/chunks\/sql-studio\.js/.test(u)).length).toBe(0);
+
+    // 4b. ensureSqlStudioPack fetches dist/chunks/sql-studio.js on demand and caches it
+    const studioLoaded = await page.evaluate(async () => {
+      const studio = await (window as any).CodeLab.ensureSqlStudioPack();
+      return Boolean(studio && typeof studio.renderSqlSchemaTreeHtml === 'function');
+    });
+    expect(studioLoaded).toBe(true);
+    expect(requestedUrls.filter((u) => /\/chunks\/sql-studio\.js/.test(u)).length).toBe(1);
 
     // 5. CodeLab.extensions.cpp and CodeLab.extensions.python load on demand
     const extResults = await page.evaluate(async () => {

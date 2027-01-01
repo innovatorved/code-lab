@@ -5,7 +5,7 @@
  * Bundle Size Budget Enforcer (`tools/check-bundle-size.js`)
  *
  * Enforces strict gzip size budgets on shipped artifacts so regressions fail CI:
- *   - `@innovatorved/code-lab/sql` (`dist/code-lab-sql.umd.js` + `dist/code-lab-sql.css`): < 35 KB gzipped
+ *   - `@innovatorved/code-lab/sql` (`dist/code-lab-sql.umd.js` + `dist/code-lab-sql.css`): < 26 KB gzipped
  *   - `dist/terminal.js`: < 45 KB gzipped
  *   - `dist/runtime.js`: < 250 KB gzipped
  *   - `dist/extensions/linux.js` (unkernel SDK itself is loaded lazily, not bundled): < 30 KB gzipped
@@ -36,12 +36,12 @@ const BUDGETS = [
   {
     label: '@innovatorved/code-lab/sql (JS + CSS combined)',
     files: ['code-lab-sql.umd.js', 'code-lab-sql.css'],
-    maxGzipKb: 38
+    maxGzipKb: 26
   },
   {
     label: '@innovatorved/code-lab/sql (ESM JS + CSS combined)',
     files: ['code-lab-sql.esm.js', 'code-lab-sql.css'],
-    maxGzipKb: 38
+    maxGzipKb: 26
   },
   {
     label: '@innovatorved/code-lab/terminal',

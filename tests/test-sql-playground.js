@@ -6,7 +6,7 @@
  * First-Class SQL Playground & Inline Editor Suite (`@innovatorved/code-lab/sql`)
  *
  * Verifies every requirement for `sql-in-depth` integration:
- *   1. Bundle budget: `dist/code-lab-sql.umd.js` + `dist/code-lab-sql.css` < 38 KB gzipped,
+ *   1. Bundle budget: `dist/code-lab-sql.umd.js` + `dist/code-lab-sql.css` < 26 KB gzipped,
  *      zero WASM binaries bundled, CJS/UMD + global `CodeLab.createSqlEditor` parity
  *   2. PostgreSQL 18 & SQLite 3 tokenizer + HTML syntax highlighter
  *   3. Zero-dependency `formatSql` formatter (keyword case, indentation, idempotence)
@@ -33,6 +33,7 @@ const loader = require('./helpers/load.js');
 
 const CodeLab = loader.loadCodeLab();
 const CodeLabSql = loader.sqlStandalone;
+const CodeLabSqlStudio = loader.sqlStudio;
 const { CodeLabWorkbench } = CodeLab;
 
 const ECOMMERCE_SCHEMA = {
@@ -105,7 +106,7 @@ async function main() {
   console.log('════════════════════════════════════════════════════════════════════════════\n');
 
   await runTest(
-    '[S1] Standalone SQL bundle gzip size is < 38 KB (JS + CSS combined) with zero WASM overhead',
+    '[S1] Standalone SQL bundle gzip size is < 26 KB (JS + CSS combined) with zero WASM overhead',
     () => {
       const jsPath = path.join(loader.DIST, 'code-lab-sql.umd.js');
       const esmPath = path.join(loader.DIST, 'code-lab-sql.esm.js');
@@ -122,11 +123,11 @@ async function main() {
       const combinedGzipBytes = zlib.gzipSync(jsRaw).byteLength + zlib.gzipSync(cssRaw).byteLength;
       const combinedKb = combinedGzipBytes / 1024;
       console.log(
-        `      → code-lab-sql gzipped (UMD JS + CSS): ${combinedKb.toFixed(2)} KB (budget: 38.00 KB)`
+        `      → code-lab-sql gzipped (UMD JS + CSS): ${combinedKb.toFixed(2)} KB (budget: 26.00 KB)`
       );
       assert.ok(
-        combinedGzipBytes < 38 * 1024,
-        `Expected < 38 KB gzipped, got ${combinedKb.toFixed(2)} KB`
+        combinedGzipBytes < 26 * 1024,
+        `Expected < 26 KB gzipped, got ${combinedKb.toFixed(2)} KB`
       );
 
       const jsText = jsRaw.toString('utf8');
@@ -1777,7 +1778,7 @@ async function main() {
     '[S16] Live SQLite schema introspection extracts tables, row counts, PK, FK, NOT NULL, and indexes',
     () => {
       const SqliteDb = CodeLabRuntime.createSqliteDatabase(null, () => '/workspace');
-      const schema = CodeLabSql.introspectSqliteSchema(
+      const schema = CodeLabSqlStudio.introspectSqliteSchema(
         SqliteDb,
         {
           'schema.sql': `
@@ -1825,7 +1826,9 @@ async function main() {
         'orders index metadata extracted'
       );
 
-      const filteredHtml = CodeLabSql.renderSqlSchemaTreeHtml(schema, { query: 'total_cents' });
+      const filteredHtml = CodeLabSqlStudio.renderSqlSchemaTreeHtml(schema, {
+        query: 'total_cents'
+      });
       assert.ok(filteredHtml.includes('orders'), 'filtered tree keeps matching table');
       assert.ok(filteredHtml.includes('total_cents'), 'filtered tree renders matching column');
       assert.equal(
@@ -1894,7 +1897,7 @@ async function main() {
       assert.equal(wb.files['query.sql'], 'SELECT email');
 
       // Quick preview query executes SELECT * FROM users LIMIT 20;
-      const previewQuery = CodeLabSql.buildQuickPreviewQuery('users', 'sqlite');
+      const previewQuery = CodeLabSqlStudio.buildQuickPreviewQuery('users', 'sqlite');
       assert.equal(previewQuery, 'SELECT * FROM users LIMIT 20;');
       const previewRes = await wb.runSql('run', {
         sql: previewQuery,
@@ -1991,12 +1994,12 @@ async function main() {
       }
       assert.equal(
         wb.sqlHistory.length,
-        CodeLabSql.MAX_SQL_HISTORY_ENTRIES,
+        CodeLabSqlStudio.MAX_SQL_HISTORY_ENTRIES,
         'history bounded at 50 entries'
       );
       assert.equal(
         wb._sqlResultSnapshots.size,
-        CodeLabSql.MAX_SQL_HISTORY_ENTRIES,
+        CodeLabSqlStudio.MAX_SQL_HISTORY_ENTRIES,
         'in-memory snapshots pruned to 50 entries'
       );
 
@@ -2430,7 +2433,7 @@ async function main() {
         'seed.sql': "INSERT INTO users (id, name) VALUES (1, 'Ada'), (2, 'Grace'), (3, 'Linus');"
       };
 
-      const schemaOnly = CodeLabSql.introspectSqliteSchema(TrackingSqliteDb, sqlFiles, 'sqlite', {
+      const schemaOnly = CodeLabSqlStudio.introspectSqliteSchema(TrackingSqliteDb, sqlFiles, 'sqlite', {
         includeSeed: false
       });
       assert.ok(
@@ -2448,13 +2451,13 @@ async function main() {
         'includeSeed: false does not execute seed.sql'
       );
       assert.equal(
-        CodeLabSql.renderSqlSchemaTreeHtml(schemaOnly).includes('users'),
+        CodeLabSqlStudio.renderSqlSchemaTreeHtml(schemaOnly).includes('users'),
         true,
         'renderSqlSchemaTreeHtml renders tables cleanly without rowCount'
       );
 
       executedSql.length = 0;
-      const fullSchema = CodeLabSql.introspectSqliteSchema(TrackingSqliteDb, sqlFiles, 'sqlite');
+      const fullSchema = CodeLabSqlStudio.introspectSqliteSchema(TrackingSqliteDb, sqlFiles, 'sqlite');
       assert.equal(fullSchema.tables[0].rowCount, 3, 'default introspection includes rowCount');
       assert.equal(
         executedSql.some((s) => s.includes('INSERT INTO users')),
@@ -2616,7 +2619,7 @@ async function main() {
       introspectCalls.length = 0;
       wb.files['seed.sql'] =
         "INSERT INTO users (id, email) VALUES (1, 'a@b.io'), (2, 'c@d.io'), (3, 'e@f.io'), (4, 'g@h.io'), (5, 'i@j.io');";
-      (CodeLabSql.dispatchSqlStudioAction || globalThis.CodeLabWorkbenchComponents.dispatchSqlStudioAction)(wb, 'sql-schema-refresh', null);
+      CodeLabSqlStudio.dispatchSqlStudioAction(wb, 'sql-schema-refresh', null);
       assert.equal(
         introspectCalls.length,
         1,

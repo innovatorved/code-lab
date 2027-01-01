@@ -500,6 +500,25 @@ const ensureSqlPack = () => {
   }
   return Promise.resolve(null);
 };
+const getSqlStudioPackSync = () => {
+  const g = root && root.CodeLabSqlStudio;
+  if (g && typeof g.renderSqlSchemaTreeHtml === 'function') return g;
+  const mod = getModular();
+  if (mod && typeof mod.getSqlStudioPackSync === 'function') {
+    const loaded = mod.getSqlStudioPackSync();
+    if (loaded) return loaded;
+  }
+  return null;
+};
+const ensureSqlStudioPack = () => {
+  const existing = getSqlStudioPackSync();
+  if (existing) return Promise.resolve(existing);
+  const mod = getModular();
+  if (mod && typeof mod.ensureSqlStudioPack === 'function') {
+    return mod.ensureSqlStudioPack();
+  }
+  return Promise.resolve(null);
+};
 const getUiDialogsSync = () => {
   const g = root && root.CodeLabUiDialogs;
   if (g && typeof g.SettingsDialogController === 'function') return g;
@@ -17120,13 +17139,13 @@ class CodeLabWorkbench {
     if (this.drawerTab === 'sql-results') {
       const runQueryShortcut = this.formatCommandShortcut('codeLab.runCode');
       const sqlPack = getSqlPack();
-      const renderDrawer = CodeLabWorkbenchComponents?.renderSqlResultsDrawerHtml;
-      if (typeof renderDrawer === 'function') {
-        if (sqlPack && typeof sqlPack.ensureSqlStylesInjected === 'function') {
-          sqlPack.ensureSqlStylesInjected();
+      const sqlStudio = getSqlStudioPackSync();
+      if (sqlStudio && typeof sqlStudio.renderSqlResultsDrawerHtml === 'function') {
+        if (typeof sqlStudio.ensureSqlStudioStylesInjected === 'function') {
+          sqlStudio.ensureSqlStudioStylesInjected();
         }
         const subView = this._sqlDrawerSubView === 'history' ? 'history' : 'results';
-        bodyEl.innerHTML = renderDrawer({
+        bodyEl.innerHTML = sqlStudio.renderSqlResultsDrawerHtml({
           instanceId: this.instanceId,
           dialect: this.sqlDialect,
           subView,
@@ -17139,67 +17158,75 @@ class CodeLabWorkbench {
           historyStatusFilter: this._sqlHistoryStatusFilter || 'all',
           runQueryShortcut: runQueryShortcut || ''
         });
-        if (
-          subView === 'results' &&
-          sqlPack &&
-          typeof sqlPack.createSqlResultsViewer === 'function'
-        ) {
-          const inspectedSnap =
-            this._inspectedSqlHistoryId && this._sqlResultSnapshots
-              ? this._sqlResultSnapshots.get(this._inspectedSqlHistoryId) || null
-              : null;
-          const activeRes = inspectedSnap || this.lastSqlResult;
-          const contentEl = bodyEl.querySelector('.cl-sql-drawer-content');
-          if (activeRes && contentEl) {
-            const bannerEl = contentEl.querySelector('.cl-sql-history-banner');
-            contentEl.innerHTML = '';
-            if (bannerEl) {
-              contentEl.appendChild(bannerEl);
-            }
-            const hostEl = document.createElement('div');
-            if (hostEl.style) hostEl.style.padding = '10px';
-            contentEl.appendChild(hostEl);
-            const teState = !inspectedSnap ? this._sqlTableEditorState : null;
-            this._sqlResultsViewer = sqlPack.createSqlResultsViewer(hostEl, {
-              result: activeRes,
-              idPrefix: this.instanceId,
-              tableEditor: teState
-                ? {
-                    table: teState.table,
-                    dialect: teState.dialect,
-                    rowKey: teState.rowKey,
-                    totalRows: teState.totalRows,
-                    page: teState.query.page,
-                    pageSize: teState.query.pageSize,
-                    sort: teState.query.sort,
-                    filters: teState.query.filters,
-                    onQuery: (nextQuery) => this._querySqlTableEditor(nextQuery),
-                    onCommit: (batch) => this._commitSqlTableEditorBatch(batch),
-                    onImport: (tblName) => {
-                      void this.openSqlImportWizard(tblName);
-                    },
-                    onExit: () => {
-                      this._sqlTableEditorState = null;
-                      this._renderDrawerBody();
-                    }
-                  }
-                : null,
-              onNotify: (msg, level) => {
-                this._showToast(msg, level === 'error' ? 'error' : 'info');
+        if (subView === 'results') {
+          if (sqlPack && typeof sqlPack.createSqlResultsViewer === 'function') {
+            const inspectedSnap =
+              this._inspectedSqlHistoryId && this._sqlResultSnapshots
+                ? this._sqlResultSnapshots.get(this._inspectedSqlHistoryId) || null
+                : null;
+            const activeRes = inspectedSnap || this.lastSqlResult;
+            const contentEl = bodyEl.querySelector('.cl-sql-drawer-content');
+            if (activeRes && contentEl) {
+              const bannerEl = contentEl.querySelector('.cl-sql-history-banner');
+              contentEl.innerHTML = '';
+              if (bannerEl) {
+                contentEl.appendChild(bannerEl);
               }
-            });
+              const hostEl = document.createElement('div');
+              if (hostEl.style) hostEl.style.padding = '10px';
+              contentEl.appendChild(hostEl);
+              const teState = !inspectedSnap ? this._sqlTableEditorState : null;
+              this._sqlResultsViewer = sqlPack.createSqlResultsViewer(hostEl, {
+                result: activeRes,
+                idPrefix: this.instanceId,
+                tableEditor: teState
+                  ? {
+                      table: teState.table,
+                      dialect: teState.dialect,
+                      rowKey: teState.rowKey,
+                      totalRows: teState.totalRows,
+                      page: teState.query.page,
+                      pageSize: teState.query.pageSize,
+                      sort: teState.query.sort,
+                      filters: teState.query.filters,
+                      onQuery: (nextQuery) => this._querySqlTableEditor(nextQuery),
+                      onCommit: (batch) => this._commitSqlTableEditorBatch(batch),
+                      onImport: (tblName) => {
+                        void this.openSqlImportWizard(tblName);
+                      },
+                      onExit: () => {
+                        this._sqlTableEditorState = null;
+                        this._renderDrawerBody();
+                      }
+                    }
+                  : null,
+                onNotify: (msg, level) => {
+                  this._showToast(msg, level === 'error' ? 'error' : 'info');
+                }
+              });
+            }
+          } else {
+            ensureSqlPack()
+              .then((loaded) => {
+                if (loaded && !this._destroyed && this.drawerTab === 'sql-results') {
+                  this._renderDrawerBody();
+                }
+              })
+              .catch((err) => {
+                this.logger.debug('Deferred SQL pack load for results viewer failed.', err);
+              });
           }
         }
         return;
       }
-      ensureSqlPack()
-        .then((loaded) => {
-          if (loaded && !this._destroyed && this.drawerTab === 'sql-results') {
+      Promise.all([ensureSqlPack(), ensureSqlStudioPack()])
+        .then(([, loadedStudio]) => {
+          if (loadedStudio && !this._destroyed && this.drawerTab === 'sql-results') {
             this._renderDrawerBody();
           }
         })
         .catch((err) => {
-          this.logger.debug('Deferred SQL pack load for results viewer failed.', err);
+          this.logger.debug('Deferred SQL studio load for results viewer failed.', err);
         });
       const res = this.lastSqlResult;
       if (!res) {
@@ -26392,6 +26419,27 @@ class CodeLabWorkbench {
         (this.options && this.options.editorEngine === 'sql'))
     );
     const sqlPack = wantsLightweightSqlEditor ? getSqlPack() : null;
+    if (wantsLightweightSqlEditor) {
+      const sqlStudio = getSqlStudioPackSync();
+      if (sqlStudio && typeof sqlStudio.ensureSqlStudioStylesInjected === 'function') {
+        sqlStudio.ensureSqlStudioStylesInjected();
+      } else if (!this._sqlStudioPackLoadPending) {
+        this._sqlStudioPackLoadPending = true;
+        ensureSqlStudioPack()
+          .then((loadedStudio) => {
+            this._sqlStudioPackLoadPending = false;
+            if (loadedStudio && !this._destroyed) {
+              loadedStudio.ensureSqlStudioStylesInjected?.();
+            }
+          })
+          .catch((err) => {
+            this._sqlStudioPackLoadPending = false;
+            if (this.logger && typeof this.logger.debug === 'function') {
+              this.logger.debug('Lazy SQL studio chunk load failed.', err);
+            }
+          });
+      }
+    }
     if (wantsLightweightSqlEditor && !sqlPack && !this._sqlPackLoadPending) {
       this._sqlPackLoadPending = true;
       ensureSqlPack()
@@ -27759,12 +27807,12 @@ class CodeLabWorkbench {
       }
       if (target && hasClosest && target.closest('#cl-sql-schema-tree')) {
         const treeEl = this.container ? this.container.querySelector('#cl-sql-schema-tree') : null;
-        const sqlPack = getSqlPack();
+        const sqlStudio = getSqlStudioPackSync();
         if (
           treeEl &&
-          sqlPack &&
-          typeof sqlPack.handleSqlSchemaTreeKeydown === 'function' &&
-          sqlPack.handleSqlSchemaTreeKeydown({
+          sqlStudio &&
+          typeof sqlStudio.handleSqlSchemaTreeKeydown === 'function' &&
+          sqlStudio.handleSqlSchemaTreeKeydown({
             key: e.key,
             target,
             treeEl,
@@ -28756,9 +28804,7 @@ class CodeLabWorkbench {
         '[data-cl-sql-subview],[data-cl-sql-history-status],[data-cl-sql-history-select],[data-cl-sql-edit-table],[data-cl-sql-import-table],[data-cl-sql-preview-table],[data-cl-sql-insert],[data-cl-sql-toggle-table]'
       );
       if (sqlEl) {
-        CodeLabWorkbenchComponents?.dispatchSqlStudioClick?.(this, sqlEl, () =>
-          e.stopPropagation()
-        );
+        getSqlStudioPackSync()?.dispatchSqlStudioClick?.(this, sqlEl, () => e.stopPropagation());
         return;
       }
 
@@ -29209,7 +29255,7 @@ class CodeLabWorkbench {
         } else if (action === 'collapse-all-folders') {
           this.collapseAllFolders();
         } else if (action && action.startsWith('sql-')) {
-          CodeLabWorkbenchComponents?.dispatchSqlStudioAction?.(
+          getSqlStudioPackSync()?.dispatchSqlStudioAction?.(
             this,
             action,
             actionBtn.dataset.clSqlHistoryId || this._selectedSqlHistoryId || null
@@ -39732,7 +39778,7 @@ class CodeLabWorkbench {
   }
 
   _sanitizeSqlHistory(list) {
-    const p = getSqlPack();
+    const p = getSqlStudioPackSync();
     if (p?.serializeSqlHistoryForStorage) return p.serializeSqlHistoryForStorage(list);
     if (!Array.isArray(list)) return [];
     return list
@@ -39855,7 +39901,7 @@ class CodeLabWorkbench {
   }
 
   _introspectWorkspaceSqlSchema(opts?: { includeSeed?: boolean }) {
-    const p = getSqlPack();
+    const p = getSqlStudioPackSync();
     if (!p?.introspectSqliteSchema || !root.CodeLabRuntime?.createSqliteDatabase) return null;
     try {
       if (opts && opts.includeSeed === false) {
@@ -40254,18 +40300,18 @@ class CodeLabWorkbench {
     if (!this._isSqlSchemaSidebarActive()) return;
     const treeEl = this.container?.querySelector('#cl-sql-schema-tree');
     if (!treeEl) return;
-    const p = getSqlPack();
+    const p = getSqlStudioPackSync();
     if (!p?.renderSqlSchemaTreeHtml) {
-      ensureSqlPack().then((loaded) => {
+      ensureSqlStudioPack().then((loaded) => {
         if (!loaded || this._destroyed) return;
-        loaded.ensureSqlStylesInjected?.();
+        loaded.ensureSqlStudioStylesInjected?.();
         const eff = this._getEffectiveSqlSchema();
         if (eff) this._sqlWorkbenchEditor?.setSchema?.(eff);
         this._renderSqlSchemaSidebar();
       });
       return;
     }
-    p.ensureSqlStylesInjected?.();
+    p.ensureSqlStudioStylesInjected?.();
     treeEl.innerHTML = p.renderSqlSchemaTreeHtml(this._getEffectiveSqlSchema(), {
       query: this._sqlSchemaSearch || '',
       collapsedTables: this._sqlSchemaCollapsedTables,
@@ -40412,7 +40458,11 @@ class CodeLabWorkbench {
       runMode === 'explain' ? 'Explaining SQL plan...' : 'Running SQL query...'
     );
     const t0 = performance.now();
-    const sqlPack = getSqlPack() || (await ensureSqlPack());
+    const [sqlPack, sqlStudio] = await Promise.all([
+      getSqlPack() || ensureSqlPack(),
+      getSqlStudioPackSync() || ensureSqlStudioPack()
+    ]);
+    sqlStudio?.ensureSqlStudioStylesInjected?.();
 
     let res = null;
     let caughtErr = null;
@@ -40698,11 +40748,11 @@ class CodeLabWorkbench {
     const trimmedExecutedSql = String(effectiveSql || '').trim();
     if (
       trimmedExecutedSql &&
-      sqlPack &&
-      typeof sqlPack.createSqlHistoryEntry === 'function' &&
-      typeof sqlPack.appendSqlHistoryEntry === 'function'
+      sqlStudio &&
+      typeof sqlStudio.createSqlHistoryEntry === 'function' &&
+      typeof sqlStudio.appendSqlHistoryEntry === 'function'
     ) {
-      const historyEntry = sqlPack.createSqlHistoryEntry({
+      const historyEntry = sqlStudio.createSqlHistoryEntry({
         sql: trimmedExecutedSql,
         dialect: this.sqlDialect,
         mode: runMode,
@@ -40710,7 +40760,7 @@ class CodeLabWorkbench {
         rowCount: this.lastSqlResult.rowCount,
         error: this.lastSqlResult.error || null
       });
-      this.sqlHistory = sqlPack.appendSqlHistoryEntry(
+      this.sqlHistory = sqlStudio.appendSqlHistoryEntry(
         this.sqlHistory || [],
         this._sqlResultSnapshots,
         historyEntry,
@@ -53208,6 +53258,7 @@ const CodeLabSDK = {
   Modular: getModular(),
   sql: getSqlPack(),
   ensureSqlPack,
+  ensureSqlStudioPack,
   ensureUiDialogs,
   createSqlEditor: getSqlPack() ? getSqlPack().createSqlEditor : null,
   formatSql: getSqlPack() ? getSqlPack().formatSql : null,

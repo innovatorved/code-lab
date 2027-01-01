@@ -78,25 +78,3 @@ export { createSqlResultsViewer } from './results-viewer';
 export { SQL_EDITOR_CSS, ensureSqlStylesInjected } from './styles';
 
 export { createSqlEditor } from './sql-editor';
-
-export {
-  MAX_SQL_HISTORY_ENTRIES,
-  type SqlRunMode,
-  type SqlHistoryEntry,
-  type SqlVerificationSnapshot,
-  type SqlResultSnapshot,
-  type SqlSchemaRenderOptions,
-  type SqliteDatabaseLike,
-  type SqliteDatabaseCtor,
-  type IntrospectSqliteSchemaOptions,
-  formatSqlIdentifier,
-  buildQuickPreviewQuery,
-  normalizeSqlSchema,
-  introspectSqliteSchema,
-  renderSqlSchemaTreeHtml,
-  createSqlHistoryEntry,
-  appendSqlHistoryEntry,
-  serializeSqlHistoryForStorage,
-  hydrateSqlHistoryFromStorage,
-  handleSqlSchemaTreeKeydown
-} from './studio';

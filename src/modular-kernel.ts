@@ -150,6 +150,27 @@ export interface LazySqlPackModule {
   [key: string]: unknown;
 }
 
+export interface LazySqlStudioModule {
+  MAX_SQL_HISTORY_ENTRIES: number;
+  formatSqlIdentifier: (...args: unknown[]) => unknown;
+  buildQuickPreviewQuery: (...args: unknown[]) => unknown;
+  normalizeSqlSchema: (...args: unknown[]) => unknown;
+  introspectSqliteSchema: (...args: unknown[]) => unknown;
+  renderSqlSchemaTreeHtml: (...args: unknown[]) => unknown;
+  createSqlHistoryEntry: (...args: unknown[]) => unknown;
+  appendSqlHistoryEntry: (...args: unknown[]) => unknown;
+  serializeSqlHistoryForStorage: (...args: unknown[]) => unknown;
+  hydrateSqlHistoryFromStorage: (...args: unknown[]) => unknown;
+  renderSqlResultsDrawerHtml: (...args: unknown[]) => unknown;
+  handleSqlSchemaTreeKeydown: (...args: unknown[]) => unknown;
+  dispatchSqlStudioClick: (...args: unknown[]) => unknown;
+  dispatchSqlStudioAction: (...args: unknown[]) => unknown;
+  SQL_EDITOR_CSS: string;
+  SQL_STUDIO_CSS: string;
+  ensureSqlStudioStylesInjected: (doc?: Document) => void;
+  [key: string]: unknown;
+}
+
 let _cachedUiDialogs: LazyUiDialogsModule | null = null;
 let _uiDialogsLoadPromise: Promise<LazyUiDialogsModule | null> | null = null;
 let _uiDialogsUrl: string | null = null;
@@ -369,6 +390,109 @@ export function ensureSqlPack(explicitUrl?: string): Promise<LazySqlPackModule |
   });
   if (!explicitUrl) {
     _sqlPackLoadPromise = promise;
+  }
+  return promise;
+}
+
+let _cachedSqlStudio: LazySqlStudioModule | null = null;
+let _sqlStudioLoadPromise: Promise<LazySqlStudioModule | null> | null = null;
+let _sqlStudioUrl: string | null = null;
+
+function isSqlStudioModule(value: unknown): value is LazySqlStudioModule {
+  if (!value || typeof value !== 'object') return false;
+  const rec = value as Record<string, unknown>;
+  return (
+    typeof rec.renderSqlSchemaTreeHtml === 'function' &&
+    typeof rec.renderSqlResultsDrawerHtml === 'function'
+  );
+}
+
+function unwrapSqlStudioModule(mod: unknown): LazySqlStudioModule | null {
+  if (isSqlStudioModule(mod)) return mod;
+  if (mod && typeof mod === 'object' && 'default' in mod) {
+    const def = (mod as { default?: unknown }).default;
+    if (isSqlStudioModule(def)) return def;
+  }
+  return null;
+}
+
+function readGlobalSqlStudio(): LazySqlStudioModule | null {
+  if (_cachedSqlStudio) return _cachedSqlStudio;
+  const g = globalThis as unknown as { CodeLabSqlStudio?: unknown };
+  const resolved = unwrapSqlStudioModule(g.CodeLabSqlStudio);
+  if (resolved) {
+    _cachedSqlStudio = resolved;
+  }
+  return resolved;
+}
+
+export function setSqlStudioChunkUrl(url: string | null): void {
+  _sqlStudioUrl = typeof url === 'string' && url.trim().length > 0 ? url.trim() : null;
+}
+
+export function getSqlStudioPackSync(): LazySqlStudioModule | null {
+  const existing = readGlobalSqlStudio();
+  if (existing) return existing;
+  const loaded = loadNodeChunkSync<LazySqlStudioModule>(
+    'chunks/sql-studio.js',
+    unwrapSqlStudioModule,
+    readGlobalSqlStudio
+  );
+  if (loaded) {
+    _cachedSqlStudio = loaded;
+    const g = globalThis as unknown as { CodeLabSqlStudio?: unknown };
+    g.CodeLabSqlStudio = loaded;
+  }
+  return loaded;
+}
+
+export function ensureSqlStudioPack(explicitUrl?: string): Promise<LazySqlStudioModule | null> {
+  const sync = getSqlStudioPackSync();
+  if (sync) return Promise.resolve(sync);
+  if (_sqlStudioLoadPromise && !explicitUrl) {
+    return _sqlStudioLoadPromise;
+  }
+
+  const run = async (): Promise<LazySqlStudioModule | null> => {
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      const url = resolveChunkUrl('./chunks/sql-studio.js', {
+        explicitUrl,
+        configuredUrl: _sqlStudioUrl,
+        globalOverrideKey: '__CODELAB_SQL_STUDIO_URL__',
+        capturedScriptSrc: _capturedModularScriptSrc,
+        defaultFallbackPath: '/dist/chunks/sql-studio.js'
+      });
+      const loaded = await loadBrowserScriptChunk<LazySqlStudioModule>(url, {
+        dataAttr: 'data-codelab-sql-studio',
+        readGlobal: readGlobalSqlStudio
+      });
+      if (loaded) {
+        _cachedSqlStudio = loaded;
+        return loaded;
+      }
+      return null;
+    }
+
+    const nodeLoaded = await loadNodeChunkAsync<LazySqlStudioModule>(
+      'chunks/sql-studio.js',
+      unwrapSqlStudioModule,
+      readGlobalSqlStudio
+    );
+    if (nodeLoaded) {
+      _cachedSqlStudio = nodeLoaded;
+      const g = globalThis as unknown as { CodeLabSqlStudio?: unknown };
+      g.CodeLabSqlStudio = nodeLoaded;
+    }
+    return nodeLoaded;
+  };
+
+  const promise = run().finally(() => {
+    if (!explicitUrl) {
+      _sqlStudioLoadPromise = null;
+    }
+  });
+  if (!explicitUrl) {
+    _sqlStudioLoadPromise = promise;
   }
   return promise;
 }

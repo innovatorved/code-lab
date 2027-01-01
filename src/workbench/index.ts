@@ -17,7 +17,6 @@ export * from './intellisense-meta';
 export * from './templates';
 export * from './explorer-tree';
 export * from './a11y-controls';
-export * from './sql-studio-host';
 
 export type * from './diff-editor';
 export type { XtermAdapterOptions } from './xterm-adapter';
