@@ -1991,11 +1991,21 @@ ZeroDivisionError: division by zero
               async loadPackage(pkg) {
                 installedPkgs.set(pkg, { name: pkg, version: '1.0.0' });
               },
-              globals: {
-                get(k) {
-                  return k === '_peak' ? 2048 : undefined;
-                }
-              },
+              globals: (() => {
+                const gMap = new Map([['_peak', 2048]]);
+                workerSelf._mockGlobals = gMap;
+                return {
+                  get(k) {
+                    return gMap.get(k);
+                  },
+                  set(k, v) {
+                    gMap.set(k, v);
+                  },
+                  delete(k) {
+                    gMap.delete(k);
+                  }
+                };
+              })(),
               async runPythonAsync(code) {
                 if (typeof options.onRunPython === 'function') {
                   return options.onRunPython({
@@ -2004,6 +2014,7 @@ ZeroDivisionError: division by zero
                     workerInstance,
                     mockFs,
                     installedPkgs,
+                    globals: workerSelf._mockGlobals,
                     getInterruptBuf: () => interruptBufRef,
                     emitStdout: emitStdoutStr,
                     emitStderr: emitStderrStr
@@ -2497,6 +2508,447 @@ ZeroDivisionError: division by zero
     assert.equal(interruptCalls, 1, '_handleInterrupt must invoke pythonToolchain.interrupt()');
     wb.destroy();
     assert.equal(disposeCalls, 1, 'destroy() must invoke pythonToolchain.dispose()');
+  });
+
+  console.log(
+    '\n--- Suite 10: Persistent Python REPL, Multi-Line Buffering & Variables Drawer Tab ---'
+  );
+
+  await test('REPL runner wrapper preserves namespace, echoes expressions, detects incomplete blocks, snapshots safely, and isolates scripts (real Python 3)', async () => {
+    const { spawnSync } = require('node:child_process');
+    const pyCheck = spawnSync('python3', ['--version'], { encoding: 'utf8' });
+    if (pyCheck.status !== 0) {
+      return; // Skip only if host has no python3 binary
+    }
+    const mgr = new pyExtMod.PythonToolchainManager();
+    const build = (source, repl = true, resetRepl = false) =>
+      mgr._buildRunnerWrapper(
+        source,
+        repl ? '<stdin>' : 'script.py',
+        '/tmp',
+        [],
+        repl,
+        'none',
+        resetRepl
+      );
+
+    const steps = [
+      { id: 'assign', code: build('x = 42', true, false) },
+      { id: 'expr', code: build('x + 8', true, false) },
+      { id: 'def1', code: build('def double(n):', true, false) },
+      { id: 'def2', code: build('def double(n):\n    return n * 2', true, false) },
+      { id: 'def3', code: build('def double(n):\n    return n * 2\n', true, false) },
+      { id: 'call', code: build('double(5)', true, false) },
+      { id: 'types', code: build('import math\narr = [1, 2, 3]\nlong_s = "a" * 300', true, false) },
+      {
+        id: 'broken_cls',
+        code: build(
+          'class Broken:\n    @property\n    def shape(self):\n        raise RuntimeError("bad shape")\n    def __repr__(self):\n        raise ValueError("bad repr")\n',
+          true,
+          false
+        )
+      },
+      { id: 'broken', code: build('bad = Broken()', true, false) },
+      { id: 'del_x', code: build('del x', true, false) },
+      {
+        id: 'script_isolated',
+        code: build('print("in_script", "arr" in globals())', false, false)
+      },
+      {
+        id: 'cap',
+        code: build('for _i in range(220):\n    globals()[f"v_{_i:03d}"] = _i\n', true, false)
+      },
+      { id: 'reset', code: build('', true, true) },
+      { id: 'after_reset', code: build('arr', true, false) }
+    ];
+
+    const driver = `
+import sys, io, json
+steps = json.loads(sys.stdin.read())
+g = {'__builtins__': __builtins__}
+results = []
+for step in steps:
+    emitted = []
+    g['__cl_emit_variables__'] = lambda raw: emitted.append(raw)
+    out = io.StringIO()
+    err = io.StringIO()
+    old_out, old_err = sys.stdout, sys.stderr
+    sys.stdout, sys.stderr = out, err
+    exc = None
+    try:
+        exec(step['code'], g)
+    except Exception as e:
+        exc = f"{type(e).__name__}: {e}"
+    finally:
+        sys.stdout, sys.stderr = old_out, old_err
+    results.append({
+        'id': step['id'],
+        'stdout': out.getvalue(),
+        'stderr': err.getvalue(),
+        'exc': exc,
+        'incomplete': bool(g.get('_cl_repl_incomplete', False)),
+        'varsJson': emitted[-1] if emitted else g.get('_cl_repl_variables_json', '')
+    })
+print(json.dumps(results))
+`;
+    const run = spawnSync('python3', ['-c', driver], {
+      input: JSON.stringify(steps),
+      encoding: 'utf8'
+    });
+    assert.equal(run.status, 0, `python3 driver failed: ${run.stderr}`);
+    const byId = Object.fromEntries(JSON.parse(run.stdout).map((r) => [r.id, r]));
+
+    assert.equal(byId.assign.exc, null);
+    assert.equal(byId.assign.incomplete, false);
+    const assignVars = JSON.parse(byId.assign.varsJson);
+    assert.deepEqual(assignVars, [{ name: 'x', type: 'int', value: '42' }]);
+
+    assert.equal(byId.expr.exc, null);
+    assert.equal(byId.expr.stdout.trim(), '50', 'bare expression must echo via sys.displayhook');
+
+    assert.equal(byId.def1.exc, null);
+    assert.equal(byId.def1.incomplete, true, 'def header must report replIncomplete');
+    assert.equal(byId.def2.exc, null);
+    assert.equal(
+      byId.def2.incomplete,
+      true,
+      'indented def body without blank line must report replIncomplete'
+    );
+    assert.equal(byId.def3.exc, null);
+    assert.equal(byId.def3.incomplete, false);
+
+    assert.equal(byId.call.exc, null);
+    assert.equal(byId.call.stdout.trim(), '10', 'double(5) must echo 10');
+
+    const typeVars = JSON.parse(byId.types.varsJson);
+    assert.equal(
+      typeVars.some((v) => v.name === 'math'),
+      false,
+      'imported modules must be excluded from variable snapshot'
+    );
+    const arrVar = typeVars.find((v) => v.name === 'arr');
+    assert.equal(arrVar.type, 'list');
+    assert.equal(arrVar.shape, '3');
+    const longVar = typeVars.find((v) => v.name === 'long_s');
+    assert.ok(longVar.value.length <= pyExtMod.PYTHON_MAX_VARIABLE_REPR_LENGTH);
+    assert.ok(longVar.value.endsWith('...'));
+
+    assert.equal(byId.broken.exc, null, 'broken __repr__ / .shape must not crash REPL');
+    const brokenVars = JSON.parse(byId.broken.varsJson);
+    const badVar = brokenVars.find((v) => v.name === 'bad');
+    assert.equal(badVar.type, 'Broken');
+    assert.equal(badVar.shape, '<unprintable>');
+    assert.equal(badVar.value, '<unprintable>');
+
+    const afterDelVars = JSON.parse(byId.del_x.varsJson);
+    assert.equal(
+      afterDelVars.some((v) => v.name === 'x'),
+      false,
+      'del x must remove x from snapshot'
+    );
+
+    assert.equal(byId.script_isolated.exc, null);
+    assert.equal(
+      byId.script_isolated.stdout.trim(),
+      'in_script False',
+      'standalone script execution must not see REPL variables'
+    );
+
+    const capVars = JSON.parse(byId.cap.varsJson);
+    assert.equal(
+      capVars.length,
+      pyExtMod.PYTHON_MAX_VARIABLES_SNAPSHOT,
+      'variable snapshot must be capped at 200 items'
+    );
+
+    assert.equal(byId.reset.exc, null);
+    assert.deepEqual(JSON.parse(byId.reset.varsJson), []);
+    assert.ok(
+      String(byId.after_reset.exc || '').includes('NameError'),
+      'variables must raise NameError after resetRepl'
+    );
+  });
+
+  await test('execute() streams REPL variables and replIncomplete in both main-thread and worker modes', async () => {
+    // 1. Main-thread mode
+    const origWindow = globalThis.window;
+    globalThis.window = globalThis;
+    try {
+      const mgr = new pyExtMod.PythonToolchainManager();
+      const globalsMap = new Map();
+      mgr.pyodide = {
+        FS: { mkdirTree() {}, writeFile() {}, readFile: () => '', readdir: () => [] },
+        setStdout() {},
+        setStderr() {},
+        setStdin() {},
+        globals: {
+          set: (k, v) => globalsMap.set(k, v),
+          get: (k) => globalsMap.get(k),
+          delete: (k) => globalsMap.delete(k)
+        },
+        runPythonAsync: async (script) => {
+          if (script.includes('"def f():"')) {
+            globalsMap.set('_cl_repl_incomplete', true);
+            return;
+          }
+          globalsMap.set('_cl_repl_incomplete', false);
+          const emit = globalsMap.get('__cl_emit_variables__');
+          if (typeof emit === 'function') {
+            emit(
+              script.includes('if True or not isinstance')
+                ? '[]'
+                : JSON.stringify([{ name: 'x', type: 'int', value: '42' }])
+            );
+          }
+        }
+      };
+
+      const streamed = [];
+      const res1 = await mgr.execute({
+        source: 'x = 42',
+        repl: true,
+        onVariables: (v) => streamed.push(v)
+      });
+      assert.equal(res1.ok, true);
+      assert.equal(res1.replIncomplete, undefined);
+      assert.deepEqual(res1.variables, [{ name: 'x', type: 'int', value: '42' }]);
+      assert.equal(streamed.length, 1);
+      assert.equal(globalsMap.has('__cl_emit_variables__'), false);
+
+      const resInc = await mgr.execute({ source: 'def f():', repl: true });
+      assert.equal(resInc.ok, true);
+      assert.equal(resInc.replIncomplete, true);
+
+      await mgr.resetReplNamespace();
+      assert.equal(globalsMap.has('__cl_emit_variables__'), false);
+    } finally {
+      globalThis.window = origWindow;
+    }
+
+    // 2. Worker mode
+    const harness = createWorkerTestHarness({
+      onRunPython: ({ code, globals }) => {
+        if (code.includes('"def g():"')) {
+          globals.set('_cl_repl_incomplete', true);
+          return;
+        }
+        globals.set('_cl_repl_incomplete', false);
+        const emit = globals.get('__cl_emit_variables__');
+        if (typeof emit === 'function') {
+          const payload = code.includes('if True or not isinstance')
+            ? '[]'
+            : JSON.stringify([{ name: 'y', type: 'str', shape: '2', value: "'hi'" }]);
+          emit(payload);
+        }
+      }
+    });
+    try {
+      const mgr = new pyExtMod.PythonToolchainManager();
+      const workerStreamed = [];
+      const r1 = await mgr.execute({
+        source: "y = 'hi'",
+        repl: true,
+        onVariables: (v) => workerStreamed.push(v)
+      });
+      assert.equal(r1.ok, true);
+      assert.deepEqual(r1.variables, [{ name: 'y', type: 'str', shape: '2', value: "'hi'" }]);
+      assert.equal(workerStreamed.length, 1);
+
+      const rInc = await mgr.execute({ source: 'def g():', repl: true });
+      assert.equal(rInc.ok, true);
+      assert.equal(rInc.replIncomplete, true);
+
+      await mgr.resetReplNamespace();
+      mgr.dispose();
+    } finally {
+      harness.restore();
+    }
+  });
+
+  await test('shell python3 buffers multi-line blocks with >>> and ... prompts, clears on KeyboardInterrupt, and resets on exit', async () => {
+    const { COREUTILS } = require(path.join(DIST, 'shell.js'));
+    const { createVirtualFs } = require(path.join(DIST, 'runtime.js'));
+
+    const prompts = [];
+    const calls = [];
+    const varUpdates = [];
+    const scriptedInputs = [
+      'x = 42',
+      'def double(n):',
+      '    return n * 2',
+      '',
+      'for i in range(2):',
+      new Error('KeyboardInterrupt'),
+      'double(5)',
+      'exit()'
+    ];
+    let idx = 0;
+
+    const stubCompiler = async (req) => {
+      calls.push({ source: req.source, repl: req.repl, resetRepl: Boolean(req.resetRepl) });
+      if (req.resetRepl) {
+        if (req.onVariables) req.onVariables([]);
+        return {
+          ok: true,
+          exitCode: 0,
+          stdout: '',
+          stderr: '',
+          peakMemoryBytes: 0,
+          durationMs: 1,
+          variables: []
+        };
+      }
+      if (
+        req.source === 'def double(n):' ||
+        req.source === 'def double(n):\n    return n * 2' ||
+        req.source === 'for i in range(2):'
+      ) {
+        return {
+          ok: true,
+          exitCode: 0,
+          stdout: '',
+          stderr: '',
+          peakMemoryBytes: 0,
+          durationMs: 1,
+          replIncomplete: true
+        };
+      }
+      const vars =
+        req.source === 'x = 42'
+          ? [{ name: 'x', type: 'int', value: '42' }]
+          : [
+              { name: 'x', type: 'int', value: '42' },
+              { name: 'double', type: 'function', value: '<function double>' }
+            ];
+      if (req.onVariables) req.onVariables(vars);
+      if (req.source === 'double(5)' && req.onStdout) req.onStdout('10\n');
+      return {
+        ok: true,
+        exitCode: 0,
+        stdout: req.source === 'double(5)' ? '10\n' : '',
+        stderr: '',
+        peakMemoryBytes: 0,
+        durationMs: 1,
+        variables: vars
+      };
+    };
+
+    const ctx = {
+      cwd: '/workspace',
+      vfs: createVirtualFs({}),
+      env: {},
+      stdin: '',
+      resolvePath: (p) => (p.startsWith('/') ? p : `/workspace/${p}`),
+      onRequestStdin: async (prompt) => {
+        prompts.push(prompt);
+        const next = scriptedInputs[idx++];
+        if (next instanceof Error) throw next;
+        return next;
+      },
+      shell: {
+        options: {
+          pythonCompiler: stubCompiler,
+          onPythonVariables: (v) => varUpdates.push(v)
+        }
+      }
+    };
+
+    const res = await COREUTILS['python3']([], ctx);
+    assert.equal(res.code, 0);
+    assert.deepEqual(
+      prompts,
+      ['>>> ', '>>> ', '... ', '... ', '>>> ', '... ', '>>> ', '>>> '],
+      'prompts must switch to "... " on incomplete blocks and reset to ">>> " after completion or KeyboardInterrupt'
+    );
+    assert.ok(res.stdout.includes('10\n'));
+    assert.ok(res.stderr.includes('KeyboardInterrupt\n'));
+    assert.equal(
+      calls.at(-1).resetRepl,
+      true,
+      'exiting python3 via exit() must automatically reset the REPL namespace'
+    );
+    assert.deepEqual(varUpdates.at(-1), [], 'exiting python3 must clear live variables');
+  });
+
+  await test('Workbench Variables drawer tab auto-shows on REPL variables, updates live, filters, and clears REPL namespace', async () => {
+    const drawerBody = {
+      innerHTML: '',
+      style: {},
+      querySelector: () => null,
+      querySelectorAll: () => []
+    };
+    const badgeEl = { textContent: '0', style: {} };
+    const varTabEl = {
+      style: {},
+      classList: { toggle() {}, add() {}, remove() {} },
+      setAttribute() {},
+      querySelector: (sel) => (sel === '#cl-variables-count' ? badgeEl : null)
+    };
+    const container = {
+      ...makeContainer(),
+      querySelector: (sel) => {
+        if (sel === '#cl-drawer-body') return drawerBody;
+        if (sel === '[data-cl-drawertab="variables"]') return varTabEl;
+        if (sel === '#cl-variables-count') return badgeEl;
+        return null;
+      }
+    };
+    const wb = new CodeLab.CodeLabWorkbench(container, {
+      labId: 'py-variables-drawer-test',
+      lang: 'py',
+      files: { 'main.py': 'print("hi")\n' }
+    });
+
+    assert.equal(wb._normalizeDrawerTabId('variables'), 'variables');
+    assert.equal(
+      wb._shouldShowDrawerTabInStrip('variables'),
+      false,
+      'hidden until REPL defines variables'
+    );
+
+    let resetCount = 0;
+    wb.pythonToolchain = {
+      async resetReplNamespace() {
+        resetCount++;
+      }
+    };
+
+    wb._receivePythonVariables([
+      { name: 'x', type: 'int', value: '42' },
+      { name: 'items', type: 'list', shape: '3', value: '[1, 2, 3]' }
+    ]);
+    assert.equal(wb._shouldShowDrawerTabInStrip('variables'), true);
+    assert.equal(wb.lastPythonVariables.length, 2);
+    assert.equal(badgeEl.textContent, '2');
+
+    wb.switchDrawerTab('variables', { ensureVisible: true, skipSave: true });
+    let bodyHtml = drawerBody.innerHTML;
+    assert.ok(bodyHtml.includes('42'));
+    assert.ok(bodyHtml.includes('items'));
+    assert.ok(bodyHtml.includes('[1, 2, 3]'));
+
+    // Live update when x changes and items is deleted
+    wb._receivePythonVariables([{ name: 'x', type: 'int', value: '99' }]);
+    assert.equal(badgeEl.textContent, '1');
+    bodyHtml = drawerBody.innerHTML;
+    assert.ok(bodyHtml.includes('99'));
+    assert.equal(bodyHtml.includes('items'), false);
+
+    // Filter variables
+    wb._pythonVariablesFilter = 'nomatch';
+    wb._renderDrawerBody();
+    bodyHtml = drawerBody.innerHTML;
+    assert.ok(bodyHtml.includes('No variables match'));
+
+    // Clear resets REPL namespace and empties table
+    await wb._clearPythonVariables({ resetRuntime: true });
+    assert.equal(resetCount, 1, 'Clear must reset the Python REPL namespace');
+    assert.equal(wb.lastPythonVariables.length, 0);
+    assert.equal(badgeEl.textContent, '0');
+    bodyHtml = drawerBody.innerHTML;
+    assert.ok(bodyHtml.includes('No active Python variables'));
+
+    if (typeof wb.destroy === 'function') wb.destroy();
   });
 
   console.log('\n════════════════════════════════════════════════════════════════════════════');

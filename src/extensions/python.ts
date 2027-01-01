@@ -132,6 +132,8 @@ export interface PyodideInstanceLike {
 
 export const PYTHON_MAX_FIGURES_PER_RUN = 20;
 export const PYTHON_MAX_FIGURE_BYTES = 8 * 1024 * 1024;
+export const PYTHON_MAX_VARIABLES_SNAPSHOT = 200;
+export const PYTHON_MAX_VARIABLE_REPR_LENGTH = 200;
 
 export interface PythonFigureItem {
   index: number;
@@ -140,6 +142,13 @@ export interface PythonFigureItem {
   width?: number;
   height?: number;
   title?: string;
+}
+
+export interface PythonVariableItem {
+  name: string;
+  type: string;
+  shape?: string;
+  value: string;
 }
 
 export interface PythonSwStdinRequest {
@@ -166,12 +175,14 @@ export interface PythonExecuteRequest {
   vfs?: PythonVfsLike;
   cwd?: string;
   repl?: boolean;
+  resetRepl?: boolean;
   stdin?: string;
   testFilter?: string | string[];
   signal?: AbortSignal;
   onStdout?: (msg: string) => void;
   onStderr?: (msg: string) => void;
   onFigure?: (figure: PythonFigureItem) => void;
+  onVariables?: (variables: PythonVariableItem[]) => void;
   onRequestStdin?: (
     prompt: string
   ) => string | null | undefined | Promise<string | null | undefined>;
@@ -345,251 +356,111 @@ export const PYTHON_TOOLCHAIN_PRESETS = {
  * Built-in Python modules seeded into `/usr/lib/python` inside the VirtualFS.
  */
 export const BUILTIN_PYTHON_MODULES: Record<string, string> = {
-  '/usr/lib/python/codelab_dsa.py': `# CodeLab <codelab_dsa.py> - Data Structures & Algorithms Utilities
-from typing import Optional, List, Any
-
-class ListNode:
-    def __init__(self, val: int = 0, next: Optional['ListNode'] = None):
-        self.val = val
-        self.next = next
-
-    def __repr__(self):
-        vals = []
-        curr = self
-        while curr and len(vals) < 50:
-            vals.append(str(curr.val))
-            curr = curr.next
-        if curr:
-            vals.append("...")
-        return "[" + " -> ".join(vals) + "]"
-
-class TreeNode:
-    def __init__(self, val: int = 0, left: Optional['TreeNode'] = None, right: Optional['TreeNode'] = None):
-        self.val = val
-        self.left = left
-        self.right = right
-
-    def __repr__(self):
-        return f"TreeNode({self.val})"
-
-def build_linked_list(vals: List[int]) -> Optional[ListNode]:
-    if not vals:
-        return None
-    dummy = ListNode(0)
-    tail = dummy
-    for v in vals:
-        tail.next = ListNode(v)
-        tail = tail.next
-    return dummy.next
-
-def linked_list_to_list(head: Optional[ListNode]) -> List[int]:
-    out = []
-    curr = head
-    while curr is not None:
-        out.append(curr.val)
-        curr = curr.next
-    return out
-
-def build_binary_tree(vals: List[Optional[int]]) -> Optional[TreeNode]:
-    if not vals or vals[0] is None:
-        return None
-    root = TreeNode(vals[0])
-    queue = [root]
-    i = 1
-    while queue and i < len(vals):
-        curr = queue.pop(0)
-        if i < len(vals) and vals[i] is not None:
-            curr.left = TreeNode(vals[i])
-            queue.append(curr.left)
-        i += 1
-        if i < len(vals) and vals[i] is not None:
-            curr.right = TreeNode(vals[i])
-            queue.append(curr.right)
-        i += 1
-    return root
-
-def binary_tree_to_list(root: Optional[TreeNode]) -> List[Optional[int]]:
-    if not root:
-        return []
-    out = []
-    queue = [root]
-    while queue:
-        curr = queue.pop(0)
-        if curr is not None:
-            out.append(curr.val)
-            queue.append(curr.left)
-            queue.append(curr.right)
-        else:
-            out.append(None)
-    while out and out[-1] is None:
-        out.pop()
-    return out
-
+  '/usr/lib/python/codelab_dsa.py': `# CodeLab <codelab_dsa.py>
 import heapq
-
+from typing import Optional,List,Any
+class ListNode:
+ def __init__(self,val:int=0,next:Optional['ListNode']=None):self.val=val;self.next=next
+ def __repr__(self):
+  vals=[];curr=self
+  while curr and len(vals)<50:vals.append(str(curr.val));curr=curr.next
+  if curr:vals.append("...")
+  return "["+" -> ".join(vals)+"]"
+class TreeNode:
+ def __init__(self,val:int=0,left:Optional['TreeNode']=None,right:Optional['TreeNode']=None):self.val=val;self.left=left;self.right=right
+ def __repr__(self):return f"TreeNode({self.val})"
+def build_linked_list(vals:List[int])->Optional[ListNode]:
+ if not vals:return None
+ dummy=ListNode(0);tail=dummy
+ for v in vals:tail.next=ListNode(v);tail=tail.next
+ return dummy.next
+def linked_list_to_list(head:Optional[ListNode])->List[int]:
+ out=[];curr=head
+ while curr is not None:out.append(curr.val);curr=curr.next
+ return out
+def build_binary_tree(vals:List[Optional[int]])->Optional[TreeNode]:
+ if not vals or vals[0] is None:return None
+ root=TreeNode(vals[0]);queue=[root];i=1
+ while queue and i<len(vals):
+  curr=queue.pop(0)
+  if i<len(vals) and vals[i] is not None:curr.left=TreeNode(vals[i]);queue.append(curr.left)
+  i+=1
+  if i<len(vals) and vals[i] is not None:curr.right=TreeNode(vals[i]);queue.append(curr.right)
+  i+=1
+ return root
+def binary_tree_to_list(root:Optional[TreeNode])->List[Optional[int]]:
+ if not root:return []
+ out=[];queue=[root]
+ while queue:
+  curr=queue.pop(0)
+  if curr is not None:out.append(curr.val);queue.append(curr.left);queue.append(curr.right)
+  else:out.append(None)
+ while out and out[-1] is None:out.pop()
+ return out
 class MinHeap:
-    def __init__(self, items: Optional[List[Any]] = None):
-        self._data = list(items) if items else []
-        heapq.heapify(self._data)
-
-    def push(self, val: Any):
-        heapq.heappush(self._data, val)
-
-    def pop(self) -> Any:
-        return heapq.heappop(self._data)
-
-    def peek(self) -> Optional[Any]:
-        return self._data[0] if self._data else None
-
-    def __len__(self) -> int:
-        return len(self._data)
-
+ def __init__(self,items:Optional[List[Any]]=None):self._data=list(items) if items else [];heapq.heapify(self._data)
+ def push(self,val:Any):heapq.heappush(self._data,val)
+ def pop(self)->Any:return heapq.heappop(self._data)
+ def peek(self)->Optional[Any]:return self._data[0] if self._data else None
+ def __len__(self)->int:return len(self._data)
 class MaxHeap:
-    def __init__(self, items: Optional[List[Any]] = None):
-        self._data = [-x for x in items] if items else []
-        heapq.heapify(self._data)
-
-    def push(self, val: Any):
-        heapq.heappush(self._data, -val)
-
-    def pop(self) -> Any:
-        return -heapq.heappop(self._data)
-
-    def peek(self) -> Optional[Any]:
-        return -self._data[0] if self._data else None
-
-    def __len__(self) -> int:
-        return len(self._data)
+ def __init__(self,items:Optional[List[Any]]=None):self._data=[-x for x in items] if items else [];heapq.heapify(self._data)
+ def push(self,val:Any):heapq.heappush(self._data,-val)
+ def pop(self)->Any:return -heapq.heappop(self._data)
+ def peek(self)->Optional[Any]:return -self._data[0] if self._data else None
+ def __len__(self)->int:return len(self._data)
 `,
 
-  '/usr/lib/python/codelab_test.py': `# CodeLab <codelab_test.py> - Structured Test Harness
-import json
-import time
-import sys
-import traceback
-from typing import Any, Callable
-
-_SUITE_NAME = "Default Test Suite"
-_PASSED_COUNT = 0
-_FAILED_COUNT = 0
-_TOTAL_COUNT = 0
-_TEST_FILTER = None
-
-def _set_test_filter(flt) -> None:
-    global _TEST_FILTER
-    if flt is None:
-        _TEST_FILTER = None
-    elif isinstance(flt, str):
-        tokens = [flt.strip().lower()] if flt.strip() else []
-        _TEST_FILTER = tokens or None
-    elif isinstance(flt, (list, tuple, set)):
-        tokens = [str(x).strip().lower() for x in flt if str(x).strip()]
-        _TEST_FILTER = tokens or None
-    else:
-        _TEST_FILTER = None
-
-def _matches_test_filter(name: str) -> bool:
-    if not _TEST_FILTER:
-        return True
-    candidate = f"{_SUITE_NAME} > {name}".lower() if _SUITE_NAME else str(name).lower()
-    low_name = str(name).lower()
-    return any(tok in low_name or tok in candidate for tok in _TEST_FILTER)
-
-def DESCRIBE(name: str):
-    global _SUITE_NAME
-    _SUITE_NAME = str(name)
-
-def TEST(name: str, fn: Callable[[], Any]):
-    global _PASSED_COUNT, _FAILED_COUNT, _TOTAL_COUNT
-    if not _matches_test_filter(name):
-        return
-    _TOTAL_COUNT += 1
-    start = time.perf_counter()
-    err_obj = None
-    passed = False
-    try:
-        fn()
-        passed = True
-        _PASSED_COUNT += 1
-    except AssertionError as e:
-        _FAILED_COUNT += 1
-        msg = str(e) or "Assertion failed"
-        err_obj = {"name": "AssertionError", "message": msg, "stack": traceback.format_exc()}
-    except Exception as e:
-        _FAILED_COUNT += 1
-        err_obj = {"name": type(e).__name__, "message": str(e), "stack": traceback.format_exc()}
-    finally:
-        duration_ms = round((time.perf_counter() - start) * 1000, 2)
-        event = {
-            "name": name,
-            "passed": passed,
-            "durationMs": duration_ms,
-            "error": err_obj
-        }
-        print(f"__CODELAB_TEST__:{json.dumps(event)}", flush=True)
-
-def ASSERT_TRUE(condition: bool, msg: str = "Expected condition to be True"):
-    if not bool(condition):
-        raise AssertionError(msg)
-
-def ASSERT_FALSE(condition: bool, msg: str = "Expected condition to be False"):
-    if bool(condition):
-        raise AssertionError(msg)
-
-def ASSERT_EQ(actual: Any, expected: Any, msg: str = None):
-    if actual != expected:
-        err = msg or f"Assertion failed: expected {expected!r}, got {actual!r}"
-        raise AssertionError(err)
-
-def ASSERT_NE(actual: Any, expected: Any, msg: str = None):
-    if actual == expected:
-        err = msg or f"Assertion failed: expected value not equal to {expected!r}"
-        raise AssertionError(err)
-
-def CODELAB_TEST_EXIT_CODE() -> int:
-    return 0 if _FAILED_COUNT == 0 else 1
-
-def _reset_codelab_test() -> None:
-    global _SUITE_NAME, _PASSED_COUNT, _FAILED_COUNT, _TOTAL_COUNT, _TEST_FILTER
-    _SUITE_NAME = "Default Test Suite"
-    _PASSED_COUNT = 0
-    _FAILED_COUNT = 0
-    _TOTAL_COUNT = 0
-    _TEST_FILTER = None
-
+  '/usr/lib/python/codelab_test.py': `# CodeLab <codelab_test.py>
+import json,time,sys,traceback
+from typing import Any,Callable
 from contextlib import contextmanager
-
+_SUITE_NAME="Default Test Suite";_PASSED_COUNT=0;_FAILED_COUNT=0;_TOTAL_COUNT=0;_TEST_FILTER=None
+def _set_test_filter(flt)->None:
+ global _TEST_FILTER
+ if flt is None:_TEST_FILTER=None
+ elif isinstance(flt,str):_TEST_FILTER=[flt.strip().lower()] if flt.strip() else None
+ elif isinstance(flt,(list,tuple,set)):_TEST_FILTER=[str(x).strip().lower() for x in flt if str(x).strip()] or None
+ else:_TEST_FILTER=None
+def _matches_test_filter(name:str)->bool:
+ if not _TEST_FILTER:return True
+ c=f"{_SUITE_NAME} > {name}".lower() if _SUITE_NAME else str(name).lower()
+ l=str(name).lower()
+ return any(t in l or t in c for t in _TEST_FILTER)
+def DESCRIBE(name:str):
+ global _SUITE_NAME
+ _SUITE_NAME=str(name)
+def TEST(name:str,fn:Callable[[],Any]):
+ global _PASSED_COUNT,_FAILED_COUNT,_TOTAL_COUNT
+ if not _matches_test_filter(name):return
+ _TOTAL_COUNT+=1;start=time.perf_counter();err_obj=None;passed=False
+ try:fn();passed=True;_PASSED_COUNT+=1
+ except AssertionError as e:_FAILED_COUNT+=1;err_obj={"name":"AssertionError","message":str(e) or "Assertion failed","stack":traceback.format_exc()}
+ except Exception as e:_FAILED_COUNT+=1;err_obj={"name":type(e).__name__,"message":str(e),"stack":traceback.format_exc()}
+ finally:print(f"__CODELAB_TEST__:{json.dumps({'name':name,'passed':passed,'durationMs':round((time.perf_counter()-start)*1000,2),'error':err_obj})}",flush=True)
+def ASSERT_TRUE(condition:bool,msg:str="Expected condition to be True"):
+ if not bool(condition):raise AssertionError(msg)
+def ASSERT_FALSE(condition:bool,msg:str="Expected condition to be False"):
+ if bool(condition):raise AssertionError(msg)
+def ASSERT_EQ(actual:Any,expected:Any,msg:str=None):
+ if actual!=expected:raise AssertionError(msg or f"Assertion failed: expected {expected!r}, got {actual!r}")
+def ASSERT_NE(actual:Any,expected:Any,msg:str=None):
+ if actual==expected:raise AssertionError(msg or f"Assertion failed: expected value not equal to {expected!r}")
+def CODELAB_TEST_EXIT_CODE()->int:return 0 if _FAILED_COUNT==0 else 1
+def _reset_codelab_test()->None:
+ global _SUITE_NAME,_PASSED_COUNT,_FAILED_COUNT,_TOTAL_COUNT,_TEST_FILTER
+ _SUITE_NAME="Default Test Suite";_PASSED_COUNT=0;_FAILED_COUNT=0;_TOTAL_COUNT=0;_TEST_FILTER=None
 @contextmanager
-def describe(name: str):
-    DESCRIBE(name)
-    yield
-
+def describe(name:str):DESCRIBE(name);yield
 @contextmanager
-def it(name: str):
-    global _TOTAL_COUNT, _PASSED_COUNT, _FAILED_COUNT
-    _TOTAL_COUNT += 1
-    start = time.perf_counter()
-    passed = False
-    err_obj = None
-    try:
-        yield
-        passed = True
-        _PASSED_COUNT += 1
-    except AssertionError as e:
-        _FAILED_COUNT += 1
-        err_obj = {"name": "AssertionError", "message": str(e) or "Assertion failed", "stack": traceback.format_exc()}
-    except Exception as e:
-        _FAILED_COUNT += 1
-        err_obj = {"name": type(e).__name__, "message": str(e), "stack": traceback.format_exc()}
-    finally:
-        duration_ms = round((time.perf_counter() - start) * 1000, 2)
-        event = {"name": name, "passed": passed, "durationMs": duration_ms, "error": err_obj}
-        print(f"__CODELAB_TEST__:{json.dumps(event)}", flush=True)
-
-test = it
-assert_equal = ASSERT_EQ
-assert_true = ASSERT_TRUE
-assert_false = ASSERT_FALSE
+def it(name:str):
+ global _TOTAL_COUNT,_PASSED_COUNT,_FAILED_COUNT
+ _TOTAL_COUNT+=1;start=time.perf_counter();passed=False;err_obj=None
+ try:yield;passed=True;_PASSED_COUNT+=1
+ except AssertionError as e:_FAILED_COUNT+=1;err_obj={"name":"AssertionError","message":str(e) or "Assertion failed","stack":traceback.format_exc()}
+ except Exception as e:_FAILED_COUNT+=1;err_obj={"name":type(e).__name__,"message":str(e),"stack":traceback.format_exc()}
+ finally:print(f"__CODELAB_TEST__:{json.dumps({'name':name,'passed':passed,'durationMs':round((time.perf_counter()-start)*1000,2),'error':err_obj})}",flush=True)
+test=it;assert_equal=ASSERT_EQ;assert_true=ASSERT_TRUE;assert_false=ASSERT_FALSE
 `
 };
 
@@ -616,6 +487,42 @@ export interface PythonCompileResult {
   testResults?: TestResultItem[];
   vfsChanges?: PythonVfsChanges;
   figures?: PythonFigureItem[];
+  variables?: PythonVariableItem[];
+  replIncomplete?: boolean;
+}
+
+function normalizePythonVariables(raw: unknown): PythonVariableItem[] | undefined {
+  let parsed = raw;
+  if (typeof parsed === 'string') {
+    if (!parsed) return undefined;
+    try {
+      parsed = JSON.parse(parsed);
+    } catch (_err: unknown) {
+      void _err;
+      return undefined;
+    }
+  }
+  if (!Array.isArray(parsed)) return undefined;
+  const out: PythonVariableItem[] = [];
+  for (const e of parsed) {
+    if (out.length >= PYTHON_MAX_VARIABLES_SNAPSHOT) break;
+    if (!e || typeof e !== 'object') continue;
+    const r = e as Record<string, unknown>;
+    const name = typeof r.name === 'string' ? r.name : '';
+    if (!name) continue;
+    let value = typeof r.value === 'string' ? r.value : '<unprintable>';
+    if (value.length > PYTHON_MAX_VARIABLE_REPR_LENGTH) {
+      value = value.slice(0, PYTHON_MAX_VARIABLE_REPR_LENGTH - 3) + '...';
+    }
+    const item: PythonVariableItem = {
+      name,
+      type: typeof r.type === 'string' && r.type ? r.type : 'object',
+      value
+    };
+    if (typeof r.shape === 'string' && r.shape) item.shape = r.shape;
+    out.push(item);
+  }
+  return out;
 }
 
 function decodeBase64ToUint8Array(b64: string): Uint8Array {
@@ -1629,6 +1536,7 @@ interface WorkerActiveExec {
   onStdout: (text: string) => void;
   onStderr: (text: string) => void;
   onFigure?: (b64: unknown, width?: unknown, height?: unknown, title?: unknown) => void;
+  onVariables?: (rawVars: unknown) => void;
   onRequestStdin?: PythonExecuteRequest['onRequestStdin'];
   signal?: AbortSignal;
   lastStdoutSeq: number;
@@ -1653,6 +1561,8 @@ interface WorkerExecResultPayload {
   exitCode: number;
   peakMemoryBytes: number;
   vfsChanges: PythonVfsChanges;
+  variables?: unknown;
+  replIncomplete?: boolean;
 }
 
 function __pythonWorkerMain(
@@ -1887,6 +1797,9 @@ function __pythonWorkerMain(
         const execStartMs = Date.now();
         const hasGlobalsSet = Boolean(pyodide.globals && typeof pyodide.globals.set === 'function');
         let emittedLiveFigures = false;
+        let emittedLiveVariables = false;
+        let replIncomplete = false;
+        let capturedVariablesJson: unknown = undefined;
         if (hasGlobalsSet && pyodide.globals && typeof pyodide.globals.set === 'function') {
           pyodide.globals.set(
             '__cl_emit_figure__',
@@ -1902,6 +1815,15 @@ function __pythonWorkerMain(
               });
             }
           );
+          pyodide.globals.set('__cl_emit_variables__', (varsJson: unknown) => {
+            emittedLiveVariables = true;
+            capturedVariablesJson = varsJson;
+            selfObj.postMessage({
+              type: 'variables',
+              execId: activeExecId,
+              variables: varsJson
+            });
+          });
         }
         try {
           await pyodide.runPythonAsync(String(msg.runnerWrapper || ''));
@@ -1910,6 +1832,10 @@ function __pythonWorkerMain(
           safe(() => {
             const rawPeak = pyodide!.globals?.get?.('_peak');
             if (typeof rawPeak === 'number' && rawPeak > 0) peakMemoryBytes = rawPeak;
+          });
+          safe(() => {
+            const rawInc = pyodide!.globals?.get?.('_cl_repl_incomplete');
+            replIncomplete = Boolean(rawInc);
           });
           if (!emittedLiveFigures && pyodide.globals && typeof pyodide.globals.get === 'function') {
             safe(() => {
@@ -1960,12 +1886,25 @@ function __pythonWorkerMain(
             emitErr(`${em}\n`);
           }
         } finally {
-          if (hasGlobalsSet && pyodide.globals) {
+          const g = pyodide.globals;
+          if (!emittedLiveVariables && g?.get) {
             safe(() => {
-              if (typeof pyodide!.globals?.delete === 'function') {
-                pyodide!.globals.delete('__cl_emit_figure__');
-              } else if (typeof pyodide!.globals?.set === 'function') {
-                pyodide!.globals.set('__cl_emit_figure__', null);
+              const rawVars = g.get!('_cl_repl_variables_json');
+              if (typeof rawVars === 'string' && rawVars) {
+                capturedVariablesJson = rawVars;
+                selfObj.postMessage({
+                  type: 'variables',
+                  execId: activeExecId,
+                  variables: rawVars
+                });
+              }
+            });
+          }
+          if (hasGlobalsSet && g) {
+            safe(() => {
+              for (const k of ['__cl_emit_figure__', '__cl_emit_variables__']) {
+                if (typeof g.delete === 'function') g.delete(k);
+                else if (typeof g.set === 'function') g.set(k, null);
               }
             });
           }
@@ -1973,7 +1912,17 @@ function __pythonWorkerMain(
         const vfsChanges = msg.hasVfs
           ? collectVfsChanges(pyodide.FS, syncedFiles, execStartMs, snapBytes)
           : { createdDirs: [], modifiedFiles: {}, deletedFiles: [] };
-        selfObj.postMessage({ id, ok: true, result: { exitCode, peakMemoryBytes, vfsChanges } });
+        selfObj.postMessage({
+          id,
+          ok: true,
+          result: {
+            exitCode,
+            peakMemoryBytes,
+            vfsChanges,
+            ...(replIncomplete ? { replIncomplete: true } : {}),
+            ...(capturedVariablesJson !== undefined ? { variables: capturedVariablesJson } : {})
+          }
+        });
         return;
       }
       selfObj.postMessage({ id, ok: false, error: `Unknown Python worker command: ${msg.type}` });
@@ -2201,6 +2150,14 @@ export class PythonToolchainManager {
       const active = this._activeWorkerExec;
       if (active && msg.execId === active.execId && typeof active.onFigure === 'function') {
         active.onFigure(msg.b64, msg.w, msg.h, msg.title);
+      }
+      return;
+    }
+
+    if (msg.type === 'variables') {
+      const active = this._activeWorkerExec;
+      if (active && msg.execId === active.execId && typeof active.onVariables === 'function') {
+        active.onVariables(msg.variables);
       }
       return;
     }
@@ -2615,7 +2572,8 @@ export class PythonToolchainManager {
     targetCwd: string,
     normalizedFilters: string[],
     repl: boolean,
-    interactiveInputMode: 'worker-bridge' | 'none'
+    interactiveInputMode: 'worker-bridge' | 'none',
+    resetRepl = false
   ): string {
     const L = JSON.stringify(fileLabel);
     const C = JSON.stringify(codeToRun);
@@ -2630,118 +2588,86 @@ export class PythonToolchainManager {
         : '';
     const mplCapture = `
 os.environ['MPLBACKEND'] = 'Agg'
-_cl_captured_figures = []
-_cl_figure_cap_warned = False
-_CL_MAX_FIGURES = ${PYTHON_MAX_FIGURES_PER_RUN}
-_CL_MAX_FIGURE_BYTES = ${PYTHON_MAX_FIGURE_BYTES}
-
-def _cl_capture_pyplot_show(*args, **kwargs):
-    global _cl_figure_cap_warned
-    _plt = sys.modules.get('matplotlib.pyplot')
-    if _plt is None:
-        return
-    try:
-        _fignums = list(_plt.get_fignums())
-    except Exception:
-        return
-    import io, base64, struct
-    for _num in _fignums:
-        _fig = _plt.figure(_num)
-        try:
-            if len(_cl_captured_figures) >= _CL_MAX_FIGURES:
-                if not _cl_figure_cap_warned:
-                    sys.stderr.write(f"Warning: Plot capture limit ({_CL_MAX_FIGURES} figures per run) reached; skipping additional figures.\\n")
-                    _cl_figure_cap_warned = True
-                continue
-            _buf = io.BytesIO()
-            try:
-                _fig.savefig(_buf, format='png', dpi=getattr(_fig, 'dpi', 100), bbox_inches='tight')
-            except Exception:
-                _buf = io.BytesIO()
-                _fig.savefig(_buf, format='png')
-            _raw = _buf.getvalue()
-            if len(_raw) > _CL_MAX_FIGURE_BYTES:
-                _max_mb = _CL_MAX_FIGURE_BYTES // (1024 * 1024)
-                sys.stderr.write(f"Warning: Figure {len(_cl_captured_figures) + 1} exceeded maximum size limit ({_max_mb} MB) and was skipped.\\n")
-                continue
-            _w = None
-            _h = None
-            if len(_raw) >= 24 and _raw[:8] == b'\\x89PNG\\r\\n\\x1a\\n':
-                _w, _h = struct.unpack('>II', _raw[16:24])
-            _title = ''
-            try:
-                _st = getattr(_fig, '_suptitle', None)
-                if _st is not None and hasattr(_st, 'get_text'):
-                    _title = str(_st.get_text() or '').strip()
-                if not _title and hasattr(_fig, 'axes') and _fig.axes:
-                    _ax0 = _fig.axes[0]
-                    if hasattr(_ax0, 'get_title'):
-                        _title = str(_ax0.get_title() or '').strip()
-            except Exception:
-                _title = ''
-            _b64 = base64.b64encode(_raw).decode('ascii')
-            _idx = len(_cl_captured_figures)
-            _cl_captured_figures.append((_idx, _b64, _w, _h, _title))
-            _emit_cb = globals().get('__cl_emit_figure__')
-            if callable(_emit_cb):
-                try:
-                    _emit_cb(_idx, _b64, _w, _h, _title)
-                except Exception:
-                    pass
-        finally:
-            try:
-                _plt.close(_fig)
-            except Exception:
-                pass
-
+_cl_captured_figures=[]
+_cl_figure_cap_warned=False
+_CL_MAX_FIGURES=${PYTHON_MAX_FIGURES_PER_RUN}
+_CL_MAX_FIGURE_BYTES=${PYTHON_MAX_FIGURE_BYTES}
+def _cl_capture_pyplot_show(*args,**kwargs):
+ global _cl_figure_cap_warned
+ _plt=sys.modules.get('matplotlib.pyplot')
+ if _plt is None:return
+ try:_fignums=list(_plt.get_fignums())
+ except Exception:return
+ import io,base64,struct
+ for _num in _fignums:
+  _fig=_plt.figure(_num)
+  try:
+   if len(_cl_captured_figures)>=_CL_MAX_FIGURES:
+    if not _cl_figure_cap_warned:
+     sys.stderr.write(f"Warning: Plot capture limit ({_CL_MAX_FIGURES} figures per run) reached; skipping additional figures.\\n")
+     _cl_figure_cap_warned=True
+    continue
+   _buf=io.BytesIO()
+   try:_fig.savefig(_buf,format='png',dpi=getattr(_fig,'dpi',100),bbox_inches='tight')
+   except Exception:_buf=io.BytesIO();_fig.savefig(_buf,format='png')
+   _raw=_buf.getvalue()
+   if len(_raw)>_CL_MAX_FIGURE_BYTES:
+    sys.stderr.write(f"Warning: Figure {len(_cl_captured_figures)+1} exceeded maximum size limit ({_CL_MAX_FIGURE_BYTES//(1024*1024)} MB) and was skipped.\\n")
+    continue
+   _w,_h=(struct.unpack('>II',_raw[16:24]) if len(_raw)>=24 and _raw[:8]==b'\\x89PNG\\r\\n\\x1a\\n' else (None,None))
+   _title=''
+   try:
+    _st=getattr(_fig,'_suptitle',None)
+    if _st is not None and hasattr(_st,'get_text'):_title=str(_st.get_text() or '').strip()
+    if not _title and hasattr(_fig,'axes') and _fig.axes:
+     _ax0=_fig.axes[0]
+     if hasattr(_ax0,'get_title'):_title=str(_ax0.get_title() or '').strip()
+   except Exception:_title=''
+   _b64=base64.b64encode(_raw).decode('ascii')
+   _idx=len(_cl_captured_figures)
+   _cl_captured_figures.append((_idx,_b64,_w,_h,_title))
+   _emit_cb=globals().get('__cl_emit_figure__')
+   if callable(_emit_cb):
+    try:_emit_cb(_idx,_b64,_w,_h,_title)
+    except Exception:pass
+  finally:
+   try:_plt.close(_fig)
+   except Exception:pass
 def _cl_patch_pyplot(_plt_mod):
-    if _plt_mod is None:
-        return
-    if not hasattr(_plt_mod, '_cl_orig_show'):
-        try:
-            _plt_mod._cl_orig_show = getattr(_plt_mod, 'show', None)
-        except Exception:
-            pass
-    try:
-        _plt_mod.show = _cl_capture_pyplot_show
-    except Exception:
-        pass
-
-if 'matplotlib.pyplot' in sys.modules:
-    _cl_patch_pyplot(sys.modules['matplotlib.pyplot'])
-if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
-    import importlib.util as _cl_importlib_util
-    class _CodelabMatplotlibHook:
-        _cl_mpl_hook = True
-        def __init__(self):
-            self._in_find = False
-        def find_spec(self, fullname, path=None, target=None):
-            if fullname != 'matplotlib.pyplot' or self._in_find:
-                return None
-            self._in_find = True
-            try:
-                spec = _cl_importlib_util.find_spec(fullname)
-            finally:
-                self._in_find = False
-            if spec is None or spec.loader is None:
-                return None
-            orig_loader = spec.loader
-            if getattr(orig_loader, '_cl_mpl_wrapped', False):
-                return spec
-            class _LoaderWrapper:
-                _cl_mpl_wrapped = True
-                def __getattr__(self, name):
-                    return getattr(orig_loader, name)
-                def create_module(self, s):
-                    return orig_loader.create_module(s) if hasattr(orig_loader, 'create_module') else None
-                def exec_module(self, module):
-                    orig_loader.exec_module(module)
-                    _cl_patch_pyplot(module)
-            spec.loader = _LoaderWrapper()
-            return spec
-    sys.meta_path.insert(0, _CodelabMatplotlibHook())
+ if _plt_mod is None:return
+ if not hasattr(_plt_mod,'_cl_orig_show'):
+  try:_plt_mod._cl_orig_show=getattr(_plt_mod,'show',None)
+  except Exception:pass
+ try:_plt_mod.show=_cl_capture_pyplot_show
+ except Exception:pass
+if 'matplotlib.pyplot' in sys.modules:_cl_patch_pyplot(sys.modules['matplotlib.pyplot'])
+if not any(getattr(_h,'_cl_mpl_hook',False) for _h in sys.meta_path):
+ import importlib.util as _cl_importlib_util
+ class _CodelabMatplotlibHook:
+  _cl_mpl_hook=True
+  def __init__(self):self._in_find=False
+  def find_spec(self,fullname,path=None,target=None):
+   if fullname != 'matplotlib.pyplot' or self._in_find:return None
+   self._in_find=True
+   try:spec=_cl_importlib_util.find_spec(fullname)
+   finally:self._in_find=False
+   if spec is None or spec.loader is None:return None
+   orig_loader=spec.loader
+   if getattr(orig_loader,'_cl_mpl_wrapped',False):return spec
+   class _LoaderWrapper:
+    _cl_mpl_wrapped=True
+    def __getattr__(self,name):return getattr(orig_loader,name)
+    def create_module(self,s):return orig_loader.create_module(s) if hasattr(orig_loader,'create_module') else None
+    def exec_module(self,module):orig_loader.exec_module(module);_cl_patch_pyplot(module)
+   spec.loader=_LoaderWrapper()
+   return spec
+ sys.meta_path.insert(0,_CodelabMatplotlibHook())
 `;
-    return `import os,sys,builtins,importlib,tracemalloc\n_cl_target_cwd = ${W}\ntry:\n os.makedirs(_cl_target_cwd,exist_ok=True);os.chdir(_cl_target_cwd)\nexcept Exception:\n os.makedirs('/workspace',exist_ok=True);os.chdir('/workspace')\nfor _d in('/usr/lib/python','/workspace',_cl_target_cwd):\n if _d not in sys.path:sys.path.insert(0,_d)${evict}${mplCapture}\ntry:\n import codelab_test as _t\n if hasattr(_t,'_reset_codelab_test'):_t._reset_codelab_test()\n if hasattr(_t,'_set_test_filter'):_t._set_test_filter(${F})\nexcept Exception:pass\n_oi=builtins.input${hook}\n_ns={'__name__':'__main__','__file__':${L},'__builtins__':__builtins__}\ntracemalloc.start()\ntry:\n exec(compile(${C},${L},'exec'),_ns)\nfinally:\n builtins.input=_oi\n _,_peak=tracemalloc.get_traced_memory()\n tracemalloc.stop()\n`;
+    const rst = resetRepl ? 'True' : 'False';
+    const execBlock = repl
+      ? `import code as _cd,types as _ty,json as _js\n_cl_repl_incomplete=False;_cl_repl_variables_json=''\nif ${rst} or not isinstance(globals().get('_cl_repl_ns'),dict):globals()['_cl_repl_ns']={'__name__':'__main__','__doc__':None,'__builtins__':__builtins__}\n_cl_repl_ns=globals()['_cl_repl_ns'];_cl_src=${C}\ntracemalloc.start()\ntry:\n if _cl_src.strip():\n  try:_co=_cd.compile_command(_cl_src,${L},'single')\n  except SyntaxError as _se:\n   if 'multiple statements' in str(_se) and '\\n' in _cl_src:_co=compile(_cl_src,${L},'exec')\n   else:raise\n  if _co is None:_cl_repl_incomplete=True\n  else:exec(_co,_cl_repl_ns)\nfinally:\n if not _cl_repl_incomplete and (_cl_src.strip() or ${rst}):\n  try:\n   _o=[]\n   for _k in sorted(_cl_repl_ns):\n    if not isinstance(_k,str) or (_k[:2]=='__'==_k[-2:]) or _k[:4]=='_cl_':continue\n    _v=_cl_repl_ns[_k]\n    if isinstance(_v,_ty.ModuleType):continue\n    _s=None\n    if not isinstance(_v,type):\n     try:\n      _q=getattr(_v,'shape',None)\n      if _q is not None and not callable(_q):_s=str(_q)[:60]\n     except Exception:_s='<unprintable>'\n     if _s is None and hasattr(_v,'__len__'):\n      try:_s=str(len(_v))\n      except Exception:_s='<unprintable>'\n    try:_r=repr(_v)\n    except Exception:_r='<unprintable>'\n    if len(_r)>${PYTHON_MAX_VARIABLE_REPR_LENGTH}:_r=_r[:${PYTHON_MAX_VARIABLE_REPR_LENGTH - 3}]+'...'\n    _e={'name':_k,'type':type(_v).__name__,'value':_r}\n    if _s is not None:_e['shape']=_s\n    _o.append(_e)\n    if len(_o)>=${PYTHON_MAX_VARIABLES_SNAPSHOT}:break\n   _cl_repl_variables_json=_js.dumps(_o)\n   _cb=globals().get('__cl_emit_variables__')\n   if callable(_cb):_cb(_cl_repl_variables_json)\n  except Exception:pass\n builtins.input=_oi;_,_peak=tracemalloc.get_traced_memory();tracemalloc.stop()\n`
+      : `_cl_repl_incomplete=False;_cl_repl_variables_json=''\n_ns={'__name__':'__main__','__file__':${L},'__builtins__':__builtins__}\ntracemalloc.start()\ntry:\n exec(compile(${C},${L},'exec'),_ns)\nfinally:\n builtins.input=_oi;_,_peak=tracemalloc.get_traced_memory();tracemalloc.stop()\n`;
+    return `import os,sys,builtins,importlib,tracemalloc\n_cl_target_cwd = ${W}\ntry:\n os.makedirs(_cl_target_cwd,exist_ok=True);os.chdir(_cl_target_cwd)\nexcept Exception:\n os.makedirs('/workspace',exist_ok=True);os.chdir('/workspace')\nfor _d in('/usr/lib/python','/workspace',_cl_target_cwd):\n if _d not in sys.path:sys.path.insert(0,_d)${evict}${mplCapture}\ntry:\n import codelab_test as _t\n if hasattr(_t,'_reset_codelab_test'):_t._reset_codelab_test()\n if hasattr(_t,'_set_test_filter'):_t._set_test_filter(${F})\nexcept Exception:pass\n_oi=builtins.input${hook}\n${execBlock}`;
   }
 
   private _getSyncState(pyodide: PyodideInstanceLike): PythonPyodideSyncState {
@@ -3264,11 +3190,9 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
           await pyodide._mockMicropip.install(micropipSpecs, options);
         } else {
           const depsFlag = options.noDeps ? 'False' : 'True';
-          const pyCode = [
-            'import micropip, json',
-            `await micropip.install(${JSON.stringify(micropipSpecs)}, deps=${depsFlag})`
-          ].join('\n');
-          await pyodide.runPythonAsync(pyCode);
+          await pyodide.runPythonAsync(
+            `import micropip\nawait micropip.install(${JSON.stringify(micropipSpecs)}, deps=${depsFlag})`
+          );
         }
       } catch (err: unknown) {
         return {
@@ -3293,12 +3217,9 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
       if (pyodide._mockMicropip) {
         return { ok: true, packages: pyodide._mockMicropip.list() };
       }
-      const pyCode = [
-        'import micropip, json',
-        '_pkgs = sorted(micropip.list().values(), key=lambda p: p.name.lower())',
-        'json.dumps([{"name": p.name, "version": str(p.version), "source": str(getattr(p, "source", ""))} for p in _pkgs])'
-      ].join('\n');
-      const raw = await pyodide.runPythonAsync(pyCode);
+      const raw = await pyodide.runPythonAsync(
+        `import micropip,json\njson.dumps([{"name":p.name,"version":str(p.version),"source":str(getattr(p,"source",""))} for p in sorted(micropip.list().values(),key=lambda p:p.name.lower())])`
+      );
       const parsed = JSON.parse(String(raw || '[]')) as PythonPackageInfo[];
       return { ok: true, packages: Array.isArray(parsed) ? parsed : [] };
     } catch (err: unknown) {
@@ -3314,16 +3235,11 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
       if (pyodide._mockMicropip) {
         rawFreeze = pyodide._mockMicropip.freeze();
       } else {
-        const pyCode = [
-          'import micropip, json',
-          'try:',
-          '    _out = micropip.freeze()',
-          'except Exception:',
-          '    _pkgs = {p.name.lower(): {"name": p.name, "version": str(p.version)} for p in micropip.list().values()}',
-          '    _out = json.dumps({"packages": _pkgs})',
-          '_out'
-        ].join('\n');
-        rawFreeze = String((await pyodide.runPythonAsync(pyCode)) || '{}');
+        rawFreeze = String(
+          (await pyodide.runPythonAsync(
+            `import micropip,json\ntry:_out=micropip.freeze()\nexcept Exception:_out=json.dumps({"packages":{p.name.lower():{"name":p.name,"version":str(p.version)} for p in micropip.list().values()}})\n_out`
+          )) || '{}'
+        );
       }
       const parsed = JSON.parse(rawFreeze) as {
         packages?: Record<string, { name?: string; version?: string }>;
@@ -3357,33 +3273,7 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
         }
         return { ok: true, info };
       }
-      const pyCode = [
-        'import micropip, json, re',
-        'import importlib.metadata as _im',
-        'def _norm(s): return re.sub(r"[-_.]+", "-", s.strip().lower())',
-        `_target = _norm(${JSON.stringify(trimmed)})`,
-        '_found = None',
-        'for _p in micropip.list().values():',
-        '    if _norm(_p.name) == _target:',
-        '        _found = _p',
-        '        break',
-        'if _found is None:',
-        '    _res = json.dumps(None)',
-        'else:',
-        '    _info = {"name": _found.name, "version": str(_found.version), "source": str(getattr(_found, "source", "")), "summary": "", "homePage": "", "author": "", "license": "", "location": "/lib/python3.12/site-packages", "requires": []}',
-        '    try:',
-        '        _dist = _im.distribution(_found.name)',
-        '        _meta = _dist.metadata',
-        '        _info["summary"] = _meta.get("Summary", "") or ""',
-        '        _info["homePage"] = _meta.get("Home-page", "") or ""',
-        '        _info["author"] = _meta.get("Author", "") or ""',
-        '        _info["license"] = _meta.get("License", "") or ""',
-        '        _info["requires"] = list(_dist.requires or [])',
-        '    except Exception:',
-        '        pass',
-        '    _res = json.dumps(_info)',
-        '_res'
-      ].join('\n');
+      const pyCode = `import micropip,json,re,importlib.metadata as _im\n_norm=lambda s:re.sub(r"[-_.]+","-",s.strip().lower())\n_t=_norm(${JSON.stringify(trimmed)})\n_f=next((p for p in micropip.list().values() if _norm(p.name)==_t),None)\nif _f is None:_res=json.dumps(None)\nelse:\n _i={"name":_f.name,"version":str(_f.version),"source":str(getattr(_f,"source","")),"summary":"","homePage":"","author":"","license":"","location":"/lib/python3.12/site-packages","requires":[]}\n try:\n  _d=_im.distribution(_f.name);_m=_d.metadata\n  for _k,_mk in(("summary","Summary"),("homePage","Home-page"),("author","Author"),("license","License")):_i[_k]=_m.get(_mk,"") or ""\n  _i["requires"]=list(_d.requires or [])\n except Exception:pass\n _res=json.dumps(_i)\n_res`;
       const raw = await pyodide.runPythonAsync(pyCode);
       const parsed = JSON.parse(String(raw || 'null')) as PythonPackageInfo | null;
       if (!parsed) {
@@ -3411,24 +3301,18 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
         const uninstalled = await pyodide._mockMicropip.uninstall(names);
         return { ok: true, uninstalled };
       }
-      const pyCode = [
-        'import micropip, json, re',
-        'def _norm(s): return re.sub(r"[-_.]+", "-", s.strip().lower())',
-        '_installed = {_norm(p.name): p.name for p in micropip.list().values()}',
-        `_targets = ${JSON.stringify(names)}`,
-        '_missing = [t for t in _targets if _norm(t) not in _installed]',
-        'if _missing:',
-        '    raise ValueError("Package(s) not installed: " + ", ".join(_missing))',
-        '_resolved = [_installed[_norm(t)] for t in _targets]',
-        'micropip.uninstall(_resolved)',
-        'json.dumps(_resolved)'
-      ].join('\n');
+      const pyCode = `import micropip,json,re\n_norm=lambda s:re.sub(r"[-_.]+","-",s.strip().lower())\n_ins={_norm(p.name):p.name for p in micropip.list().values()}\n_ts=${JSON.stringify(names)}\n_m=[t for t in _ts if _norm(t) not in _ins]\nif _m:raise ValueError("Package(s) not installed: "+", ".join(_m))\n_r=[_ins[_norm(t)] for t in _ts]\nmicropip.uninstall(_r)\njson.dumps(_r)`;
       const raw = await pyodide.runPythonAsync(pyCode);
       const uninstalled = JSON.parse(String(raw || '[]')) as string[];
       return { ok: true, uninstalled: Array.isArray(uninstalled) ? uninstalled : names };
     } catch (err: unknown) {
       return { ok: false, uninstalled: [], error: getPythonErrorMessage(err) };
     }
+  }
+
+  public async resetReplNamespace(): Promise<void> {
+    if (!this.isLoaded()) return;
+    await this.execute({ source: '', repl: true, resetRepl: true });
   }
 
   public async execute(req: PythonExecuteRequest): Promise<PythonCompileResult> {
@@ -3478,6 +3362,22 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
 
     const capturedFigures: PythonFigureItem[] = [];
     let jsFigureCapWarned = false;
+    let capturedVariables: PythonVariableItem[] | undefined = undefined;
+    let emittedVariables = false;
+
+    const recordCapturedVariables = (rawVars: unknown) => {
+      const normalized = normalizePythonVariables(rawVars);
+      if (!normalized) return;
+      capturedVariables = normalized;
+      emittedVariables = true;
+      if (typeof req.onVariables === 'function') {
+        try {
+          req.onVariables(normalized);
+        } catch (err) {
+          void err;
+        }
+      }
+    };
 
     const recordCapturedFigure = (
       rawB64OrBytes: unknown,
@@ -3539,7 +3439,10 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
         () => stdoutAcc,
         () => stderrAcc,
         capturedFigures,
-        recordCapturedFigure
+        recordCapturedFigure,
+        () => capturedVariables,
+        () => emittedVariables,
+        recordCapturedVariables
       );
     }
 
@@ -3617,6 +3520,7 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
 
     let peakMemoryBytes = 1024 * 1024; // 1 MB default estimate
     let exitCode = 0;
+    let replIncomplete = false;
     const execStartMs = Date.now();
 
     try {
@@ -3651,24 +3555,39 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
               recordCapturedFigure(b64, w, h, title);
             }
           );
+          pyodide.globals.set('__cl_emit_variables__', (rawVars: unknown) => {
+            recordCapturedVariables(rawVars);
+          });
         }
         const runnerWrapper = this._buildRunnerWrapper(
           codeToRun,
-          req.entry || '<exec>',
+          req.entry || (req.repl ? '<stdin>' : '<exec>'),
           targetCwd,
           normalizedFilters,
           Boolean(req.repl),
-          'none'
+          'none',
+          Boolean(req.resetRepl)
         );
         try {
           await pyodide.runPythonAsync(runnerWrapper);
         } finally {
-          if (hasGlobalsSet && pyodide.globals) {
+          const g = pyodide.globals;
+          if (g?.get) {
             try {
-              if (typeof pyodide.globals.delete === 'function') {
-                pyodide.globals.delete('__cl_emit_figure__');
-              } else if (typeof pyodide.globals.set === 'function') {
-                pyodide.globals.set('__cl_emit_figure__', null);
+              replIncomplete = Boolean(g.get('_cl_repl_incomplete'));
+              if (!emittedVariables) {
+                const rawVars = g.get('_cl_repl_variables_json');
+                if (typeof rawVars === 'string' && rawVars) recordCapturedVariables(rawVars);
+              }
+            } catch (err) {
+              void err;
+            }
+          }
+          if (hasGlobalsSet && g) {
+            try {
+              for (const k of ['__cl_emit_figure__', '__cl_emit_variables__']) {
+                if (typeof g.delete === 'function') g.delete(k);
+                else if (typeof g.set === 'function') g.set(k, null);
               }
             } catch (err) {
               void err;
@@ -3762,7 +3681,9 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
       durationMs,
       testResults,
       vfsChanges,
-      figures: capturedFigures.length > 0 ? capturedFigures : undefined
+      figures: capturedFigures.length > 0 ? capturedFigures : undefined,
+      ...(capturedVariables !== undefined ? { variables: capturedVariables } : {}),
+      ...(replIncomplete ? { replIncomplete: true } : {})
     };
   }
 
@@ -3781,7 +3702,10 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
       rawWidth?: unknown,
       rawHeight?: unknown,
       rawTitle?: unknown
-    ) => void
+    ) => void,
+    getCapturedVariables: () => PythonVariableItem[] | undefined,
+    hasEmittedVariables: () => boolean,
+    recordCapturedVariables: (rawVars: unknown) => void
   ): Promise<PythonCompileResult> {
     try {
       await this._ensureWorkerLoaded(req.signal);
@@ -3827,11 +3751,12 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
     const interactiveStdin = !req.stdin && typeof req.onRequestStdin === 'function';
     const runnerWrapper = this._buildRunnerWrapper(
       codeToRun,
-      req.entry || '<exec>',
+      req.entry || (req.repl ? '<stdin>' : '<exec>'),
       targetCwd,
       normalizedFilters,
       Boolean(req.repl),
-      interactiveStdin ? 'worker-bridge' : 'none'
+      interactiveStdin ? 'worker-bridge' : 'none',
+      Boolean(req.resetRepl)
     );
 
     const swEndpoint =
@@ -3855,6 +3780,7 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
       onStdout: handleOut,
       onStderr: handleErr,
       onFigure: recordCapturedFigure,
+      onVariables: recordCapturedVariables,
       onRequestStdin: req.onRequestStdin,
       signal: req.signal,
       lastStdoutSeq: 0,
@@ -3937,6 +3863,10 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
     }
 
     const exitCode = activeExec.interrupted ? 130 : execResult.exitCode;
+    if (!hasEmittedVariables() && execResult.variables !== undefined) {
+      recordCapturedVariables(execResult.variables);
+    }
+    const finalVariables = getCapturedVariables();
     const vfsChanges =
       vfs && !activeExec.interrupted && execResult.vfsChanges
         ? this._applyWorkerVfsChanges(vfs, execResult.vfsChanges)
@@ -3951,7 +3881,9 @@ if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
       durationMs: performance.now() - start,
       testResults,
       vfsChanges,
-      figures: capturedFigures
+      figures: capturedFigures,
+      ...(finalVariables !== undefined ? { variables: finalVariables } : {}),
+      ...(execResult.replIncomplete ? { replIncomplete: true } : {})
     };
   }
 }

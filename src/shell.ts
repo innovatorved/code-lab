@@ -11210,16 +11210,27 @@ const COREUTILS = {
         ? ctx.shell.options.onPythonFigure
         : undefined);
 
+    const onVariables =
+      (typeof ctx.onVariables === 'function' ? ctx.onVariables : null) ||
+      (typeof ctx.shell?.options?.onPythonVariables === 'function'
+        ? ctx.shell.options.onPythonVariables
+        : undefined);
+
     const onPythonRunStart =
       (typeof ctx.onPythonRunStart === 'function' ? ctx.onPythonRunStart : null) ||
       (typeof ctx.shell?.options?.onPythonRunStart === 'function'
         ? ctx.shell.options.onPythonRunStart
         : undefined);
 
-    const runPy = async (extraReq: Record<string, unknown>, resetPlots: boolean) => {
+    const runPy = async (
+      compiler: (req: Record<string, unknown>) => Promise<any>,
+      extraReq: Record<string, unknown>,
+      resetPlots: boolean
+    ) => {
       const figs: unknown[] = [];
+      let varsEmitted = false;
       if (resetPlots && onPythonRunStart) onPythonRunStart();
-      const res = await pyCompiler({
+      const res = await compiler({
         env: ctx.env,
         cwd: ctx.cwd,
         vfs: ctx.vfs,
@@ -11228,6 +11239,10 @@ const COREUTILS = {
         onFigure: (fig: unknown) => {
           figs.push(fig);
           if (onFigure) onFigure(fig);
+        },
+        onVariables: (vars: unknown) => {
+          varsEmitted = true;
+          if (onVariables) onVariables(vars);
         }
       });
       if (!figs.length && Array.isArray(res?.figures)) {
@@ -11235,6 +11250,9 @@ const COREUTILS = {
           figs.push(fig);
           if (onFigure) onFigure(fig);
         }
+      }
+      if (!varsEmitted && Array.isArray(res?.variables) && onVariables) {
+        onVariables(res.variables);
       }
       return { res, figs };
     };
@@ -11256,6 +11274,7 @@ const COREUTILS = {
         let outText = '';
         let errText = '';
         const { res, figs } = await runPy(
+          pyCompiler,
           {
             source: ctx.stdin,
             stdin: '',
@@ -11282,29 +11301,95 @@ const COREUTILS = {
       let fullOut = banner;
       let fullErr = '';
       if (ctx.onStdout) ctx.onStdout(banner);
-      while (!(ctx.signal && ctx.signal.aborted)) {
-        const line = await onRequestStdin('>>> ');
-        if (line === null || line === undefined) break;
-        const trimmed = String(line).trim();
-        if (trimmed === 'exit()' || trimmed === 'quit()') break;
-        if (!trimmed) continue;
-        await runPy(
-          {
-            source: String(line),
-            repl: true,
-            stdin: '',
-            onRequestStdin,
-            onStdout: (t: string) => {
-              fullOut += t;
-              if (ctx.onStdout) ctx.onStdout(t);
-            },
-            onStderr: (t: string) => {
-              fullErr += t;
-              if (ctx.onStderr) ctx.onStderr(t);
+      const buffer: string[] = [];
+      try {
+        while (!(ctx.signal && ctx.signal.aborted)) {
+          const prompt = buffer.length > 0 ? '... ' : '>>> ';
+          let line: unknown;
+          try {
+            line = await onRequestStdin(prompt);
+          } catch (stdinErr) {
+            const msg = stdinErr instanceof Error ? stdinErr.message : String(stdinErr || '');
+            const name = stdinErr instanceof Error ? stdinErr.name : '';
+            if (/KeyboardInterrupt/i.test(name) || /KeyboardInterrupt/i.test(msg)) {
+              buffer.length = 0;
+              fullErr += 'KeyboardInterrupt\n';
+              if (ctx.onStderr) ctx.onStderr('KeyboardInterrupt\n');
+              continue;
             }
-          },
-          false
-        );
+            if (ctx.signal && ctx.signal.aborted) {
+              buffer.length = 0;
+              break;
+            }
+            throw stdinErr;
+          }
+          if (line === null || line === undefined) {
+            buffer.length = 0;
+            break;
+          }
+          const rawLine = String(line);
+          const trimmed = rawLine.trim();
+          if (buffer.length === 0) {
+            if (trimmed === 'exit()' || trimmed === 'quit()') break;
+            if (!trimmed) continue;
+            buffer.push(rawLine);
+          } else {
+            buffer.push(trimmed === '' ? '' : rawLine);
+          }
+          const source = buffer.join('\n');
+          try {
+            const { res } = await runPy(
+              pyCompiler,
+              {
+                source,
+                repl: true,
+                stdin: '',
+                onRequestStdin,
+                onStdout: (t: string) => {
+                  fullOut += t;
+                  if (ctx.onStdout) ctx.onStdout(t);
+                },
+                onStderr: (t: string) => {
+                  fullErr += t;
+                  if (ctx.onStderr) ctx.onStderr(t);
+                }
+              },
+              false
+            );
+            if (!res || !res.replIncomplete) {
+              buffer.length = 0;
+            }
+          } catch (execErr) {
+            buffer.length = 0;
+            const errMsg = execErr instanceof Error ? execErr.message : String(execErr || '');
+            if (errMsg) {
+              const lineOut = errMsg.endsWith('\n') ? errMsg : `${errMsg}\n`;
+              fullErr += lineOut;
+              if (ctx.onStderr) ctx.onStderr(lineOut);
+            }
+          }
+        }
+      } finally {
+        buffer.length = 0;
+        try {
+          const { res } = await runPy(
+            pyCompiler,
+            {
+              source: '',
+              repl: true,
+              resetRepl: true,
+              stdin: '',
+              signal: undefined
+            },
+            false
+          );
+          if ((!res || !Array.isArray(res.variables)) && onVariables) {
+            onVariables([]);
+          }
+        } catch (_resetErr) {
+          void _resetErr;
+          if (onVariables) onVariables([]);
+        }
       }
       return { code: 0, stdout: fullOut, stderr: fullErr, alreadyStreamed: true };
     }
@@ -11331,6 +11416,7 @@ const COREUTILS = {
     let outText = '';
     let errText = '';
     const { res, figs } = await runPy(
+      pyCompiler,
       {
         entry: entryFile,
         source: codeToRun,

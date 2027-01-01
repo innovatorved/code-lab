@@ -7579,6 +7579,128 @@ dialog.cl-settings-dialog {
   font-size: 10.5px;
 }
 
+/* Python REPL Variables drawer panel */
+.cl-variables-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  gap: 8px;
+  padding: 8px 10px;
+  box-sizing: border-box;
+}
+.cl-variables-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--cl-border, #262626);
+  border-radius: 6px;
+  background: var(--cl-bg-panel, #161618);
+}
+.cl-variables-toolbar__left,
+.cl-variables-toolbar__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.cl-variables-filter {
+  min-width: 180px;
+  max-width: 280px;
+  padding: 4px 8px;
+  font-size: 12px;
+  border: 1px solid var(--cl-border, #262626);
+  border-radius: 4px;
+  background: var(--cl-bg-elevated, #0f0f10);
+  color: var(--cl-fg, #f5f5f5);
+}
+.cl-variables-count {
+  font-size: 11.5px;
+  color: var(--cl-fg-muted, #8e8e93);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cl-variables-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+}
+.cl-variables-empty {
+  color: var(--cl-fg-muted, #8e8e93);
+  padding: 16px;
+  font-size: 12.5px;
+}
+.cl-variables-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--cl-border, #262626);
+  border-radius: 6px;
+  background: var(--cl-bg-elevated, #0f0f10);
+}
+.cl-variables-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font: 12px/1.45 var(--cl-font-mono, ui-monospace, monospace);
+  text-align: left;
+}
+.cl-variables-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.cl-variables-table thead th {
+  padding: 6px 10px;
+  background: var(--cl-bg-panel, #161618);
+  color: var(--cl-fg-muted, #8e8e93);
+  font-family: var(--cl-font-sans, system-ui, sans-serif);
+  font-weight: 600;
+  font-size: 11px;
+  border-bottom: 1px solid var(--cl-border, #262626);
+  white-space: nowrap;
+}
+.cl-variables-table tbody td {
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--cl-border-subtle, var(--cl-border, #1f1f22));
+  color: var(--cl-fg, #f5f5f5);
+  vertical-align: top;
+}
+.cl-variables-table tbody tr:last-child td {
+  border-bottom: none;
+}
+.cl-variables-name {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.cl-variables-type-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  background: var(--cl-bg-panel, #161618);
+  border: 1px solid var(--cl-border, #262626);
+  color: var(--cl-fg-muted, #a1a1aa);
+}
+.cl-variables-shape {
+  white-space: nowrap;
+  color: var(--cl-fg-muted, #a1a1aa);
+}
+.cl-variables-value {
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cl-variables-muted {
+  color: var(--cl-fg-muted, #8e8e93);
+}
+
 :where(.codelab, .codelab-workbench, dialog.codelab-dialog)
   :where(button, a[href], input, select, textarea, [role='menuitem'], [tabindex]):focus-visible {
   outline: 2px solid var(--cl-focus-ring);
