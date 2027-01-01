@@ -12,33 +12,11 @@ import type {
   SqlTableSchema
 } from './types';
 
-const NON_ALIAS_KEYWORDS = new Set([
-  'WHERE',
-  'JOIN',
-  'INNER',
-  'LEFT',
-  'RIGHT',
-  'FULL',
-  'CROSS',
-  'NATURAL',
-  'LATERAL',
-  'ON',
-  'USING',
-  'GROUP',
-  'ORDER',
-  'HAVING',
-  'LIMIT',
-  'OFFSET',
-  'UNION',
-  'INTERSECT',
-  'EXCEPT',
-  'SET',
-  'VALUES',
-  'RETURNING',
-  'WINDOW',
-  'FETCH',
-  'FOR'
-]);
+const NON_ALIAS_KEYWORDS = new Set(
+  'WHERE JOIN INNER LEFT RIGHT FULL CROSS NATURAL LATERAL ON USING GROUP ORDER HAVING LIMIT OFFSET UNION INTERSECT EXCEPT SET VALUES RETURNING WINDOW FETCH FOR'.split(
+    ' '
+  )
+);
 
 const TABLE_CLAUSES = new Set(['FROM', 'JOIN', 'UPDATE', 'INTO', 'TABLE']);
 

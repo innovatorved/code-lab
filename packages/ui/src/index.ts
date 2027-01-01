@@ -79,3 +79,25 @@ export {
   syncTablistAria,
   TablistController
 } from './tablist-controller';
+
+export {
+  MAX_SQL_IMPORT_BYTES,
+  DEFAULT_SQL_IMPORT_BATCH_SIZE,
+  type SqlImportFormat,
+  type SqlCsvDelimiter,
+  type SqlParsedImportData,
+  type SqlInferredColumn,
+  type SqlImportColumnMapping,
+  type SqlImportBatchChunk,
+  type SqlImportExecutionPlan,
+  type SqlImportExecutionResult,
+  type SqlImportWizardOptions,
+  detectCsvDelimiter,
+  parseCsvData,
+  parseJsonData,
+  inferSqlColumnTypes,
+  buildCreateTableSql,
+  coerceImportValue,
+  buildImportInsertBatches,
+  SqlImportWizardController
+} from './sql-import-wizard';

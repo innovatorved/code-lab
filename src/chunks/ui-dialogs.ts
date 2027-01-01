@@ -39,6 +39,31 @@ export type {
   KeybindingsEditorOptions
 } from '../../packages/ui/src/keybindings-editor';
 
+import {
+  MAX_SQL_IMPORT_BYTES,
+  DEFAULT_SQL_IMPORT_BATCH_SIZE,
+  detectCsvDelimiter,
+  parseCsvData,
+  parseJsonData,
+  inferSqlColumnTypes,
+  buildCreateTableSql,
+  coerceImportValue,
+  buildImportInsertBatches,
+  SqlImportWizardController
+} from '../../packages/ui/src/sql-import-wizard';
+
+export type {
+  SqlImportFormat,
+  SqlCsvDelimiter,
+  SqlParsedImportData,
+  SqlInferredColumn,
+  SqlImportColumnMapping,
+  SqlImportBatchChunk,
+  SqlImportExecutionPlan,
+  SqlImportExecutionResult,
+  SqlImportWizardOptions
+} from '../../packages/ui/src/sql-import-wizard';
+
 export {
   SETTINGS_COMPONENT_CSS,
   SettingsDialogController,
@@ -53,7 +78,17 @@ export {
   applyKeybindingRebind,
   applyKeybindingUnbind,
   applyKeybindingReset,
-  KeybindingsEditorController
+  KeybindingsEditorController,
+  MAX_SQL_IMPORT_BYTES,
+  DEFAULT_SQL_IMPORT_BATCH_SIZE,
+  detectCsvDelimiter,
+  parseCsvData,
+  parseJsonData,
+  inferSqlColumnTypes,
+  buildCreateTableSql,
+  coerceImportValue,
+  buildImportInsertBatches,
+  SqlImportWizardController
 };
 
 export default {
@@ -70,5 +105,15 @@ export default {
   applyKeybindingRebind,
   applyKeybindingUnbind,
   applyKeybindingReset,
-  KeybindingsEditorController
+  KeybindingsEditorController,
+  MAX_SQL_IMPORT_BYTES,
+  DEFAULT_SQL_IMPORT_BATCH_SIZE,
+  detectCsvDelimiter,
+  parseCsvData,
+  parseJsonData,
+  inferSqlColumnTypes,
+  buildCreateTableSql,
+  coerceImportValue,
+  buildImportInsertBatches,
+  SqlImportWizardController
 };

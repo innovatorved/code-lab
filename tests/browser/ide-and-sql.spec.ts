@@ -656,4 +656,107 @@ test.describe('Cloud IDE deferred boot and on-demand SQL styles', () => {
 
     expect(pageErrors).toEqual([]);
   });
+
+  test('SQL Table Editor commits inline edits/inserts and Import Wizard handles rollback and new table creation', async ({
+    page
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.goto('/tests/browser/fixtures/');
+    await page.evaluate(() => {
+      localStorage.removeItem('codelab_v1_sql-table-editor-e2e');
+      (window as any).__codelabTest.unmount();
+      (window as any).__codelabTest.mount({
+        id: 'sql-table-editor-e2e',
+        lang: 'sql',
+        sqlDialect: 'sqlite',
+        persistState: false,
+        files: {
+          'schema.sql': `
+            CREATE TABLE customers (
+              id INTEGER PRIMARY KEY,
+              name TEXT NOT NULL,
+              tier TEXT
+            );
+          `,
+          'seed.sql': `
+            INSERT INTO customers (id, name, tier) VALUES (1, 'Ada Lovelace', 'pro'), (2, 'Grace Hopper', 'enterprise');
+          `,
+          'query.sql': 'SELECT * FROM customers ORDER BY id;'
+        }
+      });
+    });
+
+    // Open Schema Explorer and launch Table Editor for customers
+    await page.locator('#cl-activity-sql-schema').click();
+    await expect(page.locator('#cl-sql-schema-tree')).toContainText('customers');
+    await page.locator('#cl-sql-schema-tree [data-cl-sql-edit-table="customers"]').click();
+    await expect(page.locator('[data-te-action="insert-row"]')).toBeVisible();
+    await expect(page.locator('[data-te-cell="e:0:name"]')).toContainText('Ada Lovelace');
+
+    // Double-click cell to edit inline and commit with Enter
+    await page.locator('[data-te-cell="e:0:name"]').dblclick();
+    const cellInput = page.locator('[data-te-input="1"]');
+    await expect(cellInput).toBeVisible();
+    await cellInput.fill('Ada Byron');
+    await cellInput.press('Enter');
+    await expect(page.locator('[data-te-cell="e:0:name"]')).toContainText('Ada Byron');
+    await expect(page.locator('[data-te-cell="e:0:name"]')).toHaveClass(/cl-sql-cell-dirty/);
+
+    // Insert a new row and fill its cells
+    await page.locator('[data-te-action="insert-row"]').click();
+    await page.locator('[data-te-cell="n:1:id"]').dblclick();
+    await page.locator('[data-te-input="1"]').fill('3');
+    await page.locator('[data-te-input="1"]').press('Enter');
+    await page.locator('[data-te-cell="n:1:name"]').dblclick();
+    await page.locator('[data-te-input="1"]').fill('Alan Turing');
+    await page.locator('[data-te-input="1"]').press('Enter');
+    await page.locator('[data-te-cell="n:1:tier"]').dblclick();
+    await page.locator('[data-te-input="1"]').fill('pro');
+    await page.locator('[data-te-input="1"]').press('Enter');
+
+    // Save Changes and confirm Schema Explorer row count refreshes to 3
+    await page.locator('[data-te-action="save-changes"]').click();
+    await expect(page.locator('[data-te-action="save-changes"]')).toBeDisabled();
+    await expect(page.locator('#cl-sql-schema-tree')).toContainText('3');
+
+    // Open CSV/JSON Import Wizard from Schema Explorer header
+    await page.locator('#cl-sidebar-sql-schema [data-cl-action="sql-import-data"]').click();
+    await expect(page.locator('.cl-sql-import-dialog')).toBeVisible();
+
+    // Test atomic rollback on duplicate PK at row 2 when importing into existing customers table
+    await page
+      .locator('#cl-sql-imp-paste')
+      .fill('id,name,tier\n4,Katherine Johnson,pro\n1,Duplicate,free');
+    await page.locator('#cl-sql-imp-mode').selectOption('existing');
+    await page.locator('#cl-sql-imp-table').selectOption('customers');
+    await page.locator('[data-imp-action="import"]').click();
+    await expect(page.locator('.cl-sql-import-alert')).toContainText('Row 2');
+
+    // Switch to Create New Table mode and import valid CSV
+    await page.locator('#cl-sql-imp-paste').fill('sku,label,price\nA1,Widget,15\nB2,Gadget,25');
+    await page.locator('#cl-sql-imp-mode').selectOption('new');
+    await page.locator('#cl-sql-imp-new-table').fill('suppliers');
+    await page.locator('[data-imp-action="import"]').click();
+    await expect(page.locator('.cl-sql-import-dialog')).toBeHidden();
+
+    // Verify new table appears in Schema Explorer immediately
+    await expect(page.locator('#cl-sql-schema-tree')).toContainText('suppliers');
+
+    // Run a regular SELECT query to confirm Table Editor mode exits cleanly and Export remains intact
+    await page.evaluate(() =>
+      (window as any).__codelabTest.ide.runSql('run', {
+        sql: 'SELECT id, name FROM customers ORDER BY id;',
+        selectedSql: '',
+        effectiveSql: 'SELECT id, name FROM customers ORDER BY id;'
+      })
+    );
+    await expect(page.locator('[data-te-action="insert-row"]')).toHaveCount(0);
+    await expect(page.locator('.cl-sql-results-table')).toContainText('Ada Byron');
+    await expect(page.locator('.cl-sql-results-table')).toContainText('Alan Turing');
+    await expect(page.locator('.cl-sql-export-trigger')).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
+  });
 });

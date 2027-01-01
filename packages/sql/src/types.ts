@@ -129,6 +129,11 @@ export interface SqlRunnerStepInfo {
   readonly title?: string;
 }
 
+export interface SqlParameterizedStatement {
+  readonly sql: string;
+  readonly params: readonly unknown[];
+}
+
 export interface SqlRunnerRequest {
   readonly sql: string;
   readonly selectedSql: string;
@@ -136,6 +141,8 @@ export interface SqlRunnerRequest {
   readonly dialect: SqlDialect;
   readonly step?: SqlRunnerStepInfo | null;
   readonly mode: 'run' | 'verify' | 'explain';
+  readonly params?: readonly unknown[];
+  readonly batch?: readonly SqlParameterizedStatement[];
 }
 
 export interface SqlRunnerVerification {
@@ -193,8 +200,56 @@ export interface SqlMarkdownSerializeOptions {
   readonly nullDisplay?: string;
 }
 
+export interface SqlTableRowKey {
+  readonly mode: 'pk' | 'unique' | 'rowid' | 'readonly';
+  readonly columns: readonly string[];
+  readonly editable: boolean;
+  readonly reason?: string;
+}
+
+export interface SqlTableSortState {
+  readonly column: string;
+  readonly direction: 'asc' | 'desc';
+}
+
+export interface SqlTableQueryState {
+  readonly page: number;
+  readonly pageSize: number;
+  readonly sort: SqlTableSortState | null;
+  readonly filters: Readonly<Record<string, string>>;
+}
+
+export interface SqlDmlBatch {
+  readonly tableName: string;
+  readonly dialect: SqlDialect;
+  readonly statements: readonly SqlParameterizedStatement[];
+  readonly summary: {
+    readonly inserts: number;
+    readonly updates: number;
+    readonly deletes: number;
+  };
+}
+
+export interface SqlTableEditorConfig {
+  readonly table: SqlTableSchema;
+  readonly dialect: SqlDialect;
+  readonly rowKey?: SqlTableRowKey;
+  readonly page?: number;
+  readonly pageSize?: number;
+  readonly totalRows?: number;
+  readonly sort?: SqlTableSortState | null;
+  readonly filters?: Readonly<Record<string, string>>;
+  readonly onQuery?: (state: SqlTableQueryState) => void | Promise<void>;
+  readonly onCommit?: (
+    batch: SqlDmlBatch
+  ) => Promise<{ ok: boolean; error?: string; affectedRows?: number }>;
+  readonly onImport?: (tableName: string) => void;
+  readonly onExit?: () => void;
+}
+
 export interface SqlResultsViewerOptions {
   readonly result?: SqlRunnerResult | null;
+  readonly tableEditor?: SqlTableEditorConfig | null;
   readonly emptyMessage?: string;
   readonly filenamePrefix?: string;
   readonly idPrefix?: string;
@@ -216,6 +271,7 @@ export interface SqlResultsViewerOptions {
 
 export interface SqlResultsViewerInstance {
   setResult(result: SqlRunnerResult | null): void;
+  setTableEditor(config: SqlTableEditorConfig | null): void;
   getActiveIndex(): number;
   setActiveIndex(index: number): void;
   getActiveResultSet(): SqlNormalizedResultSet | null;

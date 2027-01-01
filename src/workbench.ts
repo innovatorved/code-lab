@@ -9813,6 +9813,7 @@ class CodeLabWorkbench {
                 <div class="codelab-explorer__header">
                   <span>Schema Explorer</span>
                   <div class="codelab-explorer__actions">
+                    <button type="button" class="codelab-explorer__btn" data-cl-action="sql-import-data" title="Import CSV or JSON Data" aria-label="Import Data">${CL_ICONS.upload || '&#8679;'}</button>
                     <button type="button" class="codelab-explorer__btn" data-cl-action="sql-schema-refresh" title="Refresh Schema" aria-label="Refresh Schema">${CL_ICONS.refresh}</button>
                     <button type="button" class="codelab-explorer__btn" data-cl-action="sql-schema-toggle-collapse" title="Collapse or Expand All Tables" aria-label="Collapse or Expand All Tables">${CL_ICONS.collapseAll}</button>
                     <button type="button" class="codelab-explorer__btn codelab-mobile-drawer-close" data-cl-action="close-mobile-drawer" title="Close Side Bar" aria-label="Close Side Bar">${CL_ICONS.close}</button>
@@ -14974,12 +14975,13 @@ class CodeLabWorkbench {
     if (this.drawerTab === 'sql-results') {
       const runQueryShortcut = this.formatCommandShortcut('codeLab.runCode');
       const sqlPack = getSqlPack();
-      if (sqlPack && typeof sqlPack.renderSqlResultsDrawerHtml === 'function') {
-        if (typeof sqlPack.ensureSqlStylesInjected === 'function') {
+      const renderDrawer = CodeLabWorkbenchComponents?.renderSqlResultsDrawerHtml;
+      if (typeof renderDrawer === 'function') {
+        if (sqlPack && typeof sqlPack.ensureSqlStylesInjected === 'function') {
           sqlPack.ensureSqlStylesInjected();
         }
         const subView = this._sqlDrawerSubView === 'history' ? 'history' : 'results';
-        bodyEl.innerHTML = sqlPack.renderSqlResultsDrawerHtml({
+        bodyEl.innerHTML = renderDrawer({
           instanceId: this.instanceId,
           dialect: this.sqlDialect,
           subView,
@@ -14992,7 +14994,11 @@ class CodeLabWorkbench {
           historyStatusFilter: this._sqlHistoryStatusFilter || 'all',
           runQueryShortcut: runQueryShortcut || ''
         });
-        if (subView === 'results' && typeof sqlPack.createSqlResultsViewer === 'function') {
+        if (
+          subView === 'results' &&
+          sqlPack &&
+          typeof sqlPack.createSqlResultsViewer === 'function'
+        ) {
           const inspectedSnap =
             this._inspectedSqlHistoryId && this._sqlResultSnapshots
               ? this._sqlResultSnapshots.get(this._inspectedSqlHistoryId) || null
@@ -15008,9 +15014,31 @@ class CodeLabWorkbench {
             const hostEl = document.createElement('div');
             if (hostEl.style) hostEl.style.padding = '10px';
             contentEl.appendChild(hostEl);
+            const teState = !inspectedSnap ? this._sqlTableEditorState : null;
             this._sqlResultsViewer = sqlPack.createSqlResultsViewer(hostEl, {
               result: activeRes,
               idPrefix: this.instanceId,
+              tableEditor: teState
+                ? {
+                    table: teState.table,
+                    dialect: teState.dialect,
+                    rowKey: teState.rowKey,
+                    totalRows: teState.totalRows,
+                    page: teState.query.page,
+                    pageSize: teState.query.pageSize,
+                    sort: teState.query.sort,
+                    filters: teState.query.filters,
+                    onQuery: (nextQuery) => this._querySqlTableEditor(nextQuery),
+                    onCommit: (batch) => this._commitSqlTableEditorBatch(batch),
+                    onImport: (tblName) => {
+                      void this.openSqlImportWizard(tblName);
+                    },
+                    onExit: () => {
+                      this._sqlTableEditorState = null;
+                      this._renderDrawerBody();
+                    }
+                  }
+                : null,
               onNotify: (msg, level) => {
                 this._showToast(msg, level === 'error' ? 'error' : 'info');
               }
@@ -24659,10 +24687,12 @@ class CodeLabWorkbench {
       }
 
       const sqlEl = e.target.closest(
-        '[data-cl-sql-subview],[data-cl-sql-history-status],[data-cl-sql-history-select],[data-cl-sql-preview-table],[data-cl-sql-insert],[data-cl-sql-toggle-table]'
+        '[data-cl-sql-subview],[data-cl-sql-history-status],[data-cl-sql-history-select],[data-cl-sql-edit-table],[data-cl-sql-import-table],[data-cl-sql-preview-table],[data-cl-sql-insert],[data-cl-sql-toggle-table]'
       );
       if (sqlEl) {
-        getSqlPack()?.dispatchSqlStudioClick?.(this, sqlEl, () => e.stopPropagation());
+        CodeLabWorkbenchComponents?.dispatchSqlStudioClick?.(this, sqlEl, () =>
+          e.stopPropagation()
+        );
         return;
       }
 
@@ -25102,7 +25132,7 @@ class CodeLabWorkbench {
         } else if (action === 'collapse-all-folders') {
           this.collapseAllFolders();
         } else if (action && action.startsWith('sql-')) {
-          getSqlPack()?.dispatchSqlStudioAction?.(
+          CodeLabWorkbenchComponents?.dispatchSqlStudioAction?.(
             this,
             action,
             actionBtn.dataset.clSqlHistoryId || this._selectedSqlHistoryId || null
@@ -34595,10 +34625,54 @@ class CodeLabWorkbench {
       }));
   }
 
+  _getSqlSessionDb(forceReset = false) {
+    if (!root.CodeLabRuntime?.createSqliteDatabase) return null;
+    const files = this.files || {};
+    const schemaSql = String(files['schema.sql'] || '');
+    const seedSql = String(files['seed.sql'] || '');
+    const fingerprint = `${schemaSql}\0${seedSql}`;
+    if (!forceReset && this._sqlSessionDb && this._sqlSessionFingerprint === fingerprint) {
+      return this._sqlSessionDb;
+    }
+    const vfs = this.shell ? this.shell.vfs : null;
+    const SqliteDb = root.CodeLabRuntime.createSqliteDatabase(vfs, () => this.cwd || '/workspace');
+    const dbPath = vfs ? '.codelab/sql-studio.db' : ':memory:';
+    const fingerprintChanged =
+      Boolean(this._sqlSessionFingerprint) && this._sqlSessionFingerprint !== fingerprint;
+    const db = new SqliteDb(dbPath);
+    if (forceReset || fingerprintChanged) {
+      db.tables?.clear?.();
+      db.indexes?.clear?.();
+    }
+    if (db.tables && db.tables.size === 0) {
+      if (schemaSql.trim()) {
+        try {
+          db.exec(schemaSql);
+        } catch (_err) {
+          void _err;
+        }
+      }
+      if (seedSql.trim()) {
+        try {
+          db.exec(seedSql);
+        } catch (_err) {
+          void _err;
+        }
+      }
+    }
+    this._sqlSessionDb = db;
+    this._sqlSessionFingerprint = fingerprint;
+    return db;
+  }
+
   _introspectWorkspaceSqlSchema() {
     const p = getSqlPack();
     if (!p?.introspectSqliteSchema || !root.CodeLabRuntime?.createSqliteDatabase) return null;
     try {
+      const sessionDb = this._getSqlSessionDb();
+      if (sessionDb && sessionDb.tables && sessionDb.tables.size > 0) {
+        return p.introspectSqliteSchema(null, this.files || {}, this.sqlDialect, sessionDb);
+      }
       const SqliteDb = root.CodeLabRuntime.createSqliteDatabase(
         this.shell ? this.shell.vfs : null,
         () => this.cwd || '/workspace'
@@ -34606,6 +34680,312 @@ class CodeLabWorkbench {
       return p.introspectSqliteSchema(SqliteDb, this.files || {}, this.sqlDialect);
     } catch (_err) {
       return null;
+    }
+  }
+
+  async openSqlTableEditor(tableName) {
+    const sqlPack = getSqlPack() || (await ensureSqlPack());
+    if (!sqlPack?.resolveTableRowKey || !sqlPack?.buildTableSelectQuery) return null;
+    let schema = this._getEffectiveSqlSchema();
+    let table = schema?.tables?.find((t) => t.name === tableName) || null;
+    if (!table) {
+      schema = this._refreshIntrospectedSqlSchema();
+      table = schema?.tables?.find((t) => t.name === tableName) || null;
+    }
+    if (!table) {
+      this._showToast(`Table "${tableName}" not found in active schema.`, 'error');
+      return null;
+    }
+    const dialect = this.sqlDialect === 'sqlite' ? 'sqlite' : 'postgres';
+    const rowKey = sqlPack.resolveTableRowKey(table, dialect);
+    const query = { page: 1, pageSize: 50, sort: null, filters: {} };
+    this._sqlTableEditorState = {
+      tableName: table.name,
+      table,
+      dialect,
+      rowKey,
+      query,
+      totalRows: typeof table.rowCount === 'number' ? table.rowCount : 0
+    };
+    this._inspectedSqlHistoryId = null;
+    this._sqlDrawerSubView = 'results';
+    this.drawerTab = 'sql-results';
+    this.setPanelVisible(true);
+    this._refreshDrawerTabs();
+    return this._querySqlTableEditor(query);
+  }
+
+  async _querySqlTableEditor(nextQuery) {
+    const st = this._sqlTableEditorState;
+    if (!st) return null;
+    const sqlPack = getSqlPack() || (await ensureSqlPack());
+    if (!sqlPack?.buildTableSelectQuery) return null;
+    const q = {
+      page: Math.max(1, Number(nextQuery?.page || 1)),
+      pageSize: Math.max(1, Math.min(500, Number(nextQuery?.pageSize || 50))),
+      sort: nextQuery?.sort ?? null,
+      filters: nextQuery?.filters ? { ...nextQuery.filters } : {}
+    };
+    st.query = q;
+    const { select, count } = sqlPack.buildTableSelectQuery(st.table, st.dialect, q, st.rowKey);
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    try {
+      let columns = [];
+      let rows = [];
+      let totalRows = st.totalRows;
+      if (typeof this.sqlRunner === 'function') {
+        const selRes = await this.sqlRunner({
+          sql: select.sql,
+          selectedSql: '',
+          effectiveSql: select.sql,
+          params: select.params,
+          dialect: st.dialect,
+          mode: 'run'
+        });
+        if (selRes?.error) {
+          throw new Error(String(selRes.error));
+        }
+        const norm = sqlPack.normalizeSqlResultSet
+          ? sqlPack.normalizeSqlResultSet(selRes)
+          : { columns: selRes?.columns || [], rows: selRes?.rows || [] };
+        columns = norm.columns.length ? norm.columns : st.table.columns.map((c) => c.name);
+        rows = norm.rows;
+        try {
+          const cntRes = await this.sqlRunner({
+            sql: count.sql,
+            selectedSql: '',
+            effectiveSql: count.sql,
+            params: count.params,
+            dialect: st.dialect,
+            mode: 'run'
+          });
+          const cntNorm = sqlPack.normalizeSqlResultSet
+            ? sqlPack.normalizeSqlResultSet(cntRes)
+            : null;
+          const rawTotal = cntNorm?.rows?.[0]?.[0];
+          if (typeof rawTotal === 'number' && Number.isFinite(rawTotal)) totalRows = rawTotal;
+          else if (typeof rawTotal === 'string' && /^\d+$/.test(rawTotal))
+            totalRows = Number(rawTotal);
+          else totalRows = rows.length;
+        } catch (_err) {
+          totalRows = rows.length;
+        }
+      } else {
+        const db = this._getSqlSessionDb();
+        if (!db) throw new Error('Built-in SQLite engine is unavailable.');
+        const rawRows = db.query(select.sql).all(...select.params);
+        const cntRow = db.query(count.sql).get(...count.params);
+        totalRows = typeof cntRow?.total === 'number' ? cntRow.total : rawRows.length;
+        const baseCols = st.table.columns.map((c) => c.name);
+        columns = st.rowKey.mode === 'rowid' ? ['rowid', ...baseCols] : baseCols;
+        if (!columns.length && rawRows.length) columns = Object.keys(rawRows[0]);
+        rows = rawRows.map((r) => columns.map((c) => (Object.hasOwn(r, c) ? r[c] : null)));
+      }
+      const execMs = Math.max(
+        0,
+        Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0)
+      );
+      st.totalRows = totalRows;
+      this.lastSqlResult = {
+        columns,
+        rows,
+        rowCount: rows.length,
+        execMs,
+        durationMs: execMs,
+        error: null
+      };
+      this._renderDrawerBody();
+      return this.lastSqlResult;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.lastSqlResult = {
+        columns: [],
+        rows: [],
+        rowCount: 0,
+        execMs: 0,
+        durationMs: 0,
+        error: msg
+      };
+      this._renderDrawerBody();
+      return this.lastSqlResult;
+    }
+  }
+
+  async _commitSqlTableEditorBatch(batch) {
+    if (!batch || !Array.isArray(batch.statements) || batch.statements.length === 0) {
+      return { ok: true };
+    }
+    try {
+      if (typeof this.sqlRunner === 'function') {
+        const res = await this.sqlRunner({
+          sql: batch.statements.map((s) => s.sql).join(';\n'),
+          selectedSql: '',
+          effectiveSql: batch.statements.map((s) => s.sql).join(';\n'),
+          dialect: batch.dialect || this.sqlDialect,
+          mode: 'run',
+          batch: batch.statements
+        });
+        if (res && res.error) {
+          return { ok: false, error: String(res.error) };
+        }
+        if (this._sqlSchemaExplicit && this.sqlSchema && Array.isArray(this.sqlSchema.tables)) {
+          const delta = (batch.summary?.inserts || 0) - (batch.summary?.deletes || 0);
+          this.sqlSchema = {
+            ...this.sqlSchema,
+            tables: this.sqlSchema.tables.map((t) =>
+              t.name === batch.tableName && typeof t.rowCount === 'number'
+                ? { ...t, rowCount: Math.max(0, t.rowCount + delta) }
+                : t
+            )
+          };
+          this._renderSqlSchemaSidebar();
+        }
+      } else {
+        const db = this._getSqlSessionDb();
+        if (!db) return { ok: false, error: 'Built-in SQLite engine is unavailable.' };
+        db.transaction(() => {
+          for (const stmt of batch.statements) {
+            db.run(stmt.sql, stmt.params || []);
+          }
+        })();
+        this._refreshIntrospectedSqlSchema();
+      }
+      if (this._sqlTableEditorState) {
+        const latestTbl = this._getEffectiveSqlSchema()?.tables?.find(
+          (t) => t.name === this._sqlTableEditorState.tableName
+        );
+        if (latestTbl) this._sqlTableEditorState.table = latestTbl;
+        await this._querySqlTableEditor(this._sqlTableEditorState.query);
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  async openSqlImportWizard(targetTableName = null) {
+    await ensureSqlPack();
+    const dialogs = await ensureUiDialogs();
+    if (!dialogs?.SqlImportWizardController) {
+      this._showToast('SQL Import Wizard module could not be loaded.', 'error');
+      return null;
+    }
+    if (this._sqlImportWizard) {
+      try {
+        this._sqlImportWizard.destroy();
+      } catch (_err) {
+        void _err;
+      }
+      this._sqlImportWizard = null;
+    }
+    const schema = this._getEffectiveSqlSchema() || this._refreshIntrospectedSqlSchema();
+    const wizard = new dialogs.SqlImportWizardController({
+      dialect: this.sqlDialect === 'sqlite' ? 'sqlite' : 'postgres',
+      schema,
+      initialTableName: targetTableName,
+      onExecuteImport: (plan) => this._executeSqlImportPlan(plan),
+      onComplete: async ({ tableName, importedRows }) => {
+        this._showToast(
+          `Imported ${importedRows} row${importedRows === 1 ? '' : 's'} into ${tableName}`,
+          'info'
+        );
+        this._refreshIntrospectedSqlSchema();
+        await this.openSqlTableEditor(tableName);
+      },
+      onClose: () => {
+        if (this._sqlImportWizard === wizard) {
+          this._sqlImportWizard = null;
+        }
+      }
+    });
+    this._sqlImportWizard = wizard;
+    wizard.open();
+    return wizard;
+  }
+
+  async _executeSqlImportPlan(plan) {
+    if (!plan) return { ok: false, importedRows: 0, error: 'Missing import plan.' };
+    if (typeof this.sqlRunner === 'function') {
+      const statements = [];
+      if (plan.createTableSql) statements.push({ sql: plan.createTableSql, params: [] });
+      for (const b of plan.batches || []) {
+        for (const st of b.statements || []) statements.push(st);
+      }
+      try {
+        const res = await this.sqlRunner({
+          sql: statements.map((s) => s.sql).join(';\n'),
+          selectedSql: '',
+          effectiveSql: statements.map((s) => s.sql).join(';\n'),
+          dialect: plan.dialect || this.sqlDialect,
+          mode: 'run',
+          batch: statements
+        });
+        if (res && res.error) {
+          return {
+            ok: false,
+            importedRows: 0,
+            failedRow: typeof res.failedRow === 'number' ? res.failedRow : undefined,
+            error: String(res.error)
+          };
+        }
+        if (this._sqlSchemaExplicit && this.sqlSchema && Array.isArray(this.sqlSchema.tables)) {
+          const exists = this.sqlSchema.tables.some((t) => t.name === plan.tableName);
+          if (exists) {
+            this.sqlSchema = {
+              ...this.sqlSchema,
+              tables: this.sqlSchema.tables.map((t) =>
+                t.name === plan.tableName && typeof t.rowCount === 'number'
+                  ? { ...t, rowCount: t.rowCount + plan.totalRows }
+                  : t
+              )
+            };
+            this._renderSqlSchemaSidebar();
+          }
+        }
+        return { ok: true, importedRows: plan.totalRows };
+      } catch (err) {
+        return {
+          ok: false,
+          importedRows: 0,
+          error: err instanceof Error ? err.message : String(err)
+        };
+      }
+    }
+
+    const db = this._getSqlSessionDb();
+    if (!db) {
+      return { ok: false, importedRows: 0, error: 'Built-in SQLite engine is unavailable.' };
+    }
+    let currentRow = 0;
+    try {
+      db.run('BEGIN');
+      if (plan.createTableSql) {
+        db.run(plan.createTableSql);
+      }
+      let importedRows = 0;
+      for (const batch of plan.batches || []) {
+        for (let i = 0; i < batch.statements.length; i++) {
+          currentRow = batch.startRow + i;
+          const stmt = batch.statements[i];
+          db.run(stmt.sql, stmt.params || []);
+          importedRows++;
+        }
+      }
+      db.run('COMMIT');
+      this._refreshIntrospectedSqlSchema();
+      return { ok: true, importedRows };
+    } catch (err) {
+      try {
+        db.run('ROLLBACK');
+      } catch (_rbErr) {
+        void _rbErr;
+      }
+      return {
+        ok: false,
+        importedRows: 0,
+        failedRow: currentRow > 0 ? currentRow : undefined,
+        error: err instanceof Error ? err.message : String(err)
+      };
     }
   }
 
@@ -34790,6 +35170,7 @@ class CodeLabWorkbench {
       ? { index: this.activeStepIndex, id: stepObj.id, title: stepObj.title }
       : null;
 
+    this._sqlTableEditorState = null;
     this.isRunning = true;
     this._updateRunStateUI();
     this._setRuntimeStatus(
@@ -34801,6 +35182,7 @@ class CodeLabWorkbench {
 
     let res = null;
     let caughtErr = null;
+    let mutatedBuiltinDb = false;
     try {
       if (typeof this.sqlRunner === 'function') {
         res = await this.sqlRunner({
@@ -34815,16 +35197,9 @@ class CodeLabWorkbench {
         root.CodeLabRuntime &&
         typeof root.CodeLabRuntime.createSqliteDatabase === 'function'
       ) {
-        const SqliteDb = root.CodeLabRuntime.createSqliteDatabase(
-          this.shell ? this.shell.vfs : null,
-          () => this.cwd || '/workspace'
-        );
-        const db = new SqliteDb(':memory:');
-        if (this.files['schema.sql'] && targetFile !== 'schema.sql') {
-          db.exec(this.files['schema.sql']);
-        }
-        if (this.files['seed.sql'] && targetFile !== 'seed.sql') {
-          db.exec(this.files['seed.sql']);
+        const db = this._getSqlSessionDb();
+        if (!db) {
+          throw new Error('Built-in SQLite engine is unavailable.');
         }
         const trimmedSql = String(effectiveSql || '').trim();
         if (!trimmedSql) {
@@ -34874,6 +35249,7 @@ class CodeLabWorkbench {
               });
             } else {
               db.run(st);
+              mutatedBuiltinDb = true;
             }
           }
           const finalSet = resultSets.length > 0 ? resultSets[resultSets.length - 1] : null;
@@ -34892,6 +35268,9 @@ class CodeLabWorkbench {
     } finally {
       this.isRunning = false;
       this._updateRunStateUI();
+      if (mutatedBuiltinDb) {
+        this._refreshIntrospectedSqlSchema();
+      }
     }
 
     const elapsed = Math.max(0, Math.round(performance.now() - t0));

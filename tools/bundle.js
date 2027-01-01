@@ -192,7 +192,17 @@ const LAZY_BRIDGES_SNIPPET = esbuild
     'filterKeybindingRows',
     'applyKeybindingRebind',
     'applyKeybindingUnbind',
-    'applyKeybindingReset'
+    'applyKeybindingReset',
+    'MAX_SQL_IMPORT_BYTES',
+    'DEFAULT_SQL_IMPORT_BATCH_SIZE',
+    'detectCsvDelimiter',
+    'parseCsvData',
+    'parseJsonData',
+    'inferSqlColumnTypes',
+    'buildCreateTableSql',
+    'coerceImportValue',
+    'buildImportInsertBatches',
+    'SqlImportWizardController'
   ];
   for (let _i = 0; _i < _UI_DIALOG_EXPORTS.length; _i++) {
     const _key = _UI_DIALOG_EXPORTS[_i];
@@ -2074,38 +2084,45 @@ ${sqlIifeMinCode}
 const SQL_ESM_BUNDLE = `/* @innovatorved/code-lab/sql v${PKG_VERSION} (ESM) */
 ${sqlIifeMinCode}
 const CodeLabSql = CodeLabSqlCore;
-const createSqlEditor = CodeLabSqlCore.createSqlEditor;
-const formatSql = CodeLabSqlCore.formatSql;
-const tokenizeSql = CodeLabSqlCore.tokenizeSql;
-const highlightSql = CodeLabSqlCore.highlightSql;
-const escapeSqlHtml = CodeLabSqlCore.escapeSqlHtml;
-const getDialectKeywords = CodeLabSqlCore.getDialectKeywords;
-const getSqlBuiltinFunctions = CodeLabSqlCore.getSqlBuiltinFunctions;
-const extractTableAliases = CodeLabSqlCore.extractTableAliases;
-const completeSql = CodeLabSqlCore.completeSql;
-const parseSqlEngineError = CodeLabSqlCore.parseSqlEngineError;
-const normalizeSqlResultSet = CodeLabSqlCore.normalizeSqlResultSet;
-const normalizeSqlResultSets = CodeLabSqlCore.normalizeSqlResultSets;
-const serializeSqlResultToCsv = CodeLabSqlCore.serializeSqlResultToCsv;
-const serializeSqlResultToJson = CodeLabSqlCore.serializeSqlResultToJson;
-const serializeSqlResultToMarkdown = CodeLabSqlCore.serializeSqlResultToMarkdown;
-const createSqlResultsViewer = CodeLabSqlCore.createSqlResultsViewer;
-const SQL_EDITOR_CSS = CodeLabSqlCore.SQL_EDITOR_CSS;
-const ensureSqlStylesInjected = CodeLabSqlCore.ensureSqlStylesInjected;
-const MAX_SQL_HISTORY_ENTRIES = CodeLabSqlCore.MAX_SQL_HISTORY_ENTRIES;
-const formatSqlIdentifier = CodeLabSqlCore.formatSqlIdentifier;
-const buildQuickPreviewQuery = CodeLabSqlCore.buildQuickPreviewQuery;
-const normalizeSqlSchema = CodeLabSqlCore.normalizeSqlSchema;
-const introspectSqliteSchema = CodeLabSqlCore.introspectSqliteSchema;
-const renderSqlSchemaTreeHtml = CodeLabSqlCore.renderSqlSchemaTreeHtml;
-const createSqlHistoryEntry = CodeLabSqlCore.createSqlHistoryEntry;
-const appendSqlHistoryEntry = CodeLabSqlCore.appendSqlHistoryEntry;
-const serializeSqlHistoryForStorage = CodeLabSqlCore.serializeSqlHistoryForStorage;
-const hydrateSqlHistoryFromStorage = CodeLabSqlCore.hydrateSqlHistoryFromStorage;
-const renderSqlResultsDrawerHtml = CodeLabSqlCore.renderSqlResultsDrawerHtml;
-const handleSqlSchemaTreeKeydown = CodeLabSqlCore.handleSqlSchemaTreeKeydown;
-const dispatchSqlStudioClick = CodeLabSqlCore.dispatchSqlStudioClick;
-const dispatchSqlStudioAction = CodeLabSqlCore.dispatchSqlStudioAction;
+const {
+  createSqlEditor,
+  formatSql,
+  tokenizeSql,
+  highlightSql,
+  escapeSqlHtml,
+  getDialectKeywords,
+  getSqlBuiltinFunctions,
+  extractTableAliases,
+  completeSql,
+  parseSqlEngineError,
+  normalizeSqlResultSet,
+  normalizeSqlResultSets,
+  serializeSqlResultToCsv,
+  serializeSqlResultToJson,
+  serializeSqlResultToMarkdown,
+  createSqlResultsViewer,
+  SQL_EDITOR_CSS,
+  ensureSqlStylesInjected,
+  MAX_SQL_HISTORY_ENTRIES,
+  formatSqlIdentifier,
+  buildQuickPreviewQuery,
+  normalizeSqlSchema,
+  introspectSqliteSchema,
+  renderSqlSchemaTreeHtml,
+  createSqlHistoryEntry,
+  appendSqlHistoryEntry,
+  serializeSqlHistoryForStorage,
+  hydrateSqlHistoryFromStorage,
+  handleSqlSchemaTreeKeydown,
+  quoteSqlIdentifier,
+  resolveTableRowKey,
+  isIntegerSqlType,
+  isNumericSqlType,
+  isBooleanSqlType,
+  validateCellValue,
+  buildTableSelectQuery,
+  buildTableDmlBatch
+} = CodeLabSqlCore;
 if (typeof globalThis !== 'undefined') {
   globalThis.CodeLabSql = CodeLabSql;
   if (globalThis.CodeLab) {
@@ -2143,10 +2160,15 @@ export {
   appendSqlHistoryEntry,
   serializeSqlHistoryForStorage,
   hydrateSqlHistoryFromStorage,
-  renderSqlResultsDrawerHtml,
   handleSqlSchemaTreeKeydown,
-  dispatchSqlStudioClick,
-  dispatchSqlStudioAction
+  quoteSqlIdentifier,
+  resolveTableRowKey,
+  isIntegerSqlType,
+  isNumericSqlType,
+  isBooleanSqlType,
+  validateCellValue,
+  buildTableSelectQuery,
+  buildTableDmlBatch
 };
 export default CodeLabSql;
 `;

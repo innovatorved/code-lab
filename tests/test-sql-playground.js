@@ -2044,6 +2044,376 @@ async function main() {
     }
   );
 
+  await runTest(
+    '[S20] SqliteDatabase supports quoted identifiers, rowid targeting, NOT NULL/PK enforcement, and BEGIN/ROLLBACK transactions',
+    async () => {
+      const SqliteDb = CodeLabRuntime.createSqliteDatabase(null, () => '/workspace');
+      const db = new SqliteDb(':memory:');
+      db.exec(
+        'CREATE TABLE "user_notes" ("note text" TEXT NOT NULL, "score" INTEGER);' +
+          'CREATE TABLE "items" ("id" INTEGER PRIMARY KEY, "title" TEXT NOT NULL);'
+      );
+      db.run('INSERT INTO "user_notes" ("note text", "score") VALUES (?, ?)', ['First', 10]);
+      db.run('INSERT INTO "user_notes" ("note text", "score") VALUES (?, ?)', ['Second', 20]);
+
+      const withRowid = db.query('SELECT rowid, * FROM "user_notes" ORDER BY rowid ASC').all();
+      assert.equal(withRowid.length, 2);
+      assert.equal(withRowid[0].rowid, 1);
+      assert.equal(withRowid[1].rowid, 2);
+
+      // Update and delete by rowid
+      db.run('UPDATE "user_notes" SET "note text" = ?, "score" = ? WHERE rowid = ?', [
+        'Updated',
+        null,
+        1
+      ]);
+      const afterUpd = db.query('SELECT * FROM "user_notes" WHERE rowid = ?').get(1);
+      assert.equal(afterUpd['note text'], 'Updated');
+      assert.equal(afterUpd.score, null);
+
+      // NOT NULL constraint violation
+      assert.throws(
+        () => db.run('INSERT INTO "user_notes" ("note text", "score") VALUES (?, ?)', [null, 5]),
+        /NOT NULL/i,
+        'NOT NULL column rejects NULL insert'
+      );
+
+      // PRIMARY KEY uniqueness + transaction rollback
+      db.run('INSERT INTO "items" ("id", "title") VALUES (?, ?)', [1, 'Alpha']);
+      db.run('BEGIN');
+      db.run('INSERT INTO "items" ("id", "title") VALUES (?, ?)', [2, 'Beta']);
+      assert.throws(
+        () => db.run('INSERT INTO "items" ("id", "title") VALUES (?, ?)', [1, 'Dup']),
+        /UNIQUE|PRIMARY KEY/i
+      );
+      db.run('ROLLBACK');
+      const rowsAfterRollback = db.query('SELECT * FROM "items"').all();
+      assert.equal(rowsAfterRollback.length, 1, 'ROLLBACK restores pre-transaction table state');
+    }
+  );
+
+  await runTest(
+    '[S21] Table Editor DML builder generates parameterized SQL, enforces row keys, and validates NOT NULL/numeric/boolean types',
+    async () => {
+      const pgNoPkTable = {
+        name: 'audit_logs',
+        columns: [
+          { name: 'event', type: 'TEXT', nullable: false },
+          { name: 'count', type: 'INTEGER', nullable: true }
+        ]
+      };
+      const pgKey = CodeLabSql.resolveTableRowKey(pgNoPkTable, 'postgres');
+      assert.equal(pgKey.editable, false, 'PostgreSQL table without PK/unique key is read-only');
+      assert.equal(pgKey.mode, 'readonly');
+
+      const sqliteNoPkKey = CodeLabSql.resolveTableRowKey(pgNoPkTable, 'sqlite');
+      assert.equal(sqliteNoPkKey.editable, true, 'SQLite table without PK falls back to rowid');
+      assert.equal(sqliteNoPkKey.mode, 'rowid');
+
+      assert.equal(
+        CodeLabSql.validateCellValue({ name: 'email', type: 'TEXT', nullable: false }, null).valid,
+        false,
+        'NOT NULL rejects NULL'
+      );
+      assert.equal(
+        CodeLabSql.validateCellValue({ name: 'qty', type: 'INTEGER' }, 'abc').valid,
+        false,
+        'INTEGER rejects non-integer text'
+      );
+      assert.equal(
+        CodeLabSql.validateCellValue({ name: 'qty', type: 'INTEGER' }, '42').value,
+        42,
+        'INTEGER coerces numeric string'
+      );
+      assert.equal(
+        CodeLabSql.validateCellValue({ name: 'active', type: 'BOOLEAN' }, 'true').value,
+        true
+      );
+      assert.equal(
+        CodeLabSql.validateCellValue({ name: 'active', type: 'BOOLEAN' }, 'maybe').valid,
+        false
+      );
+
+      const ordersTable = {
+        name: 'orders',
+        columns: [
+          { name: 'id', type: 'INTEGER', pk: true, nullable: false },
+          { name: 'customer', type: 'TEXT', nullable: false },
+          { name: 'total', type: 'REAL', nullable: true }
+        ]
+      };
+      const pkKey = CodeLabSql.resolveTableRowKey(ordersTable, 'postgres');
+      const batch = CodeLabSql.buildTableDmlBatch({
+        table: ordersTable,
+        dialect: 'postgres',
+        rowKey: pkKey,
+        originalColumns: ['id', 'customer', 'total'],
+        originalRows: [
+          [1, 'Ada', 10.5],
+          [2, 'Grace', 20.0]
+        ],
+        cellEdits: new Map([
+          [
+            0,
+            new Map([
+              ['customer', "O'Brien"],
+              ['total', null]
+            ])
+          ]
+        ]),
+        insertedRows: [{ id: null, customer: 'Linus', total: 99.5 }],
+        deletedRowIndices: new Set([1])
+      });
+      assert.equal(batch.statements.length, 3);
+      assert.equal(batch.summary.deletes, 1);
+      assert.equal(batch.summary.updates, 1);
+      assert.equal(batch.summary.inserts, 1);
+      assert.ok(batch.statements[0].sql.includes('DELETE FROM "orders" WHERE "id" = $1'));
+      assert.deepEqual(batch.statements[0].params, [2]);
+      assert.ok(
+        batch.statements[1].sql.includes(
+          'UPDATE "orders" SET "customer" = $1, "total" = $2 WHERE "id" = $3'
+        )
+      );
+      assert.deepEqual(batch.statements[1].params, ["O'Brien", null, 1]);
+      assert.ok(
+        batch.statements[2].sql.includes(
+          'INSERT INTO "orders" ("customer", "total") VALUES ($1, $2)'
+        )
+      );
+      assert.deepEqual(batch.statements[2].params, ['Linus', 99.5]);
+    }
+  );
+
+  await runTest(
+    '[S22] Workbench Table Editor persists SQLite edits across queries, refreshes Schema Explorer row counts, and shows read-only banner for keyless PostgreSQL tables',
+    async () => {
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
+      const wb = new CodeLabWorkbench(mountEl, {
+        id: 'sql-table-editor-sqlite-test',
+        lang: 'sql',
+        sqlDialect: 'sqlite',
+        persistState: false,
+        files: {
+          'schema.sql':
+            'CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT NOT NULL, price INTEGER);',
+          'seed.sql': "INSERT INTO products VALUES (1, 'Pen', 5), (2, 'Notebook', 12);",
+          'query.sql': 'SELECT * FROM products ORDER BY id;'
+        }
+      });
+
+      await wb.openSqlTableEditor('products');
+      assert.ok(wb._sqlTableEditorState, 'Table Editor state initialized');
+      assert.equal(wb.lastSqlResult.rows.length, 2, 'Loaded 2 rows into Table Editor');
+
+      // Commit batched update + insert + delete through workbench
+      const batch = CodeLabSql.buildTableDmlBatch({
+        table: wb._sqlTableEditorState.table,
+        dialect: 'sqlite',
+        rowKey: wb._sqlTableEditorState.rowKey,
+        originalColumns: wb.lastSqlResult.columns,
+        originalRows: wb.lastSqlResult.rows,
+        cellEdits: new Map([[0, new Map([['name', 'Fountain Pen']])]]),
+        insertedRows: [{ id: 3, name: 'Ink', price: 9 }],
+        deletedRowIndices: new Set([1])
+      });
+      const commitRes = await wb._commitSqlTableEditorBatch(batch);
+      assert.equal(commitRes.ok, true, 'SQLite Table Editor commit succeeded');
+
+      // Verify Schema Explorer row count refreshed (2 + 1 - 1 = 2) and persisted across a fresh SELECT
+      const refreshedSchema = wb._getEffectiveSqlSchema();
+      assert.equal(refreshedSchema.tables.find((t) => t.name === 'products').rowCount, 2);
+
+      await wb.runSql('run', {
+        sql: 'SELECT id, name, price FROM products ORDER BY id;',
+        selectedSql: '',
+        effectiveSql: 'SELECT id, name, price FROM products ORDER BY id;'
+      });
+      assert.equal(wb._sqlTableEditorState, null, 'Running SELECT exits Table Editor mode');
+      assert.equal(wb.lastSqlResult.rows.length, 2);
+      assert.equal(wb.lastSqlResult.rows[0][1], 'Fountain Pen');
+      assert.equal(wb.lastSqlResult.rows[1][1], 'Ink');
+      wb.destroy();
+
+      // PostgreSQL table without PK opens in read-only mode with banner
+      const pgMount = doc.createElement('div');
+      doc.body.appendChild(pgMount);
+      const pgCalls = [];
+      const pgWb = new CodeLabWorkbench(pgMount, {
+        id: 'sql-table-editor-pg-readonly-test',
+        lang: 'sql',
+        sqlDialect: 'postgres',
+        persistState: false,
+        code: 'SELECT 1;',
+        sqlSchema: {
+          dialect: 'postgres',
+          tables: [
+            {
+              name: 'events',
+              rowCount: 1,
+              columns: [
+                { name: 'kind', type: 'TEXT', nullable: false },
+                { name: 'payload', type: 'TEXT', nullable: true }
+              ]
+            }
+          ]
+        },
+        sqlRunner: async (req) => {
+          pgCalls.push(req);
+          if (req.sql.startsWith('SELECT COUNT')) {
+            return { columns: ['total'], rows: [[1]], rowCount: 1 };
+          }
+          return { columns: ['kind', 'payload'], rows: [['login', '{}']], rowCount: 1 };
+        }
+      });
+      await pgWb.openSqlTableEditor('events');
+      assert.equal(pgWb._sqlTableEditorState.rowKey.editable, false);
+      assert.ok(pgCalls.length >= 1, 'PostgreSQL runner queried for table contents');
+      const drawerHtml = pgMount.querySelector('#cl-drawer-body')?.innerHTML || '';
+      assert.ok(
+        drawerHtml.includes('Read-only mode:'),
+        'Read-only banner rendered for PostgreSQL table without primary/unique key'
+      );
+      pgWb.destroy();
+    }
+  );
+
+  await runTest(
+    '[S23] CSV/JSON/JSONL import parser detects delimiters, infers column types, and builds parameterized chunked batches',
+    async () => {
+      const uiDialogs = require(path.join(loader.DIST, 'chunks', 'ui-dialogs.js'));
+      assert.equal(uiDialogs.detectCsvDelimiter('a;b;c\n1;2;3'), ';');
+      assert.equal(uiDialogs.detectCsvDelimiter('a\tb\tc\n1\t2\t3'), '\t');
+
+      const csv = uiDialogs.parseCsvData(
+        'id,name,active,score\n1,"Doe, Jane",true,98.5\n2,Bob,false,\n'
+      );
+      assert.equal(csv.delimiter, ',');
+      assert.equal(csv.hasHeader, true);
+      assert.deepEqual(csv.columns, ['id', 'name', 'active', 'score']);
+      assert.equal(csv.rows.length, 2);
+      assert.equal(csv.rows[0][1], 'Doe, Jane');
+
+      const inferred = uiDialogs.inferSqlColumnTypes(csv.columns, csv.rows, 'sqlite');
+      assert.equal(inferred[0].type, 'INTEGER');
+      assert.equal(inferred[1].type, 'TEXT');
+      assert.equal(inferred[2].type, 'BOOLEAN');
+      assert.equal(inferred[3].type, 'REAL');
+      assert.equal(inferred[3].nullable, true);
+
+      const ddl = uiDialogs.buildCreateTableSql('imported_users', inferred, 'sqlite');
+      assert.ok(ddl.startsWith('CREATE TABLE "imported_users"'));
+
+      const jsonl = uiDialogs.parseJsonData(
+        '{"id":1,"name":"A"}\n{"id":2,"name":"B","extra":true}'
+      );
+      assert.deepEqual(jsonl.columns, ['id', 'name', 'extra']);
+      assert.equal(jsonl.rows.length, 2);
+      assert.equal(jsonl.rows[0][2], null);
+      assert.equal(jsonl.rows[1][2], true);
+
+      const batches = uiDialogs.buildImportInsertBatches({
+        tableName: 'imported_users',
+        dialect: 'postgres',
+        mappings: inferred.map((c, idx) => ({
+          sourceIndex: idx,
+          sourceName: c.name,
+          targetColumn: c.name,
+          targetType: c.type
+        })),
+        rows: csv.rows,
+        batchSize: 1
+      });
+      assert.equal(batches.length, 2, 'Chunked into 2 batches of 1 row each');
+      assert.equal(batches[0].startRow, 1);
+      assert.equal(batches[1].startRow, 2);
+      assert.ok(batches[0].statements[0].sql.includes('$1, $2, $3, $4'));
+      assert.deepEqual(batches[0].statements[0].params, [1, 'Doe, Jane', true, 98.5]);
+      assert.deepEqual(batches[1].statements[0].params, [2, 'Bob', false, null]);
+    }
+  );
+
+  await runTest(
+    '[S24] Workbench SQL import executes atomically with rollback and failing row reporting on constraint error, and creates new tables on success',
+    async () => {
+      const uiDialogs = require(path.join(loader.DIST, 'chunks', 'ui-dialogs.js'));
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
+      const wb = new CodeLabWorkbench(mountEl, {
+        id: 'sql-import-tx-test',
+        lang: 'sql',
+        sqlDialect: 'sqlite',
+        persistState: false,
+        files: {
+          'schema.sql': 'CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL);',
+          'seed.sql': "INSERT INTO users VALUES (1, 'Ada');",
+          'query.sql': 'SELECT * FROM users;'
+        }
+      });
+
+      // Row 2 has duplicate PK 1 -> must roll back entire import and report failedRow: 2
+      const badCsv = uiDialogs.parseCsvData('id,name\n2,Grace\n1,Duplicate\n');
+      const badBatches = uiDialogs.buildImportInsertBatches({
+        tableName: 'users',
+        dialect: 'sqlite',
+        mappings: [
+          { sourceIndex: 0, sourceName: 'id', targetColumn: 'id', targetType: 'INTEGER' },
+          { sourceIndex: 1, sourceName: 'name', targetColumn: 'name', targetType: 'TEXT' }
+        ],
+        rows: badCsv.rows
+      });
+      const failRes = await wb._executeSqlImportPlan({
+        mode: 'existing',
+        tableName: 'users',
+        dialect: 'sqlite',
+        createTableSql: null,
+        totalRows: badCsv.rows.length,
+        batches: badBatches
+      });
+      assert.equal(failRes.ok, false, 'Import with PK conflict fails');
+      assert.equal(failRes.failedRow, 2, 'Exact 1-based failing row number reported');
+      assert.equal(
+        wb._getEffectiveSqlSchema().tables.find((t) => t.name === 'users').rowCount,
+        1,
+        'Rollback leaves original table untouched'
+      );
+
+      // Successful import into a brand new table
+      const goodJson = uiDialogs.parseJsonData(
+        JSON.stringify([
+          { sku: 'A1', qty: 10 },
+          { sku: 'B2', qty: 25 }
+        ])
+      );
+      const inferred = uiDialogs.inferSqlColumnTypes(goodJson.columns, goodJson.rows, 'sqlite');
+      const okRes = await wb._executeSqlImportPlan({
+        mode: 'new',
+        tableName: 'inventory',
+        dialect: 'sqlite',
+        createTableSql: uiDialogs.buildCreateTableSql('inventory', inferred, 'sqlite'),
+        totalRows: goodJson.rows.length,
+        batches: uiDialogs.buildImportInsertBatches({
+          tableName: 'inventory',
+          dialect: 'sqlite',
+          mappings: inferred.map((c, i) => ({
+            sourceIndex: i,
+            sourceName: c.name,
+            targetColumn: c.name,
+            targetType: c.type
+          })),
+          rows: goodJson.rows
+        })
+      });
+      assert.equal(okRes.ok, true);
+      assert.equal(okRes.importedRows, 2);
+      const invTable = wb._getEffectiveSqlSchema().tables.find((t) => t.name === 'inventory');
+      assert.ok(invTable, 'New imported table appears in Schema Explorer immediately');
+      assert.equal(invTable.rowCount, 2);
+      wb.destroy();
+    }
+  );
+
   console.log('\n' + '─'.repeat(78));
   if (failures.length > 0) {
     console.error(`SQL Playground Suite FAILED: ${passed} passed, ${failures.length} failed`);
