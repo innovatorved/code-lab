@@ -257,6 +257,32 @@ test('release workflow enforces least-privilege permissions and npm OIDC provena
     !releaseYml.match(/^\s+run:.*?\$\{\{\s*inputs\./m),
     '.github/workflows/release.yml must pass workflow_dispatch inputs through env variables, not direct interpolation in run scripts'
   );
+
+  const verifySection = releaseYml.split(/^\s{2}publish:/m)[0] || '';
+  assert.match(
+    verifySection,
+    /^\s+run:\s*bun run format:check\r?$/m,
+    '.github/workflows/release.yml verify job must run `bun run format:check`'
+  );
+  assert.ok(
+    verifySection.includes(
+      'cd examples/cloud-ide && bun install --frozen-lockfile && bun run build'
+    ),
+    '.github/workflows/release.yml verify job must build `examples/cloud-ide`'
+  );
+  const rebuildIdx = verifySection.indexOf('find dist examples/cloud-ide/public/dist');
+  const packIdx = verifySection.indexOf('npm pack --pack-destination');
+  assert.ok(
+    rebuildIdx !== -1 &&
+      verifySection.includes('sha256sum > /tmp/build-first.sha') &&
+      verifySection.includes('sha256sum > /tmp/build-second.sha') &&
+      verifySection.includes('diff -u /tmp/build-first.sha /tmp/build-second.sha'),
+    '.github/workflows/release.yml verify job must verify clean-rebuild reproducibility across `dist` and `examples/cloud-ide/public/dist`'
+  );
+  assert.ok(
+    packIdx !== -1 && rebuildIdx < packIdx,
+    '.github/workflows/release.yml must verify clean-rebuild reproducibility before packing the release tarball'
+  );
 });
 
 console.log('\n════════════════════════════════════════════════════════════════════════════');

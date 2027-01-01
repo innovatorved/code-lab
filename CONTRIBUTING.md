@@ -124,14 +124,18 @@ bun install --frozen-lockfile
 bun run typecheck
 bun run typecheck:strict
 bun run lint
+bun run format:check
 bun run check:boundaries
 bun audit
 bun run build
+(cd examples/cloud-ide && bun install --frozen-lockfile && bun run build)
 bun run check:size
 bun run tests/run-all.js
 node tests/run-all.js
 bun run pack:check
 ```
+
+The release workflow also verifies that a clean rebuild of `dist/` and `examples/cloud-ide/public/dist/` is byte-for-byte reproducible via `sha256sum` before packing the release tarball.
 
 ### Triggering `.github/workflows/release.yml`
 

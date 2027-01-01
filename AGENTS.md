@@ -4,7 +4,7 @@ Instructions and verification gates for coding agents working in `@innovatorved/
 
 ## Local Verification Commands (CI Parity)
 
-Run these commands locally before opening or updating a pull request. They mirror `.github/workflows/ci.yml` and `CONTRIBUTING.md`:
+Run these commands locally before opening or updating a pull request. They mirror `.github/workflows/ci.yml`, `.github/workflows/release.yml`, and `CONTRIBUTING.md`:
 
 ```bash
 # 1. Install dependencies (automatically activates .githooks/pre-commit via core.hooksPath)
