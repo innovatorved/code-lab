@@ -198,7 +198,7 @@ async function main() {
   );
 
   await runTest(
-    '3. Explorer exposes role="tree", flat folder role="treeitem" with aria-expanded/aria-level, and labeled sibling actions',
+    '3. Explorer exposes strict role="tree" with nested role="group", folder role="treeitem", and zero non-treeitem node actions',
     () => {
       const { host, wb, cleanup } = mountWorkbench({
         files: {
@@ -227,22 +227,30 @@ async function main() {
           assert.ok(toggleBtn, 'Folder row must expose primary <button role="treeitem">');
           assert.equal(toggleBtn.getAttribute('aria-expanded'), 'true');
           assert.ok(Number(toggleBtn.getAttribute('aria-level')) >= 1);
+          assert.ok(Number(toggleBtn.getAttribute('aria-setsize')) >= 1);
+          assert.ok(Number(toggleBtn.getAttribute('aria-posinset')) >= 1);
           assert.equal(
             toggleBtn.querySelectorAll('button, [role="button"]').length,
             0,
             'Folder treeitem button must not nest action buttons'
           );
-
-          const actions = Array.from(
-            row.querySelectorAll('.codelab-node-actions button.codelab-node-action')
+          assert.equal(
+            row.querySelectorAll('.codelab-node-actions, button.codelab-node-action').length,
+            0,
+            'Folder row must not contain non-treeitem .codelab-node-actions buttons inside role="tree"'
           );
-          assert.equal(actions.length, 4, 'Folder row must have 4 sibling action buttons');
-          for (const act of actions) {
-            assert.ok(
-              (act.getAttribute('aria-label') || '').trim().length > 0,
-              'Every folder action button must have an explicit aria-label'
-            );
-          }
+        }
+
+        // Sibling explorer header toolbar provides labeled actions outside role="tree"
+        const toolbarBtns = Array.from(
+          host.querySelectorAll('#cl-sidebar-explorer .codelab-explorer__actions button')
+        );
+        assert.ok(toolbarBtns.length >= 4, 'Sibling explorer toolbar must expose action buttons');
+        for (const act of toolbarBtns) {
+          assert.ok(
+            (act.getAttribute('aria-label') || '').trim().length > 0,
+            'Every explorer toolbar button must have an explicit aria-label'
+          );
         }
 
         // Collapse folder and verify aria-expanded updates to false

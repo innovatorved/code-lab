@@ -91,6 +91,13 @@ export {
   PanelFocusGuard,
   LiveLogController
 } from '../packages/ui/src/panel-accessibility';
+export {
+  type TreeSyncOptions,
+  type TreeControllerOptions,
+  getVisibleTreeItems,
+  syncTreeAria,
+  TreeController
+} from '../packages/ui/src/tree-controller';
 
 const _capturedModularScriptSrc = captureCurrentScriptSrc();
 

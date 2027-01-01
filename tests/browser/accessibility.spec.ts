@@ -60,16 +60,19 @@ test.describe('Workbench & Host Accessibility', () => {
     const probsLabel = await probsBtn.getAttribute('aria-label');
     expect(probsLabel || '').toContain(probsVisible);
 
-    // Split run trigger & explorer folder action buttons have accessible names
+    // Split run trigger & sibling explorer toolbar buttons have accessible names, and role="tree" has no non-treeitem buttons
     await expect(page.locator('#cl-split-run-trigger')).toHaveAttribute(
       'aria-label',
       'More Execution Options'
     );
-    const folderActions = page.locator('.codelab-folder-item .codelab-node-action');
-    const folderActionCount = await folderActions.count();
-    expect(folderActionCount).toBeGreaterThan(0);
-    for (let i = 0; i < folderActionCount; i++) {
-      const label = await folderActions.nth(i).getAttribute('aria-label');
+    await expect(page.locator('#cl-explorer-list .codelab-node-action')).toHaveCount(0);
+    const toolbarActions = page.locator(
+      '#cl-sidebar-explorer .codelab-explorer__actions .codelab-explorer__btn'
+    );
+    const toolbarActionCount = await toolbarActions.count();
+    expect(toolbarActionCount).toBeGreaterThan(0);
+    for (let i = 0; i < toolbarActionCount; i++) {
+      const label = await toolbarActions.nth(i).getAttribute('aria-label');
       expect((label || '').trim().length).toBeGreaterThan(0);
     }
 

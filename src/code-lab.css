@@ -1630,39 +1630,9 @@ code-lab {
   font-weight: 400;
 }
 
-.codelab-node-actions {
-  display: none;
-  align-items: center;
-  gap: 2px;
-  margin-left: auto;
-}
-
-.codelab-folder-item:hover .codelab-node-actions,
-.codelab-folder-item:focus-within .codelab-node-actions,
-.codelab-file-item:hover .codelab-node-actions,
-.codelab-file-item:focus-within .codelab-node-actions {
-  display: inline-flex;
-}
-
-.codelab-node-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: var(--cl-target-min);
-  min-height: var(--cl-target-min);
-  width: var(--cl-target-min);
-  height: var(--cl-target-min);
-  padding: 0;
-  border-radius: 3px;
-  border: none;
-  background: transparent;
-  color: var(--cl-fg-muted);
-  cursor: pointer;
-}
-
-.codelab-node-action:hover {
-  background: var(--cl-bg-active);
-  color: var(--cl-fg);
+.codelab-folder-children {
+  display: flex;
+  flex-direction: column;
 }
 
 .codelab-file-icon {

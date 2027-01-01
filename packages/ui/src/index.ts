@@ -108,3 +108,11 @@ export {
   PanelFocusGuard,
   LiveLogController
 } from './panel-accessibility';
+
+export {
+  type TreeSyncOptions,
+  type TreeControllerOptions,
+  getVisibleTreeItems,
+  syncTreeAria,
+  TreeController
+} from './tree-controller';

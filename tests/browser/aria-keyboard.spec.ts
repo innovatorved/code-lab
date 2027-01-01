@@ -199,9 +199,18 @@ test('context menus open via Shift+F10/ContextMenu, support roving arrow navigat
   await expect(menu).toHaveCount(0);
   await expect(fileItem).toBeFocused();
 
-  // 2. Folder item: ContextMenu key opens menu; Tab closes without trapping focus
-  const folderItem = page.locator('.codelab-folder-item[data-cl-folder="src"]').first();
-  await folderItem.focus();
+  // 2. Folder treeitem: Shift+F10 opens menu and Escape restores focus to .codelab-folder-toggle; ContextMenu + Tab closes without trapping focus
+  const folderToggle = page
+    .locator('.codelab-folder-item[data-cl-folder="src"] .codelab-folder-toggle')
+    .first();
+  await folderToggle.focus();
+  await page.keyboard.press('Shift+F10');
+  await expect(menu).toBeVisible();
+  await expect(menu.locator('[role="menuitem"]').first()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(folderToggle).toBeFocused();
+
   await page.keyboard.press('ContextMenu');
   await expect(menu).toBeVisible();
   await expect(menu.locator('[role="menuitem"]').first()).toBeFocused();
