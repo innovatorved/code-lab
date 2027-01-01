@@ -257,6 +257,19 @@ test('release workflow enforces least-privilege permissions and npm OIDC provena
     !releaseYml.match(/^\s+run:.*?\$\{\{\s*inputs\./m),
     '.github/workflows/release.yml must pass workflow_dispatch inputs through env variables, not direct interpolation in run scripts'
   );
+
+  const usesRefs = [...releaseYml.matchAll(/^\s+(?:-\s+)?uses:\s*([^\s#]+)/gm)].map((m) => m[1]);
+  assert.ok(
+    usesRefs.length > 0,
+    '.github/workflows/release.yml must declare at least one action `uses:` reference'
+  );
+  for (const ref of usesRefs) {
+    assert.match(
+      ref,
+      /^[^@\s]+@[0-9a-f]{40}$/,
+      `.github/workflows/release.yml must pin every action to a 40-character commit SHA (got "${ref}")`
+    );
+  }
 });
 
 console.log('\n════════════════════════════════════════════════════════════════════════════');
