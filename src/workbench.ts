@@ -41951,8 +41951,8 @@ class CodeLabWorkbench {
             }
           </div>
           <div class="codelab-scm-commit-secondary-actions">
-            <button type="button" id="cl-scm-amend-btn" class="codelab-btn codelab-scm-mini-btn" data-cl-action="scm-commit-amend" ${canAmendCommit ? '' : 'disabled'} title="Amend the latest commit message or staged changes">Commit (Amend)</button>
-            <button type="button" id="cl-scm-undo-commit-btn" class="codelab-btn codelab-scm-mini-btn" data-cl-action="scm-undo-commit" ${canUndoCommit ? '' : 'disabled'} title="Undo the last commit and keep changes staged">Undo Last Commit</button>
+            <button type="button" id="cl-scm-amend-btn" class="codelab-btn codelab-scm-mini-btn" data-cl-action="scm-commit-amend" ${canAmendCommit ? '' : 'disabled'} title="Amend the latest commit">Commit (Amend)</button>
+            <button type="button" id="cl-scm-undo-commit-btn" class="codelab-btn codelab-scm-mini-btn" data-cl-action="scm-undo-commit" ${canUndoCommit ? '' : 'disabled'} title="Undo the last commit (soft reset to HEAD~1)">Undo Last Commit</button>
           </div>
         </div>
         ${mergeChangesHtml}
