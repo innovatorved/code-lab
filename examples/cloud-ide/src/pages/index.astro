@@ -379,8 +379,10 @@
     }
 
     .cloud-topbar__workspace {
+      margin: 0;
       font-family: var(--font-mono);
       font-size: var(--text-2xs);
+      font-weight: 400;
       color: var(--fg-muted);
       background: var(--surface);
       border: 1px solid var(--border-subtle);
@@ -1258,7 +1260,7 @@
         <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9.5 12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
         <span>Projects</span>
       </button>
-      <span class="cloud-topbar__workspace" id="cloud-topbar-workspace" title="Active workspace">cloud-ide</span>
+      <h1 class="cloud-topbar__workspace" id="cloud-topbar-workspace" title="Active workspace">cloud-ide</h1>
     </div>
     <div class="cloud-topbar__right">
       <button type="button" class="cloud-topbar__btn cloud-topbar__btn--subtle" id="copy-badge-btn" hidden aria-label="Copy Open in CodeLab Markdown badge" title="Copy Open in CodeLab Markdown badge">
@@ -1291,7 +1293,7 @@
               </button>
             </div>
           </div>
-          <h1 id="landing-title" class="landing-title">Clone &amp; Explore GitHub Repositories</h1>
+          <h2 id="landing-title" class="landing-title">Clone &amp; Explore GitHub Repositories</h2>
           <p class="landing-desc">
             Run any public GitHub repository or interactive sandbox directly in your browser — Node.js v22, Bun, TypeScript, SQL Studio, Python 3.12, and C++20 WASI with zero server setup.
           </p>
@@ -2805,26 +2807,91 @@
         }, 120);
       }
 
+      function focusActiveWorkspaceTarget(ide = ideInstance) {
+        const container =
+          (ide && ide.container instanceof HTMLElement ? ide.container : null) ||
+          (mountEl && mountEl.querySelector('.codelab-workbench'));
+        if (ide && ide.editor && typeof ide.editor.focus === 'function') {
+          const monacoHost = container ? container.querySelector('#cl-monaco-host') : null;
+          if (monacoHost && (!monacoHost.style || monacoHost.style.display !== 'none')) {
+            try {
+              ide.editor.focus();
+              if (
+                document.activeElement &&
+                document.activeElement !== document.body &&
+                document.activeElement !== document.documentElement
+              ) {
+                return true;
+              }
+            } catch (_err) {
+              void _err;
+            }
+          }
+        }
+        const candidates = [];
+        if (container) {
+          candidates.push(
+            container.querySelector('.codelab-empty-shortcut'),
+            container.querySelector('#cl-app-menu-btn'),
+            container.querySelector('button:not([disabled]), [tabindex]:not([tabindex="-1"])')
+          );
+        }
+        candidates.push(document.getElementById('main-content'), openLauncherBtn);
+        for (const el of candidates) {
+          if (el && typeof el.focus === 'function' && el.isConnected !== false) {
+            try {
+              el.focus({ preventScroll: true });
+            } catch (_err) {
+              try {
+                el.focus();
+              } catch (_err2) {
+                void _err2;
+              }
+            }
+            if (
+              document.activeElement &&
+              document.activeElement !== document.body &&
+              document.activeElement !== document.documentElement
+            ) {
+              return true;
+            }
+          }
+        }
+        return false;
+      }
+
       function openBlankWorkspace(opts = {}) {
         if (!window.CodeLab) {
           return runWhenCodeLabReady(() => openBlankWorkspace(opts));
         }
+        const wasOverlayOpen = Boolean(
+          !landingOverlay.classList.contains('hidden') &&
+            (landingOverlay.open ||
+              landingOverlay.hasAttribute('open') ||
+              (landingDialogController && landingDialogController.isOpen))
+        );
         if (ideInstance && typeof ideInstance.openBlankWorkspace === 'function') {
-          hideLandingOverlay({ restoreFocus: false });
+          hideLandingOverlay({ restoreFocus: false, ide: ideInstance });
           ideInstance.openBlankWorkspace({ ui: true, force: Boolean(opts && opts.force) }).then((newId) => {
             if (newId) {
               replaceUrlParams({ workspace: newId });
               saveSessionMeta({ mode: 'blank', kind: 'blank', labId: newId });
               updateTopbarWorkspaceLabel('Blank Workspace');
             }
+            if (wasOverlayOpen) {
+              focusActiveWorkspaceTarget(ideInstance);
+            }
           });
           return;
         }
         const labId = 'workspace-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
         const ide = ensureIde({ labId, blank: true, title: 'Blank Workspace', files: {} });
-        hideLandingOverlay({ restoreFocus: false });
+        hideLandingOverlay({ restoreFocus: false, ide });
         replaceUrlParams({ workspace: labId });
         saveSessionMeta({ mode: 'blank', kind: 'blank', labId });
+        if (wasOverlayOpen) {
+          focusActiveWorkspaceTarget(ide);
+        }
         if (ide) {
           setTimeout(() => {
             const ed = ide._editor || ide.editor;
@@ -2923,6 +2990,12 @@
       }
 
       function hideLandingOverlay(opts = {}) {
+        const wasOpen = Boolean(
+          !landingOverlay.classList.contains('hidden') &&
+            (landingOverlay.open ||
+              landingOverlay.hasAttribute('open') ||
+              (landingDialogController && landingDialogController.isOpen))
+        );
         landingOverlay.classList.add('hidden');
         if (landingDialogController) {
           landingDialogController.close({ restoreFocus: opts.restoreFocus !== false });
@@ -2930,6 +3003,16 @@
           landingOverlay.close();
         } else {
           landingOverlay.removeAttribute('open');
+        }
+        const active = document.activeElement;
+        if (
+          wasOpen &&
+          (!active ||
+            active === document.body ||
+            active === document.documentElement ||
+            landingOverlay.contains(active))
+        ) {
+          focusActiveWorkspaceTarget(opts && opts.ide ? opts.ide : ideInstance);
         }
       }
 
