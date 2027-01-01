@@ -79,3 +79,13 @@ export {
   syncTablistAria,
   TablistController
 } from './tablist-controller';
+
+export {
+  type InlineFocusLifecycleOptions,
+  type InlineFocusSnapshot,
+  type InlineFocusRestoreAfterRenderOptions,
+  type InlineFocusCloseOptions,
+  DEFAULT_IGNORED_INLINE_FOCUS_SELECTORS,
+  DEFAULT_INLINE_TOOLBAR_SELECTOR,
+  InlineFocusLifecycleController
+} from './inline-focus-lifecycle';

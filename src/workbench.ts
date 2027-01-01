@@ -22319,7 +22319,7 @@ class CodeLabWorkbench {
     }
     if (this._scmDiffManager && typeof this._scmDiffManager.closeInlineDiff === 'function') {
       try {
-        this._scmDiffManager.closeInlineDiff({ skipSync: true });
+        this._scmDiffManager.closeInlineDiff({ skipSync: true, restoreFocus: false });
       } catch (_err) {
         void _err;
       }
@@ -25461,7 +25461,7 @@ class CodeLabWorkbench {
           }
         } else if (action === 'scm-diff-open-editor') {
           const p = actionBtn.dataset.scmPath || this._activeScmDiffFile;
-          this.closeScmDiff();
+          this.closeScmDiff({ restoreFocus: false });
           if (p && Object.hasOwn(this.files, p)) {
             this.openFile(p);
           }
@@ -25574,7 +25574,7 @@ class CodeLabWorkbench {
           const p =
             actionBtn.dataset.scmPath || actionBtn.closest('[data-scm-path]')?.dataset.scmPath;
           if (p) {
-            this.closeScmDiff();
+            this.closeScmDiff({ restoreFocus: false });
             if (Object.hasOwn(this.files, p)) {
               this.openFile(p);
             }
@@ -26001,6 +26001,50 @@ class CodeLabWorkbench {
       (!ae.closest || !ae.closest('#cl-modal-slot, #cl-context-menu-slot, #cl-topbar-menu-slot'))
     ) {
       this._modalReturnFocusEl = ae;
+    }
+  }
+
+  _getInlineDiffFocusController() {
+    if (this._destroyed) return null;
+    if (this._inlineDiffFocusController) return this._inlineDiffFocusController;
+    const mod = getModular();
+    const CtrlCtor =
+      mod && typeof mod.InlineFocusLifecycleController === 'function'
+        ? mod.InlineFocusLifecycleController
+        : null;
+    if (!CtrlCtor) return null;
+    this._inlineDiffFocusController = new CtrlCtor({
+      getScopeRoot: () => this.container || null,
+      onFallbackRestore: () => {
+        this._restoreWorkbenchFocus(null);
+        return true;
+      }
+    });
+    return this._inlineDiffFocusController;
+  }
+
+  _captureInlineDiffTrigger() {
+    const ctrl = this._getInlineDiffFocusController();
+    if (!ctrl) return null;
+    const diffHost = this.container?.querySelector('#cl-inline-diff-container') || null;
+    return ctrl.captureTrigger(diffHost);
+  }
+
+  _restoreInlineDiffFocus() {
+    const ctrl = this._getInlineDiffFocusController();
+    if (ctrl) {
+      return ctrl.restoreOnClose({ restoreFocus: true });
+    }
+    this._restoreWorkbenchFocus(null);
+    return true;
+  }
+
+  _clearInlineDiffReturnFocus() {
+    if (
+      this._inlineDiffFocusController &&
+      typeof this._inlineDiffFocusController.clearReturnFocus === 'function'
+    ) {
+      this._inlineDiffFocusController.clearReturnFocus();
     }
   }
 
@@ -28561,6 +28605,7 @@ class CodeLabWorkbench {
       languageFile: modifiedFile,
       title: `${originalFile} ↔ ${modifiedFile}`
     };
+    this._captureInlineDiffTrigger();
     const manager = this._ensureDiffManager();
     if (manager && typeof manager.openCustomDiff === 'function') {
       return manager.openCustomDiff(diffOpts);
@@ -28614,6 +28659,7 @@ class CodeLabWorkbench {
       this._showToast('Clipboard access is unavailable in this browser context.', 'error');
       return false;
     }
+    this._captureInlineDiffTrigger();
     let clipboardText = '';
     try {
       clipboardText = await navigator.clipboard.readText();
@@ -28638,6 +28684,7 @@ class CodeLabWorkbench {
   }
 
   showDiffModal(targetFile = null, compareTarget = 'solution') {
+    this._captureInlineDiffTrigger();
     const file = targetFile || this.activeFile || this._pickDefaultFile();
     const hasMonacoDiff =
       typeof window !== 'undefined' &&
@@ -39362,6 +39409,7 @@ class CodeLabWorkbench {
       .trim()
       .replace(/^\/+/, '');
     if (!cleanRel) return false;
+    this._captureInlineDiffTrigger();
     if (this.activeTab === '__settings__' || this.activeTab === '__welcome__') {
       this.activeTab = this.activeFile || null;
     }
@@ -39372,24 +39420,32 @@ class CodeLabWorkbench {
     return true;
   }
 
-  closeScmDiff() {
+  closeScmDiff(opts: any = {}) {
     if (!this._activeScmDiffFile) return false;
     this._activeScmDiffFile = null;
     this._activeScmDiffStaged = false;
     this._activeScmDiffOptions = null;
     if (this._scmDiffManager && typeof this._scmDiffManager.closeInlineDiff === 'function') {
       try {
-        this._scmDiffManager.closeInlineDiff();
+        this._scmDiffManager.closeInlineDiff({ skipSync: true, restoreFocus: false });
       } catch (_err) {
         void _err;
       }
     }
     this._syncActiveFileToView();
+    if (opts && opts.restoreFocus === false) {
+      this._clearInlineDiffReturnFocus();
+    } else {
+      this._restoreInlineDiffFocus();
+    }
     return true;
   }
 
   _renderInlineScmDiff(hostEl) {
     if (!hostEl || !this._activeScmDiffFile) return;
+    const focusCtrl = this._getInlineDiffFocusController();
+    focusCtrl?.captureTrigger(hostEl);
+    const focusSnapshot = focusCtrl ? focusCtrl.captureRenderFocus(hostEl) : null;
     const relPath = this._activeScmDiffFile;
     const isStaged = Boolean(this._activeScmDiffStaged);
     const customOpts = this._activeScmDiffOptions;
@@ -39472,10 +39528,12 @@ class CodeLabWorkbench {
 
     if (this._scmDiffManager && typeof this._scmDiffManager.closeInlineDiff === 'function') {
       try {
-        this._scmDiffManager.closeInlineDiff();
+        this._scmDiffManager.closeInlineDiff({ skipSync: true, restoreFocus: false });
       } catch (_err) {
         void _err;
       }
+      hostEl.hidden = false;
+      if (hostEl.style) hostEl.style.display = 'flex';
     }
 
     const navDisabledAttr = canUseMonacoDiff ? '' : ' disabled';
@@ -39520,7 +39578,10 @@ class CodeLabWorkbench {
                 readOnly: true
               })
             : false;
-        if (mounted) return;
+        if (mounted) {
+          focusCtrl?.restoreAfterRender(hostEl, focusSnapshot);
+          return;
+        }
       }
     }
 
@@ -39550,6 +39611,7 @@ class CodeLabWorkbench {
           ${linesHtml || '<div class="codelab-sidebar-empty">No line differences.</div>'}
         </div>
       `;
+    focusCtrl?.restoreAfterRender(hostEl, focusSnapshot);
   }
 
   getDiagnostics() {
@@ -45803,7 +45865,7 @@ class CodeLabWorkbench {
     }
     if (this._scmDiffManager && typeof this._scmDiffManager.closeInlineDiff === 'function') {
       try {
-        this._scmDiffManager.closeInlineDiff();
+        this._scmDiffManager.closeInlineDiff({ skipSync: true, restoreFocus: false });
       } catch (_err) {
         void _err;
       }
@@ -45811,10 +45873,21 @@ class CodeLabWorkbench {
     }
     if (this._diffManager && typeof this._diffManager.closeInlineDiff === 'function') {
       try {
-        this._diffManager.closeInlineDiff();
+        this._diffManager.closeInlineDiff({ skipSync: true, restoreFocus: false });
       } catch (err) {
         this.logger.debug('diffManager.closeInlineDiff failed during destroy.', err);
       }
+    }
+    if (
+      this._inlineDiffFocusController &&
+      typeof this._inlineDiffFocusController.dispose === 'function'
+    ) {
+      try {
+        this._inlineDiffFocusController.dispose();
+      } catch (_err) {
+        void _err;
+      }
+      this._inlineDiffFocusController = null;
     }
     this._disposeSecondaryMonacoEditor();
     if (Array.isArray(this.editorGroups)) {
