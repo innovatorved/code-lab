@@ -1,3 +1,6 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
 import { expect, test } from '@playwright/test';
 
 async function mockGitHubApi(page: import('@playwright/test').Page, files: Record<string, string>) {
@@ -214,5 +217,100 @@ test.describe('Static /github/ Routing & Built-In Starter Catalog', () => {
     await expect(welcomeHost).toBeVisible();
     await expect(welcomeHost.locator('[data-cl-action="welcome-load-template"]')).toHaveCount(0);
     await expect(welcomeHost).toContainText('Walkthroughs');
+  });
+
+  test('404.astro blocks protocol-relative and backslash open redirects while preserving valid fallback paths', async ({
+    page
+  }) => {
+    const astro404Path = path.resolve(
+      process.cwd(),
+      'examples',
+      'cloud-ide',
+      'src',
+      'pages',
+      '404.astro'
+    );
+    const rawAstro = fs.readFileSync(astro404Path, 'utf8');
+    const html404 = rawAstro
+      .replace(/^\uFEFF?\s*---[\s\S]*?---\r?\n?/, '')
+      .replace(/\s+is:(?:inline|global)(?:=(?:"[^"]*"|'[^']*'))?/g, '');
+
+    let targetRequests = 0;
+    const targetServer = http.createServer((_req, res) => {
+      targetRequests += 1;
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<!doctype html><html><body>Target Origin</body></html>');
+    });
+
+    const victimServer = http.createServer((req, res) => {
+      const reqPath = (req.url || '/').split('?')[0];
+      if (reqPath === '/' || reqPath === '/cloud-ide' || reqPath === '/cloud-ide/') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<!doctype html><html><body>Cloud IDE Root</body></html>');
+        return;
+      }
+      res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(html404);
+    });
+
+    await new Promise<void>((resolve) => targetServer.listen(0, '127.0.0.1', () => resolve()));
+    await new Promise<void>((resolve) => victimServer.listen(0, '127.0.0.1', () => resolve()));
+
+    try {
+      const targetAddress = targetServer.address();
+      const victimAddress = victimServer.address();
+      if (
+        !targetAddress ||
+        typeof targetAddress === 'string' ||
+        !victimAddress ||
+        typeof victimAddress === 'string'
+      ) {
+        throw new Error('Failed to bind ephemeral ports');
+      }
+
+      const targetPort = targetAddress.port;
+      const victimOrigin = `http://127.0.0.1:${victimAddress.port}`;
+
+      // Protocol-relative prefix must stay on victimOrigin and make 0 requests to targetServer
+      await page.goto(`${victimOrigin}//localhost:${targetPort}/github/owner/repo`, {
+        waitUntil: 'load'
+      });
+      expect(new URL(page.url()).origin).toBe(victimOrigin);
+      expect(targetRequests).toBe(0);
+      expect(
+        await page.evaluate(() => sessionStorage.getItem('codelab:gh-route-fallback'))
+      ).toBeNull();
+      await expect(page.locator('h1')).toHaveText('Page not found');
+      await page.screenshot({ path: '/tmp/cloud-ide-404-safe.png' });
+
+      // Backslash prefix must also stay on victimOrigin and make 0 requests to targetServer
+      await page.goto(`${victimOrigin}/\\localhost:${targetPort}/github/owner/repo`, {
+        waitUntil: 'load'
+      });
+      expect(new URL(page.url()).origin).toBe(victimOrigin);
+      expect(targetRequests).toBe(0);
+      expect(
+        await page.evaluate(() => sessionStorage.getItem('codelab:gh-route-fallback'))
+      ).toBeNull();
+
+      // Valid /github/owner/repo still redirects to / on victimOrigin and stores fallback path
+      await page.goto(`${victimOrigin}/github/owner/repo`, { waitUntil: 'load' });
+      expect(new URL(page.url()).origin).toBe(victimOrigin);
+      expect(new URL(page.url()).pathname).toBe('/');
+      expect(await page.evaluate(() => sessionStorage.getItem('codelab:gh-route-fallback'))).toBe(
+        '/github/owner/repo'
+      );
+
+      // Valid /cloud-ide/github/owner/repo still redirects to /cloud-ide/ on victimOrigin
+      await page.goto(`${victimOrigin}/cloud-ide/github/owner/repo`, { waitUntil: 'load' });
+      expect(new URL(page.url()).origin).toBe(victimOrigin);
+      expect(new URL(page.url()).pathname).toBe('/cloud-ide/');
+      expect(await page.evaluate(() => sessionStorage.getItem('codelab:gh-route-fallback'))).toBe(
+        '/cloud-ide/github/owner/repo'
+      );
+    } finally {
+      await new Promise<void>((resolve) => victimServer.close(() => resolve()));
+      await new Promise<void>((resolve) => targetServer.close(() => resolve()));
+    }
   });
 });

@@ -19,6 +19,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const vm = require('node:vm');
 const { DOMEvent, localStorageStore } = require('./helpers/mock-dom');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -285,6 +286,122 @@ async function run() {
     assert.equal(parseFromRoute('/github/'), null);
     assert.equal(parseFromRoute('/github/only-owner'), null);
     assert.equal(parseFromRoute('/github/owner/repo/invalid/segment'), null);
+  });
+
+  await test('404.astro blocks protocol-relative and backslash redirects while preserving valid same-origin fallbacks', () => {
+    const fallback404 = fs.readFileSync(
+      path.join(ROOT, 'examples', 'cloud-ide', 'src', 'pages', '404.astro'),
+      'utf8'
+    );
+    const scriptMatch = fallback404.match(/<script\s+is:inline>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch, '404.astro must contain an inline fallback router script');
+    const inlineScript = scriptMatch[1];
+
+    function runFallbackScript(pathname, opts = {}) {
+      const origin = opts.origin || 'https://victim.example';
+      const replaced = [];
+      const stored = new Map();
+      const sessionStorage = opts.blockSessionStorage
+        ? {
+            setItem() {
+              throw new Error('SecurityError: storage blocked');
+            }
+          }
+        : {
+            setItem(k, v) {
+              stored.set(k, v);
+            }
+          };
+      const localStorage = {
+        getItem() {
+          return null;
+        }
+      };
+      const sandbox = {
+        URL,
+        encodeURIComponent,
+        sessionStorage,
+        localStorage,
+        document: {
+          documentElement: {
+            setAttribute() {}
+          }
+        },
+        window: {
+          location: {
+            origin,
+            pathname,
+            replace(target) {
+              replaced.push(target);
+            }
+          }
+        }
+      };
+      vm.runInNewContext(inlineScript, sandbox);
+      return { replaced, stored };
+    }
+
+    // Crafted protocol-relative, backslash, and arbitrary prefixes must NOT redirect or write sessionStorage
+    for (const maliciousPath of [
+      '//localhost:9999/github/owner/repo',
+      '/\\localhost:9999/github/owner/repo',
+      '/%5clocalhost:9999/github/owner/repo',
+      '/evil.example/github/owner/repo',
+      '/cloud-ide\\evil/github/owner/repo',
+      '//evil.example/github.com/owner/repo'
+    ]) {
+      const res = runFallbackScript(maliciousPath);
+      assert.equal(
+        res.replaced.length,
+        0,
+        `Malicious path "${maliciousPath}" must not trigger window.location.replace`
+      );
+      assert.equal(
+        res.stored.size,
+        0,
+        `Malicious path "${maliciousPath}" must not be stored in sessionStorage`
+      );
+
+      const resNoStorage = runFallbackScript(maliciousPath, { blockSessionStorage: true });
+      assert.equal(
+        resNoStorage.replaced.length,
+        0,
+        `Malicious path "${maliciousPath}" must not redirect when sessionStorage is blocked`
+      );
+    }
+
+    // Valid root and /cloud-ide fallback paths still redirect same-origin and persist fallback path
+    const validRoot = runFallbackScript('/github/owner/repo');
+    assert.deepEqual(validRoot.replaced, ['https://victim.example/']);
+    assert.equal(validRoot.stored.get('codelab:gh-route-fallback'), '/github/owner/repo');
+
+    const validDotCom = runFallbackScript('/github.com/owner/repo/tree/main');
+    assert.deepEqual(validDotCom.replaced, ['https://victim.example/']);
+    assert.equal(
+      validDotCom.stored.get('codelab:gh-route-fallback'),
+      '/github.com/owner/repo/tree/main'
+    );
+
+    const validCloudIde = runFallbackScript('/cloud-ide/github/owner/repo');
+    assert.deepEqual(validCloudIde.replaced, ['https://victim.example/cloud-ide/']);
+    assert.equal(
+      validCloudIde.stored.get('codelab:gh-route-fallback'),
+      '/cloud-ide/github/owner/repo'
+    );
+
+    // When sessionStorage is unavailable, ?repo= fallback still redirects to validated same-origin root
+    const validNoStorage = runFallbackScript('/github/owner/repo', { blockSessionStorage: true });
+    assert.deepEqual(validNoStorage.replaced, [
+      'https://victim.example/?repo=' + encodeURIComponent('https://github.com/owner/repo')
+    ]);
+
+    const validCloudIdeNoStorage = runFallbackScript('/cloud-ide/github/owner/repo', {
+      blockSessionStorage: true
+    });
+    assert.deepEqual(validCloudIdeNoStorage.replaced, [
+      'https://victim.example/cloud-ide/?repo=' +
+        encodeURIComponent('https://github.com/owner/repo')
+    ]);
   });
 
   console.log(`\nResults: ${passed} passed, ${failed} failed\n`);
