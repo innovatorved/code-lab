@@ -99,6 +99,7 @@ const SUITES = [
   'tests/test-symbol-cache-palette.js',
   'tests/test-accessibility.js',
   'tests/test-tablist-accessibility.js',
+  'tests/test-tree-controller.js',
   'tests/test-split-editor-groups.js',
   'tests/test-image-preview.js',
   'tests/test-github-routing-starters.js',

@@ -43,10 +43,13 @@ test.describe('WCAG 2.5.8 Target Size (Minimum 24px)', () => {
       }
     }
 
-    // Hover a folder item to reveal .codelab-node-action buttons and check their bounding boxes
-    await page.locator('.codelab-folder-item').first().hover();
+    // Verify sibling explorer toolbar action buttons meet >= 24px target size
     const actionBoxes = await page.evaluate(() => {
-      return Array.from(document.querySelectorAll('.codelab-node-action'))
+      return Array.from(
+        document.querySelectorAll(
+          '#cl-sidebar-explorer .codelab-explorer__actions .codelab-explorer__btn'
+        )
+      )
         .map((el) => {
           const r = el.getBoundingClientRect();
           return { w: r.width, h: r.height };

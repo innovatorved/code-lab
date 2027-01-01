@@ -4005,12 +4005,14 @@ async function runTier4() {
       const fileRow = rows.find((r) => r.getAttribute('data-cl-problem-file') === 'app.js');
       const wsRow = rows.find((r) => r.classList.contains('codelab-problem-item--static'));
       assert.ok(fileRow, 'File diagnostic row should be interactive');
-      assert.equal(fileRow.getAttribute('role'), 'button');
-      assert.equal(fileRow.getAttribute('tabindex'), '0');
+      assert.equal(fileRow.getAttribute('role'), 'treeitem');
+      assert.equal(fileRow.getAttribute('tabindex'), '-1');
+      assert.equal(fileRow.getAttribute('aria-disabled'), null);
 
       assert.ok(wsRow, 'Workspace diagnostic row should have codelab-problem-item--static class');
-      assert.equal(wsRow.getAttribute('role'), null, 'Workspace row must not have role="button"');
-      assert.equal(wsRow.getAttribute('tabindex'), null, 'Workspace row must not have tabindex');
+      assert.equal(wsRow.getAttribute('role'), 'treeitem');
+      assert.equal(wsRow.getAttribute('aria-disabled'), 'true');
+      assert.equal(wsRow.getAttribute('tabindex'), '-1');
       assert.equal(
         wsRow.getAttribute('data-cl-problem-file'),
         null,

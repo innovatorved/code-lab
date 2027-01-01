@@ -9742,7 +9742,7 @@ class CodeLabWorkbench {
               <div class="codelab-sidebar__view" id="cl-sidebar-explorer" data-sidebar-view="explorer" ${this.activeSidebarView === 'explorer' ? '' : 'hidden'}>
                 <div class="codelab-explorer__header">
                   <span>Explorer</span>
-                  <div class="codelab-explorer__actions">
+                  <div class="codelab-explorer__actions" role="toolbar" aria-label="Explorer actions">
                     <button type="button" class="codelab-explorer__btn" data-cl-action="new-file-root" title="New File" aria-label="New File">${CL_ICONS.plus}</button>
                     <button type="button" class="codelab-explorer__btn" data-cl-action="new-folder-root" title="New Folder" aria-label="New Folder">${CL_ICONS.folder}</button>
                     <button type="button" class="codelab-explorer__btn" data-cl-action="refresh-explorer" title="Refresh Explorer" aria-label="Refresh Explorer">${CL_ICONS.refresh}</button>
@@ -10204,6 +10204,7 @@ class CodeLabWorkbench {
     this._updateStatusBar();
     this._updateRunStateUI();
     this._bindTablistControllers();
+    this._bindExplorerTreeController();
 
     if (this._eventsBound) {
       this._bindSplitters();
@@ -10657,6 +10658,278 @@ class CodeLabWorkbench {
       }
     }
     this._secondaryTablistController = null;
+  }
+
+  _disposeExplorerTreeController() {
+    if (
+      this._explorerTreeController &&
+      typeof this._explorerTreeController.dispose === 'function'
+    ) {
+      try {
+        this._explorerTreeController.dispose();
+      } catch (_err) {
+        void _err;
+      }
+    }
+    this._explorerTreeController = null;
+  }
+
+  _disposeProblemsTreeController() {
+    if (
+      this._problemsTreeController &&
+      typeof this._problemsTreeController.dispose === 'function'
+    ) {
+      try {
+        this._problemsTreeController.dispose();
+      } catch (_err) {
+        void _err;
+      }
+    }
+    this._problemsTreeController = null;
+  }
+
+  _disposeTreeControllers() {
+    this._disposeExplorerTreeController();
+    this._disposeProblemsTreeController();
+  }
+
+  _getActiveExplorerTargetFolder() {
+    const explorerTree = this._getExplorerTree();
+    const knownFolders =
+      typeof this._getAllKnownFolders === 'function' ? this._getAllKnownFolders() : new Set();
+    const isFolderPath = (p) =>
+      Boolean(p && knownFolders.has(p) && !Object.hasOwn(this.files || {}, p));
+    if (explorerTree) {
+      const selected = explorerTree.getSelectedPaths();
+      if (selected.length === 1 && isFolderPath(selected[0])) {
+        return selected[0];
+      }
+      const focused = explorerTree.getFocusedPath();
+      if (isFolderPath(focused)) {
+        return focused;
+      }
+    }
+    return this.explorerFolder || '';
+  }
+
+  _syncExplorerToolbarScope() {
+    if (!this.container) return;
+    const actionsEl = this.container.querySelector(
+      '#cl-sidebar-explorer .codelab-explorer__actions'
+    );
+    if (!actionsEl) return;
+    const targetFolder = this._getActiveExplorerTargetFolder();
+    const newFileBtn = actionsEl.querySelector('[data-cl-action="new-file-root"]');
+    const newFolderBtn = actionsEl.querySelector('[data-cl-action="new-folder-root"]');
+    if (newFileBtn) {
+      const label = targetFolder ? `New File in ${targetFolder}` : 'New File';
+      newFileBtn.setAttribute('title', label);
+      newFileBtn.setAttribute('aria-label', label);
+      if (targetFolder) {
+        newFileBtn.setAttribute('data-cl-target-folder', targetFolder);
+      } else {
+        newFileBtn.removeAttribute('data-cl-target-folder');
+      }
+    }
+    if (newFolderBtn) {
+      const label = targetFolder ? `New Folder in ${targetFolder}` : 'New Folder';
+      newFolderBtn.setAttribute('title', label);
+      newFolderBtn.setAttribute('aria-label', label);
+      if (targetFolder) {
+        newFolderBtn.setAttribute('data-cl-target-folder', targetFolder);
+      } else {
+        newFolderBtn.removeAttribute('data-cl-target-folder');
+      }
+    }
+  }
+
+  _bindExplorerTreeController() {
+    this._disposeExplorerTreeController();
+    if (!this.container) return;
+    const explorerEl = this.container.querySelector('#cl-explorer-list');
+    if (!explorerEl) return;
+    const mod = getModular();
+    const ControllerCtor =
+      mod && typeof mod.TreeController === 'function' ? mod.TreeController : null;
+    if (!ControllerCtor) return;
+
+    this._explorerTreeController = new ControllerCtor({
+      container: explorerEl,
+      getLiveContainer: () => this.container && this.container.querySelector('#cl-explorer-list'),
+      syncHierarchy: true,
+      shouldHandleKeyDown: (ev) => {
+        if (
+          ev.shiftKey &&
+          (ev.key === 'ArrowDown' || ev.key === 'ArrowUp' || ev.key === 'Home' || ev.key === 'End')
+        ) {
+          return false;
+        }
+        return true;
+      },
+      onFocusChange: (item) => {
+        const treeCtrl = this._getExplorerTree();
+        const path =
+          item.dataset.clFile ||
+          item.dataset.clFolder ||
+          (item.closest && item.closest('.codelab-folder-item')?.dataset.clFolder) ||
+          '';
+        if (treeCtrl && path) {
+          treeCtrl.setFocusedPath(path);
+        }
+        const liveExplorer = this.container && this.container.querySelector('#cl-explorer-list');
+        if (liveExplorer) {
+          const allItems = Array.from(liveExplorer.querySelectorAll('[role="treeitem"]')) as any[];
+          for (const candidate of allItems) {
+            const rowWrap =
+              candidate.classList &&
+              candidate.classList.contains('codelab-folder-toggle') &&
+              candidate.closest
+                ? candidate.closest('.codelab-folder-item')
+                : candidate;
+            if (rowWrap && rowWrap.classList) {
+              rowWrap.classList.toggle('is-focused', candidate === item);
+            }
+          }
+        }
+        this._syncExplorerToolbarScope();
+      },
+      onExpand: (item) => {
+        const folder =
+          item.dataset.clFolder ||
+          (item.closest && item.closest('.codelab-folder-item')?.dataset.clFolder) ||
+          '';
+        if (folder && this.collapsedFolders.has(folder)) {
+          this.collapsedFolders.delete(folder);
+          this._saveState({ uiOnly: true });
+          this._pendingExplorerFocusPath = folder;
+          this._renderFileLists();
+        }
+      },
+      onCollapse: (item) => {
+        const folder =
+          item.dataset.clFolder ||
+          (item.closest && item.closest('.codelab-folder-item')?.dataset.clFolder) ||
+          '';
+        if (folder && !this.collapsedFolders.has(folder)) {
+          this.collapsedFolders.add(folder);
+          this._saveState({ uiOnly: true });
+          this._pendingExplorerFocusPath = folder;
+          this._renderFileLists();
+        }
+      },
+      onActivate: (item, _idx, ev) => {
+        if (item.classList && item.classList.contains('codelab-scope-up')) {
+          if (typeof item.click === 'function') item.click();
+          return;
+        }
+        const treeCtrl = this._getExplorerTree();
+        const folder =
+          item.dataset.clFolder ||
+          (item.closest && item.closest('.codelab-folder-item')?.dataset.clFolder) ||
+          '';
+        const file = item.dataset.clFile || '';
+        const targetPath = folder || file;
+        if (!targetPath) return;
+        if (ev.key === ' ') {
+          if (treeCtrl) {
+            treeCtrl.toggleSelect(targetPath);
+            this._pendingExplorerFocusPath = targetPath;
+            this._renderFileLists();
+          } else if (folder) {
+            this._pendingExplorerFocusPath = folder;
+            this.toggleFolder(folder);
+          } else if (file) {
+            this._pendingExplorerFocusPath = file;
+            this.openFile(file);
+          }
+          return;
+        }
+        if (folder) {
+          this._pendingExplorerFocusPath = folder;
+          this.toggleFolder(folder);
+        } else if (file) {
+          if (treeCtrl) treeCtrl.selectSingle(file);
+          this._pendingExplorerFocusPath = file;
+          this.openFile(file);
+        }
+      },
+      getItemLabel: (item) => {
+        const nameEl =
+          item.querySelector &&
+          (item.querySelector('.codelab-folder-name') ||
+            item.querySelector('.codelab-file-name') ||
+            item.querySelector('.codelab-scope-up__label'));
+        return nameEl ? String(nameEl.textContent || '') : String(item.textContent || '');
+      }
+    });
+  }
+
+  _bindProblemsTreeController(listEl) {
+    this._disposeProblemsTreeController();
+    if (!listEl) return;
+    const mod = getModular();
+    const ControllerCtor =
+      mod && typeof mod.TreeController === 'function' ? mod.TreeController : null;
+    if (!ControllerCtor) return;
+
+    this._problemsTreeController = new ControllerCtor({
+      container: listEl,
+      getLiveContainer: () => this.container && this.container.querySelector('#cl-problems-list'),
+      syncHierarchy: true,
+      onExpand: (item) => {
+        const groupKey = item.dataset.problemGroup;
+        if (!groupKey) return;
+        if (!this._collapsedProblemFiles) this._collapsedProblemFiles = new Set();
+        if (this._collapsedProblemFiles.has(groupKey)) {
+          this._collapsedProblemFiles.delete(groupKey);
+          this._pendingProblemFocusGroup = groupKey;
+          const bodyEl = this.container && this.container.querySelector('#cl-drawer-body');
+          if (bodyEl && this.drawerTab === 'problems') {
+            this._renderProblemsPanel(bodyEl);
+          }
+        }
+      },
+      onCollapse: (item) => {
+        const groupKey = item.dataset.problemGroup;
+        if (!groupKey) return;
+        if (!this._collapsedProblemFiles) this._collapsedProblemFiles = new Set();
+        if (!this._collapsedProblemFiles.has(groupKey)) {
+          this._collapsedProblemFiles.add(groupKey);
+          this._pendingProblemFocusGroup = groupKey;
+          const bodyEl = this.container && this.container.querySelector('#cl-drawer-body');
+          if (bodyEl && this.drawerTab === 'problems') {
+            this._renderProblemsPanel(bodyEl);
+          }
+        }
+      },
+      onActivate: (item) => {
+        const groupKey = item.dataset.problemGroup;
+        if (groupKey) {
+          if (!this._collapsedProblemFiles) this._collapsedProblemFiles = new Set();
+          if (this._collapsedProblemFiles.has(groupKey)) {
+            this._collapsedProblemFiles.delete(groupKey);
+          } else {
+            this._collapsedProblemFiles.add(groupKey);
+          }
+          this._pendingProblemFocusGroup = groupKey;
+          const bodyEl = this.container && this.container.querySelector('#cl-drawer-body');
+          if (bodyEl && this.drawerTab === 'problems') {
+            this._renderProblemsPanel(bodyEl);
+          }
+          return;
+        }
+        if (item.dataset.clProblemFile && typeof item.click === 'function') {
+          item.click();
+        }
+      },
+      getItemLabel: (item) => {
+        const labelEl =
+          item.querySelector &&
+          (item.querySelector('.codelab-problems-group__file') ||
+            item.querySelector('.codelab-problem-item__msg'));
+        return labelEl ? String(labelEl.textContent || '') : String(item.textContent || '');
+      }
+    });
   }
 
   _bindSecondaryTablistController() {
@@ -11506,11 +11779,18 @@ class CodeLabWorkbench {
       : this.activeFile || (visibleRows[0] ? visibleRows[0].path : null);
     const focusedPath = explorerTree ? explorerTree.getFocusedPath() : null;
 
-    const renderNode = (node, depth, gitStatusMap) => {
+    const renderNode = (node, depth, gitStatusMap, leadingSiblingCount = 0) => {
       const sortedFolders = (Array.from(node.folders.values()) as any[]).sort((a, b) =>
         a.name.localeCompare(b.name)
       );
+      const sortedFiles = (Array.from(node.files.entries()) as [string, string][]).sort((a, b) =>
+        a[0].localeCompare(b[0])
+      );
+      const siblingSetSize = leadingSiblingCount + sortedFolders.length + sortedFiles.length;
+      let siblingPos = leadingSiblingCount;
+
       for (const fNode of sortedFolders) {
+        siblingPos += 1;
         const isCollapsed = this.collapsedFolders.has(fNode.fullPath);
         const indent = depth * 14 + 10;
         const isRenamingFolder = Boolean(
@@ -11544,28 +11824,26 @@ class CodeLabWorkbench {
             .join(' ');
           treeHtml += `
               <div role="none" class="${folderRowClasses}" draggable="true" data-cl-folder="${escapeHtml(fNode.fullPath)}" data-folder="${escapeHtml(fNode.fullPath)}" data-cl-drop-folder="${escapeHtml(fNode.fullPath)}" data-depth="${depth}" style="padding-left: ${indent}px;">
-                <button type="button" role="treeitem" aria-expanded="${!isCollapsed}" aria-selected="${isFolderSelected}" aria-level="${depth + 1}" tabindex="${folderTabIndex}" class="codelab-folder-toggle" data-cl-action="toggle-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="${isCollapsed ? 'Expand' : 'Collapse'} ${escapeHtml(fNode.name)}">
+                <button type="button" role="treeitem" aria-expanded="${!isCollapsed}" aria-selected="${isFolderSelected}" aria-level="${depth + 1}" aria-setsize="${siblingSetSize}" aria-posinset="${siblingPos}" tabindex="${folderTabIndex}" class="codelab-folder-toggle" data-cl-action="toggle-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="${isCollapsed ? 'Expand' : 'Collapse'} ${escapeHtml(fNode.name)}">
                   <span class="codelab-chevron" aria-hidden="true">${isCollapsed ? CL_ICONS.chevronRight : CL_ICONS.chevronDown}</span>
                   <span class="codelab-folder-icon" aria-hidden="true">${CL_ICONS.folder}</span>
                   <span class="codelab-folder-name" title="${escapeHtml(fNode.name)}">${escapeHtml(fNode.name)}</span>
                 </button>
-                <div class="codelab-node-actions">
-                  <button type="button" class="codelab-node-action" data-cl-action="new-file-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="New File in ${escapeHtml(fNode.name)}" aria-label="New File in ${escapeHtml(fNode.name)}">${CL_ICONS.plus}</button>
-                  <button type="button" class="codelab-node-action" data-cl-action="new-folder-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="New Folder in ${escapeHtml(fNode.name)}" aria-label="New Folder in ${escapeHtml(fNode.name)}">${CL_ICONS.folder}</button>
-                  <button type="button" class="codelab-node-action" data-cl-action="rename-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="Rename Folder" aria-label="Rename Folder ${escapeHtml(fNode.name)}">✎</button>
-                  <button type="button" class="codelab-node-action" data-cl-action="delete-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="Delete Folder" aria-label="Delete Folder ${escapeHtml(fNode.name)}">${CL_ICONS.trash}</button>
-                </div>
               </div>
             `;
         }
 
-        if (
-          this.creatingItem &&
-          this.creatingItem.parentFolder === fNode.fullPath &&
-          !isCollapsed
-        ) {
-          const createIndent = (depth + 1) * 14 + 10;
-          treeHtml += `
+        const hasCreatingChild = Boolean(
+          this.creatingItem && this.creatingItem.parentFolder === fNode.fullPath && !isCollapsed
+        );
+        const hasVisibleChildren =
+          !isCollapsed && (fNode.folders.size > 0 || fNode.files.size > 0 || hasCreatingChild);
+
+        if (hasVisibleChildren) {
+          treeHtml += `<div role="group" class="codelab-folder-children" data-cl-folder-group="${escapeHtml(fNode.fullPath)}" aria-label="${escapeHtml(fNode.name)}">`;
+          if (hasCreatingChild) {
+            const createIndent = (depth + 1) * 14 + 10;
+            treeHtml += `
               <div class="codelab-tree-create-wrap">
                 <div class="codelab-tree-create-row" style="padding-left: ${createIndent}px;">
                   <span class="codelab-tree-create-icon">${this.creatingItem.type === 'folder' ? CL_ICONS.folder : CL_ICONS.file}</span>
@@ -11574,17 +11852,14 @@ class CodeLabWorkbench {
                 <div id="cl-tree-input-error" class="codelab-tree-input-error" role="alert" hidden></div>
               </div>
             `;
-        }
-
-        if (!isCollapsed) {
-          renderNode(fNode, depth + 1, gitStatusMap);
+          }
+          renderNode(fNode, depth + 1, gitStatusMap, 0);
+          treeHtml += `</div>`;
         }
       }
 
-      const sortedFiles = (Array.from(node.files.entries()) as [string, string][]).sort((a, b) =>
-        a[0].localeCompare(b[0])
-      );
       for (const [baseName, fullPath] of sortedFiles) {
+        siblingPos += 1;
         const isActive = fullPath === this.activeFile;
         const badge = fullPath.endsWith('.md')
           ? 'DOC'
@@ -11657,7 +11932,7 @@ class CodeLabWorkbench {
             .filter(Boolean)
             .join(' ');
           treeHtml += `
-              <button type="button" role="treeitem" aria-level="${depth + 1}" aria-selected="${isFileSelected}" tabindex="${fileTabIndex}" class="${fileClasses}"${isFileDirty ? ' data-dirty="true"' : ''}${gitBadgeCode ? ` data-git-status="${gitBadgeCode}"` : ''} draggable="true" data-cl-file="${escapeHtml(fullPath)}" data-file="${escapeHtml(fullPath)}" data-depth="${depth}" style="padding-left: ${indent}px;">
+              <button type="button" role="treeitem" aria-level="${depth + 1}" aria-setsize="${siblingSetSize}" aria-posinset="${siblingPos}" aria-selected="${isFileSelected}" tabindex="${fileTabIndex}" class="${fileClasses}"${isFileDirty ? ' data-dirty="true"' : ''}${gitBadgeCode ? ` data-git-status="${gitBadgeCode}"` : ''} draggable="true" data-cl-file="${escapeHtml(fullPath)}" data-file="${escapeHtml(fullPath)}" data-depth="${depth}" style="padding-left: ${indent}px;">
                 <span class="codelab-file-icon" aria-hidden="true">${fileIcon}</span>
                 <span class="codelab-file-name" title="${escapeHtml(baseName)}">${escapeHtml(baseName)}</span>
                 ${isFileDirty ? '<span class="codelab-file-dirty" title="Unsaved changes" aria-hidden="true"></span>' : ''}
@@ -11681,8 +11956,9 @@ class CodeLabWorkbench {
     }
 
     if (scope) {
+      const rootTotal = 1 + (renderRoot ? renderRoot.folders.size + renderRoot.files.size : 0);
       treeHtml += `
-          <button type="button" role="treeitem" aria-level="1" class="codelab-scope-up" data-cl-folder-option="" title="Back to workspace root">
+          <button type="button" role="treeitem" aria-level="1" aria-setsize="${rootTotal}" aria-posinset="1" tabindex="-1" class="codelab-scope-up" data-cl-folder-option="" title="Back to workspace root">
             <span class="codelab-scope-up__arrow" aria-hidden="true">←</span>
             <span class="codelab-scope-up__label">workspace</span>
           </button>
@@ -11713,7 +11989,7 @@ class CodeLabWorkbench {
           void _e;
         }
       }
-      renderNode(renderRoot, 0, gitStatusMap);
+      renderNode(renderRoot, 0, gitStatusMap, scope ? 1 : 0);
     }
 
     const isEmptyExplorerState = Boolean(
@@ -11744,6 +12020,11 @@ class CodeLabWorkbench {
     }
     explorerEl.setAttribute('aria-label', 'Workspace files');
     explorerEl.innerHTML = treeHtml;
+
+    if (!isEmptyExplorerState && this._explorerTreeController) {
+      this._explorerTreeController.sync();
+    }
+    this._syncExplorerToolbarScope();
 
     if (restoreFocusPath && !this.creatingItem && !this.renamingItem) {
       this._focusExplorerTreeItem(restoreFocusPath);
@@ -12756,6 +13037,7 @@ class CodeLabWorkbench {
     }
     const ctrl = this._getExplorerTree();
     if (ctrl) ctrl.setFocusedPath(clean);
+    this._syncExplorerToolbarScope();
     if (typeof match.focus === 'function') {
       match.focus();
     }
@@ -15673,14 +15955,19 @@ class CodeLabWorkbench {
       if (!grouped.has(fKey)) grouped.set(fKey, []);
       grouped.get(fKey).push(p);
     }
+    const groupEntries = Array.from(grouped.entries()).filter(
+      ([, items]) => Array.isArray(items) && items.length > 0
+    );
+    const totalGroups = groupEntries.length;
     const groupsHtml = [];
-    for (const [fileKey, items] of grouped.entries()) {
-      if (!items || items.length === 0) continue;
+    for (let groupIdx = 0; groupIdx < totalGroups; groupIdx++) {
+      const [fileKey, items] = groupEntries[groupIdx];
       const isCollapsed = this._collapsedProblemFiles.has(fileKey);
+      const groupTabIndex = groupIdx === 0 ? '0' : '-1';
       const rowsHtml = isCollapsed
         ? ''
         : items
-            .map((p) => {
+            .map((p, itemIdx) => {
               const sev =
                 p.severity === 'error' ? 'error' : p.severity === 'warning' ? 'warning' : 'info';
               const sevLabel = sev === 'error' ? 'Error' : sev === 'warning' ? 'Warning' : 'Info';
@@ -15699,14 +15986,13 @@ class CodeLabWorkbench {
               const filePath = String(p.file || '').trim();
               const isInteractive = Boolean(filePath);
               const staticCls = isInteractive ? '' : ' codelab-problem-item--static';
+              const treeItemAttrs = ` role="treeitem" aria-level="2" aria-setsize="${items.length}" aria-posinset="${itemIdx + 1}" tabindex="-1"`;
               const interactiveAttrs = isInteractive
-                ? ` data-cl-problem-file="${escapeHtml(filePath)}" data-problem-file="${escapeHtml(filePath)}" data-cl-diag-file="${escapeHtml(filePath)}" data-cl-problem-line="${ln}" data-cl-problem-col="${col}" role="button" tabindex="0"`
-                : ` data-cl-diag-file=""`;
-              const ariaLabel = isInteractive
-                ? `${sevLabel} in ${filePath} at line ${ln}, column ${col}: ${p.message || ''}`
-                : `${sevLabel} in workspace: ${p.message || ''}`;
+                ? ` data-cl-problem-file="${escapeHtml(filePath)}" data-problem-file="${escapeHtml(filePath)}" data-cl-diag-file="${escapeHtml(filePath)}" data-cl-problem-line="${ln}" data-cl-problem-col="${col}"${treeItemAttrs}`
+                : ` data-cl-diag-file=""${treeItemAttrs} aria-disabled="true"`;
               return `
-            <div class="codelab-problem-item codelab-problem-row ${cls}${staticCls}"${interactiveAttrs} aria-label="${escapeHtml(ariaLabel)}">
+            <div class="codelab-problem-item codelab-problem-row ${cls}${staticCls}"${interactiveAttrs}>
+              <span class="codelab-sr-only">${sevLabel}: </span>
               <span class="codelab-problem-item__icon" aria-hidden="true">${icon}</span>
               <span class="codelab-problem-item__msg">${escapeHtml(p.message || '')}</span>
               ${srcTag}
@@ -15716,31 +16002,61 @@ class CodeLabWorkbench {
             })
             .join('');
       groupsHtml.push(`
-          <div class="codelab-problems-group ${isCollapsed ? 'is-collapsed' : ''}" data-problem-group-file="${escapeHtml(fileKey)}">
-            <button type="button" class="codelab-problems-group__header" data-cl-action="toggle-problem-group" data-problem-group="${escapeHtml(fileKey)}" aria-expanded="${!isCollapsed}" title="Toggle ${escapeHtml(fileKey)} problems">
+          <div role="none" class="codelab-problems-group ${isCollapsed ? 'is-collapsed' : ''}" data-problem-group-file="${escapeHtml(fileKey)}">
+            <button type="button" role="treeitem" aria-expanded="${!isCollapsed}" aria-level="1" aria-setsize="${totalGroups}" aria-posinset="${groupIdx + 1}" tabindex="${groupTabIndex}" class="codelab-problems-group__header" data-cl-action="toggle-problem-group" data-problem-group="${escapeHtml(fileKey)}" title="Toggle ${escapeHtml(fileKey)} problems">
               <span class="codelab-problems-group__chevron" aria-hidden="true">${isCollapsed ? '▸' : '▾'}</span>
               <span class="codelab-problems-group__file">${escapeHtml(fileKey)}</span>
               <span class="codelab-badge">${items.length}</span>
             </button>
-            <div class="codelab-problems-group__items" ${isCollapsed ? 'hidden' : ''}>${rowsHtml}</div>
+            ${isCollapsed ? '' : `<div role="group" class="codelab-problems-group__items" aria-label="${escapeHtml(fileKey)} problems">${rowsHtml}</div>`}
           </div>
         `);
     }
     return groupsHtml.join('');
   }
 
-  _bindProblemItemKeyboard(scopeEl) {
-    if (!scopeEl || typeof scopeEl.querySelectorAll !== 'function') return;
-    scopeEl.querySelectorAll('.codelab-problem-item[role="button"]').forEach((item) => {
-      if (item._clKeyBound) return;
-      item._clKeyBound = true;
-      item.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          item.click();
+  _syncProblemsListTree(listEl) {
+    if (!listEl) return;
+    const hasTreeItems = Boolean(listEl.querySelector('[role="treeitem"]'));
+    listEl.setAttribute('role', hasTreeItems ? 'tree' : 'region');
+    listEl.setAttribute('aria-label', 'Problems');
+    if (hasTreeItems) {
+      if (!this._problemsTreeController || this._problemsTreeControllerEl !== listEl) {
+        this._problemsTreeControllerEl = listEl;
+        this._bindProblemsTreeController(listEl);
+      } else {
+        this._problemsTreeController.sync();
+      }
+      const pendingGroup = this._pendingProblemFocusGroup || null;
+      this._pendingProblemFocusGroup = null;
+      if (pendingGroup) {
+        const headers = Array.from(
+          listEl.querySelectorAll('.codelab-problems-group__header[data-problem-group]')
+        ) as any[];
+        const targetHeader = headers.find((h) => h.dataset.problemGroup === pendingGroup) || null;
+        if (targetHeader) {
+          if (this._problemsTreeController) {
+            this._problemsTreeController.sync(targetHeader);
+          }
+          if (typeof targetHeader.focus === 'function') {
+            targetHeader.focus();
+          }
         }
-      });
-    });
+      }
+    } else {
+      this._pendingProblemFocusGroup = null;
+      this._disposeProblemsTreeController();
+      this._problemsTreeControllerEl = null;
+    }
+  }
+
+  _bindProblemItemKeyboard(scopeEl) {
+    if (!scopeEl || typeof scopeEl.querySelector !== 'function') return;
+    const listEl =
+      scopeEl.id === 'cl-problems-list' ? scopeEl : scopeEl.querySelector('#cl-problems-list');
+    if (listEl) {
+      this._syncProblemsListTree(listEl);
+    }
   }
 
   _renderProblemsPanel(bodyEl, diagnosticsSnapshot?) {
@@ -23951,6 +24267,7 @@ class CodeLabWorkbench {
         Boolean(e.target.closest('.codelab-context-menu'));
 
       if (
+        !e.defaultPrevented &&
         inExplorer &&
         !inMonaco &&
         !inContextMenu &&
@@ -25039,12 +25356,24 @@ class CodeLabWorkbench {
           if (!this.sidebarVisible || this.activeSidebarView !== 'explorer') {
             this.setSidebarView('explorer', { ensureOpen: true, focus: false });
           }
-          this.startInlineCreate('file', this.explorerFolder || '');
+          const fromExplorerToolbar = Boolean(
+            actionBtn.closest && actionBtn.closest('.codelab-explorer__actions')
+          );
+          const targetFolder = fromExplorerToolbar
+            ? this._getActiveExplorerTargetFolder()
+            : this.explorerFolder || '';
+          this.startInlineCreate('file', targetFolder);
         } else if (action === 'new-folder-root') {
           if (!this.sidebarVisible || this.activeSidebarView !== 'explorer') {
             this.setSidebarView('explorer', { ensureOpen: true, focus: false });
           }
-          this.startInlineCreate('folder', this.explorerFolder || '');
+          const fromExplorerToolbar = Boolean(
+            actionBtn.closest && actionBtn.closest('.codelab-explorer__actions')
+          );
+          const targetFolder = fromExplorerToolbar
+            ? this._getActiveExplorerTargetFolder()
+            : this.explorerFolder || '';
+          this.startInlineCreate('folder', targetFolder);
         } else if (action === 'new-file-folder') {
           const folder = actionBtn.dataset.clFolder || '';
           this.startInlineCreate('file', folder);
@@ -25148,6 +25477,7 @@ class CodeLabWorkbench {
             if (!this._collapsedProblemFiles) this._collapsedProblemFiles = new Set();
             if (this._collapsedProblemFiles.has(fKey)) this._collapsedProblemFiles.delete(fKey);
             else this._collapsedProblemFiles.add(fKey);
+            this._pendingProblemFocusGroup = fKey;
             const bodyEl = this.container.querySelector('#cl-drawer-body');
             if (bodyEl && this.drawerTab === 'problems') {
               this._renderProblemsPanel(bodyEl);
@@ -25853,7 +26183,7 @@ class CodeLabWorkbench {
       }
 
       const folderItem = e.target.closest('.codelab-folder-item');
-      if (folderItem && !e.target.closest('.codelab-node-action, [data-cl-action]')) {
+      if (folderItem && !e.target.closest('[data-cl-action]')) {
         const folder = folderItem.dataset.clFolder;
         if (folder) this.toggleFolder(folder);
         return;
@@ -26342,7 +26672,8 @@ class CodeLabWorkbench {
         returnFocusEl:
           anchorEl.querySelector && anchorEl.querySelector('.codelab-folder-toggle')
             ? anchorEl.querySelector('.codelab-folder-toggle')
-            : anchorEl
+            : anchorEl,
+        returnFocusPath: clickedPath
       });
       return true;
     };
@@ -26392,7 +26723,7 @@ class CodeLabWorkbench {
             danger: true
           }
         ],
-        { returnFocusEl: fileEl }
+        { returnFocusEl: fileEl, returnFocusPath: fname }
       );
       return true;
     }
@@ -26402,6 +26733,12 @@ class CodeLabWorkbench {
       const folder = folderEl.dataset.clFolder || folderEl.dataset.folder;
       if (openMultiSelectMenu(folderEl, folder)) return true;
       const pos = resolveCoords(folderEl, 120, 120);
+      const folderToggleEl =
+        folderEl.querySelector && folderEl.querySelector('.codelab-folder-toggle[role="treeitem"]')
+          ? folderEl.querySelector('.codelab-folder-toggle[role="treeitem"]')
+          : folderEl.querySelector && folderEl.querySelector('.codelab-folder-toggle')
+            ? folderEl.querySelector('.codelab-folder-toggle')
+            : folderEl;
       this.openContextMenu(
         pos.x,
         pos.y,
@@ -26439,7 +26776,7 @@ class CodeLabWorkbench {
             danger: true
           }
         ],
-        { returnFocusEl: folderEl }
+        { returnFocusEl: folderToggleEl, returnFocusPath: folder }
       );
       return true;
     }
@@ -26448,6 +26785,10 @@ class CodeLabWorkbench {
     if (explorerListEl) {
       const rootTarget = this.explorerFolder || '';
       const pos = resolveCoords(explorerListEl, 120, 120);
+      const activeTreeItem =
+        explorerListEl.querySelector('[role="treeitem"][tabindex="0"]') ||
+        explorerListEl.querySelector('[role="treeitem"]') ||
+        explorerListEl;
       this.openContextMenu(
         pos.x,
         pos.y,
@@ -26463,7 +26804,7 @@ class CodeLabWorkbench {
             disabled: !hasExplorerClipboard
           }
         ],
-        { returnFocusEl: explorerListEl }
+        { returnFocusEl: activeTreeItem }
       );
       return true;
     }
@@ -26474,8 +26815,16 @@ class CodeLabWorkbench {
   openContextMenu(x, y, items = [], opts: any = {}) {
     const slot = this.container.querySelector('#cl-context-menu-slot');
     if (!slot) return;
+    this._contextMenuReturnFocusPath =
+      opts && opts.returnFocusPath ? String(opts.returnFocusPath) : null;
     if (opts && opts.returnFocusEl) {
-      this._contextMenuReturnFocusEl = opts.returnFocusEl;
+      const candidate = opts.returnFocusEl;
+      this._contextMenuReturnFocusEl =
+        candidate.classList &&
+        candidate.classList.contains('codelab-folder-item') &&
+        typeof candidate.querySelector === 'function'
+          ? candidate.querySelector('.codelab-folder-toggle') || candidate
+          : candidate;
     } else if (typeof document !== 'undefined') {
       const ae = document.activeElement;
       if (
@@ -26592,16 +26941,50 @@ class CodeLabWorkbench {
     const slot = this.container ? this.container.querySelector('#cl-context-menu-slot') : null;
     const hadMenu = Boolean(slot && slot.innerHTML && slot.innerHTML.trim() !== '');
     const prior = this._contextMenuReturnFocusEl || null;
+    const priorPath = this._contextMenuReturnFocusPath || null;
+    const activeBeforeClose = typeof document !== 'undefined' ? document.activeElement : null;
+    const wasFocusInMenu = Boolean(
+      slot &&
+      activeBeforeClose &&
+      typeof slot.contains === 'function' &&
+      slot.contains(activeBeforeClose)
+    );
     this._contextMenuReturnFocusEl = null;
+    this._contextMenuReturnFocusPath = null;
     if (slot) slot.innerHTML = '';
     if (hadMenu && (!opts || opts.restoreFocus !== false) && typeof document !== 'undefined') {
       const ae = document.activeElement;
       if (
+        wasFocusInMenu ||
+        (opts && opts.restoreFocus === true) ||
         !ae ||
         ae === document.body ||
         ae === document.documentElement ||
-        ae.isConnected === false
+        ae.isConnected === false ||
+        (this.container &&
+          typeof this.container.contains === 'function' &&
+          !this.container.contains(ae))
       ) {
+        const isPriorConnected = Boolean(
+          prior &&
+          (typeof prior.isConnected !== 'boolean' || prior.isConnected) &&
+          this.container &&
+          typeof this.container.contains === 'function' &&
+          this.container.contains(prior)
+        );
+        if (!isPriorConnected && priorPath) {
+          if (this._focusExplorerTreeItem(priorPath)) {
+            return;
+          }
+          const explorerFallback =
+            this.container &&
+            (this.container.querySelector('#cl-explorer-list [role="treeitem"][tabindex="0"]') ||
+              this.container.querySelector('#cl-explorer-list [role="treeitem"]'));
+          if (explorerFallback && typeof explorerFallback.focus === 'function') {
+            explorerFallback.focus();
+            return;
+          }
+        }
         this._restoreWorkbenchFocus(prior);
       }
     }
@@ -45443,6 +45826,7 @@ class CodeLabWorkbench {
     this._revokeImagePreviewUrl('secondary');
     this._clearPlots({ render: false });
     this._disposeTablistControllers();
+    this._disposeTreeControllers();
     if (typeof this._activeSplitterCleanup === 'function') {
       try {
         this._activeSplitterCleanup();

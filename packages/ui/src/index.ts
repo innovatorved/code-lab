@@ -79,3 +79,11 @@ export {
   syncTablistAria,
   TablistController
 } from './tablist-controller';
+
+export {
+  type TreeSyncOptions,
+  type TreeControllerOptions,
+  getVisibleTreeItems,
+  syncTreeAria,
+  TreeController
+} from './tree-controller';

@@ -65,6 +65,13 @@ export {
   syncTablistAria,
   TablistController
 } from '../packages/ui/src/tablist-controller';
+export {
+  type TreeSyncOptions,
+  type TreeControllerOptions,
+  getVisibleTreeItems,
+  syncTreeAria,
+  TreeController
+} from '../packages/ui/src/tree-controller';
 
 const _capturedModularScriptSrc = captureCurrentScriptSrc();
 

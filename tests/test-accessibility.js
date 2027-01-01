@@ -109,21 +109,21 @@ test('A4: Unnamed workbench and diff-editor controls have explicit accessible na
   );
   assert.ok(
     wbSrc.includes(
-      'data-cl-action="new-file-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="New File in ${escapeHtml(fNode.name)}" aria-label="New File in ${escapeHtml(fNode.name)}"'
+      '<div class="codelab-explorer__actions" role="toolbar" aria-label="Explorer actions">'
     ),
-    'Explorer new-file-folder button must have aria-label'
+    'Explorer sibling actions toolbar must expose role="toolbar" and aria-label'
   );
   assert.ok(
-    wbSrc.includes(
-      'data-cl-action="new-folder-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="New Folder in ${escapeHtml(fNode.name)}" aria-label="New Folder in ${escapeHtml(fNode.name)}"'
-    ),
-    'Explorer new-folder-folder button must have aria-label'
+    wbSrc.includes('data-cl-action="new-file-root" title="New File" aria-label="New File"'),
+    'Explorer new-file-root toolbar button must have aria-label'
   );
   assert.ok(
-    wbSrc.includes(
-      'data-cl-action="delete-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="Delete Folder" aria-label="Delete Folder ${escapeHtml(fNode.name)}"'
-    ),
-    'Explorer delete-folder button must have aria-label'
+    wbSrc.includes('data-cl-action="new-folder-root" title="New Folder" aria-label="New Folder"'),
+    'Explorer new-folder-root toolbar button must have aria-label'
+  );
+  assert.ok(
+    !wbSrc.includes('<div class="codelab-node-actions">'),
+    'Explorer folder rows must not render non-treeitem .codelab-node-actions inside role="tree"'
   );
   assert.ok(
     wbSrc.includes(
