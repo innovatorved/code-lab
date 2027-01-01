@@ -43625,20 +43625,11 @@ class CodeLabWorkbench {
     }
   }
 
-  _createIsolatedBlankWorkspace(titleOverride, opts: any = {}) {
-    if (!(opts && opts.skipSavePrevious)) {
-      this._saveState({ flushFiles: true });
-    }
-    const wsMod = this._getWorkspaceStorageMod();
-    const nextId =
-      wsMod && typeof wsMod.createBlankWorkspaceId === 'function'
-        ? wsMod.createBlankWorkspaceId()
-        : `workspace-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    this.labId = nextId;
-    this.title =
-      typeof titleOverride === 'string' && titleOverride.trim()
-        ? titleOverride.trim()
-        : 'Blank Workspace';
+  _applyBlankWorkspaceReset(opts: {
+    replaced: boolean;
+    toastMessage: string;
+    beforeTeardown?: () => void;
+  }) {
     this.repo = null;
     if (this.options && typeof this.options === 'object') {
       delete this.options.repo;
@@ -43647,52 +43638,8 @@ class CodeLabWorkbench {
     this._isBlankBase = true;
     this.hasGuidedLab = false;
     this.referenceFiles = {};
-    this.storageKey = `${STORAGE_PREFIX}${this.labId}`;
-    this.savedState = this._loadState();
-    this.settingsTabOpen = false;
-    this.activeTab = null;
-    if (this._dirtyFiles) this._dirtyFiles.clear();
-    if (this._diagnosticsStore && typeof this._diagnosticsStore.clear === 'function') {
-      try {
-        this._diagnosticsStore.clear();
-      } catch (_err) {
-        void _err;
-      }
-    }
-    this.openTabs = [];
-    this.activeFile = null;
-    this.setFiles({}, { preserveBlankFlag: true });
-    this._restoreSavedGitState({ initialized: false });
-    this._renderScmSidebar();
-    this._updateWorkspaceUrlParam(nextId);
-    this._updateTopbarBrandTitle();
-    this._registerWorkspaceMetaInStorage({ kind: 'blank', title: this.title, fileCount: 0 });
-    this._saveState({ flushFiles: true });
-    this._emitEvent('workspace:switched', {
-      labId: nextId,
-      kind: 'blank',
-      repo: null,
-      title: this.title
-    });
-    this._showToast(`Created blank workspace (${nextId})`, 'info');
-    return nextId;
-  }
-
-  _replaceCurrentWithBlankWorkspace(titleOverride) {
-    if (typeof titleOverride === 'string' && titleOverride.trim()) {
-      this.title = titleOverride.trim();
-    }
-    this.repo = null;
-    if (this.options && typeof this.options === 'object') {
-      delete this.options.repo;
-      this.options.blank = true;
-    }
-    this._isBlankBase = true;
-    this.hasGuidedLab = false;
-    this.referenceFiles = {};
-    if (this.labId === this._initialLabId) {
-      this._initialReferenceFiles = {};
-      this._initialHasGuidedLab = false;
+    if (typeof opts.beforeTeardown === 'function') {
+      opts.beforeTeardown();
     }
     this.settingsTabOpen = false;
     this.activeTab = null;
@@ -43711,9 +43658,10 @@ class CodeLabWorkbench {
     this._renderScmSidebar();
     this._updateWorkspaceUrlParam(this.labId);
     this._updateTopbarBrandTitle();
+    const workspaceTitle = this.title || this.labId;
     this._registerWorkspaceMetaInStorage({
       kind: 'blank',
-      title: this.title || this.labId,
+      title: workspaceTitle,
       fileCount: 0
     });
     this._saveState({ flushFiles: true });
@@ -43721,11 +43669,51 @@ class CodeLabWorkbench {
       labId: this.labId,
       kind: 'blank',
       repo: null,
-      title: this.title || this.labId,
-      replaced: true
+      title: workspaceTitle,
+      ...(opts.replaced ? { replaced: true } : {})
     });
-    this._showToast('Replaced workspace with empty workspace', 'info');
+    this._showToast(opts.toastMessage, 'info');
     return this.labId;
+  }
+
+  _createIsolatedBlankWorkspace(titleOverride, opts: any = {}) {
+    if (!(opts && opts.skipSavePrevious)) {
+      this._saveState({ flushFiles: true });
+    }
+    const wsMod = this._getWorkspaceStorageMod();
+    const nextId =
+      wsMod && typeof wsMod.createBlankWorkspaceId === 'function'
+        ? wsMod.createBlankWorkspaceId()
+        : `workspace-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    this.labId = nextId;
+    this.title =
+      typeof titleOverride === 'string' && titleOverride.trim()
+        ? titleOverride.trim()
+        : 'Blank Workspace';
+    return this._applyBlankWorkspaceReset({
+      replaced: false,
+      toastMessage: `Created blank workspace (${nextId})`,
+      beforeTeardown: () => {
+        this.storageKey = `${STORAGE_PREFIX}${this.labId}`;
+        this.savedState = this._loadState();
+      }
+    });
+  }
+
+  _replaceCurrentWithBlankWorkspace(titleOverride) {
+    if (typeof titleOverride === 'string' && titleOverride.trim()) {
+      this.title = titleOverride.trim();
+    }
+    return this._applyBlankWorkspaceReset({
+      replaced: true,
+      toastMessage: 'Replaced workspace with empty workspace',
+      beforeTeardown: () => {
+        if (this.labId === this._initialLabId) {
+          this._initialReferenceFiles = {};
+          this._initialHasGuidedLab = false;
+        }
+      }
+    });
   }
 
   async openBlankWorkspace(opts: any = {}) {
