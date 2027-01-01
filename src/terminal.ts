@@ -16,9 +16,15 @@
 
 import { createLogger } from './logger';
 import { TerminalLineController, sanitizeLogType } from './terminal-line-controller';
+import { RingScrollbackBuffer } from './terminal-scrollback-buffer';
 
 const _termRoot: any = globalThis;
 const _terminalLogger = createLogger();
+
+const ANSI_CSI_STICKY_RE = /\x1b\[([0-9;?]*)([A-Za-z])/y;
+const ANSI_OSC_STICKY_RE = /\x1b\]([^\x07\x1b]*)(?:\x07|\x1b\\)/y;
+const ANSI_INCOMPLETE_CSI_STICKY_RE = /\x1b\[[0-9;?]*$/y;
+const ANSI_INCOMPLETE_OSC_STICKY_RE = /\x1b\][^\x07\x1b]*(?:\x1b)?$/y;
 
 const ANSI_CODE_MAP = {
   1: 'cl-ansi-bold',
@@ -332,8 +338,7 @@ class PTYTerminalEngine {
   options: any;
   maxScrollback: number;
   maxHistory: number;
-  _logBuffer: any[];
-  _logHead: number;
+  _scrollback: RingScrollbackBuffer<any>;
   _lineController: any;
   _logEl: any;
   _surfaceEl: any;
@@ -392,11 +397,10 @@ class PTYTerminalEngine {
         ? this.options.maxHistory
         : 1000;
     const initialLogs = Array.isArray(this.options.logs) ? this.options.logs : [];
-    this._logBuffer =
-      initialLogs.length > this.maxScrollback
-        ? initialLogs.slice(initialLogs.length - this.maxScrollback)
-        : initialLogs;
-    this._logHead = 0;
+    this._scrollback = new RingScrollbackBuffer(initialLogs, {
+      maxSize: this.maxScrollback,
+      preserveIdentity: false
+    });
     this.cwd = this.options.cwd || '/workspace';
     this.replMode = Boolean(this.options.replMode);
     this.promptOverride = this.options.prompt || null;
@@ -450,37 +454,28 @@ class PTYTerminalEngine {
   }
 
   get logs() {
-    if (this._logHead === 0) return this._logBuffer;
-    return this._logBuffer.slice(this._logHead);
+    return this._scrollback.toArray();
   }
 
   set logs(value) {
-    if (Array.isArray(value)) {
-      const start = value.length > this.maxScrollback ? value.length - this.maxScrollback : 0;
-      this._logBuffer = start > 0 ? value.slice(start) : value;
-    } else {
-      this._logBuffer = [];
+    if (this._scrollback.maxSize !== this.maxScrollback) {
+      this._scrollback.setMaxSize(this.maxScrollback);
     }
-    this._logHead = 0;
+    this._scrollback.replaceAll(value, { mutateCallerArray: false });
     this._targetLineIdx = -1;
     this._activeLineCommitted = true;
   }
 
   _logCount() {
-    return this._logBuffer.length - this._logHead;
+    return this._scrollback.count();
   }
 
   _getLogAt(idx) {
-    if (idx < 0 || idx >= this._logCount()) return undefined;
-    return this._logBuffer[this._logHead + idx];
+    return this._scrollback.getAt(idx);
   }
 
   _indexOfLog(entry) {
-    if (!entry) return -1;
-    for (let i = this._logHead; i < this._logBuffer.length; i++) {
-      if (this._logBuffer[i] === entry) return i - this._logHead;
-    }
-    return -1;
+    return this._scrollback.indexOf(entry);
   }
 
   getPrompt() {
@@ -526,72 +521,82 @@ class PTYTerminalEngine {
 
     while (i < str.length) {
       if (str[i] === '\x1b') {
-        const rest = str.slice(i);
-        if (
-          rest === '\x1b' ||
-          /^\x1b\[[0-9;?]*$/.test(rest) ||
-          /^\x1b\][^\x07]*(?:\x1b)?$/.test(rest)
-        ) {
-          this._pendingEscape = rest;
+        if (i + 1 >= str.length) {
+          this._pendingEscape = '\x1b';
           break;
         }
-        if (rest.startsWith('\x1bc')) {
+        const nextCh = str[i + 1];
+        if (nextCh === 'c') {
           i += 2;
           this.clear();
           lastDirtyLine = null;
           continue;
         }
-        const oscMatch = /^\x1b\]([^\x07\x1b]*)(?:\x07|\x1b\\)/.exec(rest);
-        if (oscMatch) {
-          i += oscMatch[0].length;
-          continue;
-        }
+        if (nextCh === '[') {
+          ANSI_CSI_STICKY_RE.lastIndex = i;
+          const csiMatch = ANSI_CSI_STICKY_RE.exec(str);
+          if (csiMatch) {
+            const params = csiMatch[1];
+            const cmd = csiMatch[2];
+            const seq = csiMatch[0];
+            i += seq.length;
 
-        const csiMatch = /^\x1b\[([0-9;?]*)([A-Za-z])/.exec(rest);
-        if (csiMatch) {
-          const params = csiMatch[1];
-          const cmd = csiMatch[2];
-          const seq = csiMatch[0];
-          i += seq.length;
-
-          if (cmd === 'K') {
-            const cur = this._getActiveLine(type);
-            if (params === '2') {
-              cur.text = '';
-              this._cursorCol = 0;
-              this._needsRewrite = false;
-            } else {
-              cur.text = cur.text.slice(0, this._cursorCol);
-              this._needsRewrite = false;
-            }
-            markDirty(cur);
-          } else if (cmd === 'A') {
-            const count = parseInt(params, 10) || 1;
-            const logLen = this._logCount();
-            if (logLen > 0) {
-              const baseIdx = this._activeLineCommitted ? logLen : logLen - 1;
-              this._targetLineIdx = Math.max(0, baseIdx - count);
-              this._activeLineCommitted = false;
-              this._cursorCol = 0;
-              this._needsRewrite = false;
-              const targetLine = this._getLogAt(this._targetLineIdx);
-              if (targetLine) {
-                targetLine.text = '';
-                markDirty(targetLine);
+            if (cmd === 'K') {
+              const cur = this._getActiveLine(type);
+              if (params === '2') {
+                cur.text = '';
+                this._cursorCol = 0;
+                this._needsRewrite = false;
+              } else {
+                cur.text = cur.text.slice(0, this._cursorCol);
+                this._needsRewrite = false;
               }
+              markDirty(cur);
+            } else if (cmd === 'A') {
+              const count = parseInt(params, 10) || 1;
+              const logLen = this._logCount();
+              if (logLen > 0) {
+                const baseIdx = this._activeLineCommitted ? logLen : logLen - 1;
+                this._targetLineIdx = Math.max(0, baseIdx - count);
+                this._activeLineCommitted = false;
+                this._cursorCol = 0;
+                this._needsRewrite = false;
+                const targetLine = this._getLogAt(this._targetLineIdx);
+                if (targetLine) {
+                  targetLine.text = '';
+                  markDirty(targetLine);
+                }
+              }
+            } else if (cmd === 'G' || cmd === 'H' || cmd === 'f') {
+              this._cursorCol = 0;
+              if (cmd === 'G') this._needsRewrite = true;
+            } else if (cmd === 'J' && (params === '2' || params === '3')) {
+              this.clear();
+              lastDirtyLine = null;
+            } else if (cmd === 'm') {
+              const cur = this._getActiveLine(type);
+              cur.text += seq;
+              markDirty(cur);
             }
-          } else if (cmd === 'G' || cmd === 'H' || cmd === 'f') {
-            this._cursorCol = 0;
-            if (cmd === 'G') this._needsRewrite = true;
-          } else if (cmd === 'J' && (params === '2' || params === '3')) {
-            this.clear();
-            lastDirtyLine = null;
-          } else if (cmd === 'm') {
-            const cur = this._getActiveLine(type);
-            cur.text += seq;
-            markDirty(cur);
+            continue;
           }
-          continue;
+          ANSI_INCOMPLETE_CSI_STICKY_RE.lastIndex = i;
+          if (ANSI_INCOMPLETE_CSI_STICKY_RE.test(str)) {
+            this._pendingEscape = str.slice(i);
+            break;
+          }
+        } else if (nextCh === ']') {
+          ANSI_OSC_STICKY_RE.lastIndex = i;
+          const oscMatch = ANSI_OSC_STICKY_RE.exec(str);
+          if (oscMatch) {
+            i += oscMatch[0].length;
+            continue;
+          }
+          ANSI_INCOMPLETE_OSC_STICKY_RE.lastIndex = i;
+          if (ANSI_INCOMPLETE_OSC_STICKY_RE.test(str)) {
+            this._pendingEscape = str.slice(i);
+            break;
+          }
         }
       }
 
@@ -610,6 +615,14 @@ class PTYTerminalEngine {
         this._needsRewrite = false;
         i++;
       } else {
+        const start = i;
+        let end = i + 1;
+        while (end < str.length) {
+          const code = str.charCodeAt(end);
+          if (code === 0x1b || code === 0x0d || code === 0x0a) break;
+          end++;
+        }
+        const run = str.slice(start, end);
         const cur = this._getActiveLine(type);
         if (
           this._needsRewrite &&
@@ -617,14 +630,14 @@ class PTYTerminalEngine {
           cur.text.length > 0 &&
           !cur.text.endsWith('\n')
         ) {
-          cur.text = ch;
+          cur.text = run;
           this._needsRewrite = false;
         } else {
-          cur.text += ch;
+          cur.text += run;
         }
-        this._cursorCol++;
+        this._cursorCol += run.length;
         markDirty(cur);
-        i++;
+        i = end;
       }
     }
 
@@ -649,26 +662,15 @@ class PTYTerminalEngine {
       type: sanitizeLogType(entry && entry.type),
       text: String(entry && entry.text != null ? entry.text : '')
     };
-    this._logBuffer.push(normalized);
-    const count = this._logBuffer.length - this._logHead;
-    if (count > this.maxScrollback) {
-      const excess = count - this.maxScrollback;
-      for (let i = 0; i < excess; i++) {
-        const evicted = this._logBuffer[this._logHead + i];
-        this._logBuffer[this._logHead + i] = undefined;
-        if (evicted) {
-          this._pendingAppendSet.delete(evicted);
-          this._dirtyLines.delete(evicted);
-        }
-      }
-      this._logHead += excess;
-      if (this._targetLineIdx >= 0) {
-        this._targetLineIdx = Math.max(0, this._targetLineIdx - excess);
-      }
-      if (this._logHead >= this.maxScrollback) {
-        this._logBuffer = this._logBuffer.slice(this._logHead);
-        this._logHead = 0;
-      }
+    if (this._scrollback.maxSize !== this.maxScrollback) {
+      this._scrollback.setMaxSize(this.maxScrollback);
+    }
+    const evictedCount = this._scrollback.push(normalized, (evicted) => {
+      this._pendingAppendSet.delete(evicted);
+      this._dirtyLines.delete(evicted);
+    });
+    if (evictedCount > 0 && this._targetLineIdx >= 0) {
+      this._targetLineIdx = Math.max(0, this._targetLineIdx - evictedCount);
     }
     return normalized;
   }
@@ -749,7 +751,7 @@ class PTYTerminalEngine {
     const count = this._logCount();
     if (this._logEl && this._logEl.children && this._logEl.children.length === count) {
       for (let i = 0; i < count; i++) {
-        const entry = this._logBuffer[this._logHead + i];
+        const entry = this._scrollback.getAt(i);
         if (entry) {
           this._lineDomMap.set(entry, this._logEl.children[i]);
         }
@@ -921,8 +923,7 @@ class PTYTerminalEngine {
 
   clear() {
     this._clearPendingDomUpdates();
-    this._logBuffer = [];
-    this._logHead = 0;
+    this._scrollback.clear();
     this._activeLineCommitted = true;
     this._cursorCol = 0;
     this._targetLineIdx = -1;
@@ -1457,8 +1458,9 @@ class PTYTerminalEngine {
     );
 
     let logsHtml = '';
-    for (let i = this._logHead; i < this._logBuffer.length; i++) {
-      const item = this._logBuffer[i];
+    const logCount = this._scrollback.count();
+    for (let i = 0; i < logCount; i++) {
+      const item = this._scrollback.getAt(i);
       if (!item) continue;
       logsHtml += `<div class="codelab-log-line ${sanitizeLogType(item.type)}">${ansiToHtml(item.text)}</div>`;
     }

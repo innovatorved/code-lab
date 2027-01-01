@@ -290,7 +290,7 @@ async function runSuite() {
       ]
     );
 
-    // Null equality preserves existing String(lv) === String(rv) semantics
+    // SQLite NULL semantics: NULL never matches NULL in INNER JOIN
     const nullJoin = db
       .query(
         'SELECT u.id AS uid, o.id AS oid FROM users u INNER JOIN orders o ON u.alt_id = o.user_id'
@@ -301,8 +301,7 @@ async function runSuite() {
       [
         [1, 10],
         [1, 11],
-        [3, 12],
-        [4, 13]
+        [3, 12]
       ]
     );
 
@@ -583,6 +582,129 @@ async function runSuite() {
     assert.equal(
       reloadedAfterExecErr.query("SELECT * FROM items WHERE label = 'before-err'").all().length,
       1
+    );
+  });
+
+  await test('B6 primary-key index stays synchronized across INSERT, IGNORE, REPLACE, UPDATE, DELETE, DROP, VFS reload, and rollback', () => {
+    const vfs = runtime.createVirtualFs({});
+    const SqliteDatabase = runtime.createSqliteDatabase(vfs, () => '/workspace');
+    const db = new SqliteDatabase('pk-index.db');
+
+    db.run('CREATE TABLE kv (id INTEGER PRIMARY KEY, val TEXT)');
+
+    // Plain INSERT (auto-inc and explicit) + INSERT OR IGNORE + INSERT OR REPLACE
+    db.run("INSERT INTO kv (val) VALUES ('one')");
+    db.run("INSERT INTO kv (id, val) VALUES (2, 'two'), (3, 'three')");
+    const ig = db.run("INSERT OR IGNORE INTO kv (id, val) VALUES (2, 'ignored'), (4, 'four')");
+    assert.equal(ig.changes, 1);
+    assert.equal(db.query('SELECT val FROM kv WHERE id = 2').get().val, 'two');
+    assert.equal(db.query('SELECT val FROM kv WHERE id = 4').get().val, 'four');
+
+    // Numeric vs string PK coercion matches String() semantics
+    const rep = db.run("INSERT OR REPLACE INTO kv (id, val) VALUES ('2', 'two-replaced')");
+    assert.equal(rep.changes, 1);
+    assert.equal(db.query('SELECT val FROM kv WHERE id = 2').get().val, 'two-replaced');
+    assert.equal(db.query('SELECT * FROM kv').all().length, 4);
+
+    // Plain INSERT with duplicate PK enforces UNIQUE constraint; INSERT OR REPLACE updates in place
+    assert.throws(
+      () => db.run("INSERT INTO kv (id, val) VALUES (3, 'three-dup')"),
+      /UNIQUE constraint failed/i
+    );
+    assert.equal(db.query('SELECT val FROM kv WHERE id = 3').all().length, 1);
+    db.run("INSERT OR REPLACE INTO kv (id, val) VALUES (3, 'three-first-replaced')");
+    assert.deepEqual(
+      db
+        .query('SELECT val FROM kv WHERE id = 3')
+        .all()
+        .map((r) => r.val),
+      ['three-first-replaced']
+    );
+
+    // UPDATE of primary-key column rebuilds pkIndex (old key free, new key indexed)
+    const upd = db.run('UPDATE kv SET id = 40 WHERE id = 4');
+    assert.equal(upd.changes, 1);
+    const insOld = db.run("INSERT OR IGNORE INTO kv (id, val) VALUES (4, 'reused-4')");
+    assert.equal(insOld.changes, 1);
+    const igNew = db.run("INSERT OR IGNORE INTO kv (id, val) VALUES (40, 'should-ignore')");
+    assert.equal(igNew.changes, 0);
+    db.run("INSERT OR REPLACE INTO kv (id, val) VALUES (40, 'forty-replaced')");
+    assert.equal(db.query('SELECT val FROM kv WHERE id = 40').get().val, 'forty-replaced');
+
+    // Filtered DELETE shifts indices and rebuilds pkIndex
+    const delOne = db.run('DELETE FROM kv WHERE id = 1');
+    assert.equal(delOne.changes, 1);
+    const ins1 = db.run("INSERT OR IGNORE INTO kv (id, val) VALUES (1, 'one-again')");
+    assert.equal(ins1.changes, 1);
+    db.run("INSERT OR REPLACE INTO kv (id, val) VALUES (40, 'forty-after-delete')");
+    assert.equal(db.query('SELECT val FROM kv WHERE id = 40').get().val, 'forty-after-delete');
+
+    // VFS serialization excludes pkIndex and reload rebuilds it
+    const rawVfs = vfs.readFileSync('/workspace/pk-index.db', 'utf8');
+    assert.ok(!rawVfs.includes('pkIndex'), 'VFS JSON payload must not serialize pkIndex');
+    const reloaded = new SqliteDatabase('pk-index.db');
+    assert.equal(
+      reloaded.run("INSERT OR IGNORE INTO kv (id, val) VALUES (40, 'reloaded-ignore')").changes,
+      0
+    );
+    reloaded.run("INSERT OR REPLACE INTO kv (id, val) VALUES (40, 'forty-reloaded-replace')");
+    assert.equal(
+      reloaded.query('SELECT val FROM kv WHERE id = 40').get().val,
+      'forty-reloaded-replace'
+    );
+
+    // transaction() rollback restores pkIndex state
+    const failingTx = reloaded.transaction(() => {
+      reloaded.run("INSERT INTO kv (id, val) VALUES (999, 'ghost')");
+      reloaded.run('DELETE FROM kv WHERE id = 40');
+      throw new Error('pk-rollback');
+    });
+    assert.throws(() => failingTx(), /pk-rollback/);
+    assert.equal(
+      reloaded.run("INSERT OR IGNORE INTO kv (id, val) VALUES (999, 'after-rollback')").changes,
+      1
+    );
+    assert.equal(
+      reloaded.run("INSERT OR IGNORE INTO kv (id, val) VALUES (40, 'still-exists')").changes,
+      0
+    );
+
+    // Unfiltered DELETE clears pkIndex
+    reloaded.run('DELETE FROM kv');
+    assert.equal(reloaded.query('SELECT * FROM kv').all().length, 0);
+    assert.equal(
+      reloaded.run("INSERT OR IGNORE INTO kv (id, val) VALUES (40, 'fresh-40')").changes,
+      1
+    );
+
+    // DROP TABLE and recreate starts with a clean pkIndex
+    reloaded.run('DROP TABLE kv');
+    reloaded.run('CREATE TABLE kv (id INTEGER PRIMARY KEY, val TEXT)');
+    assert.equal(
+      reloaded.run("INSERT OR IGNORE INTO kv (id, val) VALUES (40, 'recreated-40')").changes,
+      1
+    );
+    assert.equal(reloaded.query('SELECT val FROM kv WHERE id = 40').get().val, 'recreated-40');
+  });
+
+  await test('B7 primary-key INSERT scales linearly on 10,000 rows', () => {
+    const vfs = runtime.createVirtualFs({});
+    const SqliteDatabase = runtime.createSqliteDatabase(vfs, () => '/workspace');
+    const db = new SqliteDatabase(':memory:');
+    db.run('CREATE TABLE bench_pk (id INTEGER PRIMARY KEY, label TEXT)');
+
+    const ins = db.prepare('INSERT INTO bench_pk (id, label) VALUES (?, ?)');
+    const t0 = performance.now();
+    for (let i = 1; i <= 10000; i++) {
+      ins.run(i, 'row-' + i);
+    }
+    const elapsedMs = performance.now() - t0;
+
+    assert.equal(db.query('SELECT * FROM bench_pk').all().length, 10000);
+    assert.equal(db.query('SELECT label FROM bench_pk WHERE id = 10000').get().label, 'row-10000');
+    assert.ok(
+      elapsedMs < 500,
+      `expected 10,000 primary-key inserts in <500ms, got ${elapsedMs.toFixed(2)}ms`
     );
   });
 

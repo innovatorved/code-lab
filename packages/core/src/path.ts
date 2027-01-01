@@ -75,6 +75,49 @@ export const PosixPath = {
   }
 };
 
+export const WORKSPACE_ROOT = '/workspace';
+
+const FORBIDDEN_WORKSPACE_PATH_SEGMENTS = new Set(['..', '__proto__', 'constructor', 'prototype']);
+
+export interface NormalizeWorkspacePathOptions {
+  /** When true, `/workspace` itself is allowed (e.g. for directory checks). Default: false. */
+  allowRoot?: boolean;
+}
+
+/**
+ * Validates and canonicalizes a worker/host VFS path so it is strictly confined
+ * to `/workspace` (or `/workspace/` when `allowRoot` is false).
+ *
+ * Rejects non-strings, empty strings, NUL bytes, non-absolute paths, raw `..`
+ * traversal segments, and prototype-polluting segments (`__proto__`,
+ * `constructor`, `prototype`), then normalizes via `PosixPath.normalize`.
+ */
+export function normalizeWorkspacePath(
+  rawPath: unknown,
+  options: NormalizeWorkspacePathOptions = {}
+): string | null {
+  if (typeof rawPath !== 'string' || rawPath.length === 0) {
+    return null;
+  }
+  if (rawPath.includes('\0') || !rawPath.startsWith('/')) {
+    return null;
+  }
+  const rawSegments = rawPath.split('/');
+  for (let i = 0; i < rawSegments.length; i++) {
+    if (FORBIDDEN_WORKSPACE_PATH_SEGMENTS.has(rawSegments[i])) {
+      return null;
+    }
+  }
+  const normalized = PosixPath.normalize(rawPath);
+  if (normalized === WORKSPACE_ROOT) {
+    return options.allowRoot ? WORKSPACE_ROOT : null;
+  }
+  if (!normalized.startsWith(`${WORKSPACE_ROOT}/`)) {
+    return null;
+  }
+  return normalized;
+}
+
 export const MAX_GLOB_PATTERN_LENGTH = 2048;
 const MAX_REGEX_WILDCARDS = 8;
 

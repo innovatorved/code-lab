@@ -203,3 +203,123 @@ test('drag-and-drop OS file upload and Zen Mode work in browser', async ({ page 
   expect(result.sidebarAfterZen).toBe(result.sidebarBefore);
   expect(result.panelAfterZen).toBe(result.panelBefore);
 });
+
+test('terminal command history persists across reloads with Up Arrow and Ctrl+R recall and scrubs secrets', async ({
+  page
+}) => {
+  const labId = `e2e-term-history-${Date.now()}`;
+
+  // 1. Mount with persistState: true, run safe + secret commands, and persist state
+  const beforeReload = await page.evaluate(async (id) => {
+    const t = (window as any).__codelabTest;
+    t.unmount();
+    t.mount({
+      labId: id,
+      persistState: true,
+      files: {
+        'index.js': 'console.log("history test");'
+      }
+    });
+    const raw = t.ide._instance || t.ide;
+    const key = raw._storageKey();
+    localStorage.removeItem(key);
+    await raw._handleReplCommand('echo first-persisted-cmd');
+    await raw._handleReplCommand('export API_KEY=supersecretvalue123');
+    await raw._handleReplCommand(
+      'curl -H "Authorization: Bearer tok_secret_987654321" https://example.com'
+    );
+    await raw._handleReplCommand('echo second-persisted-cmd');
+    raw._saveState({ flushFiles: true });
+    const stored = JSON.parse(localStorage.getItem(key) || '{}');
+    return { storedHistory: stored.replHistory };
+  }, labId);
+
+  expect(beforeReload.storedHistory).toEqual([
+    'echo first-persisted-cmd',
+    'echo second-persisted-cmd'
+  ]);
+
+  // 2. Reload page and remount with same labId
+  await page.reload();
+
+  const afterReload = await page.evaluate(async (id) => {
+    const t = (window as any).__codelabTest;
+    t.unmount();
+    t.mount({
+      labId: id,
+      persistState: true,
+      files: {
+        'index.js': 'console.log("history test");'
+      }
+    });
+    const raw = t.ide._instance || t.ide;
+    const key = raw._storageKey();
+
+    // Wait briefly for xterm runtime if available, otherwise fall back to ptyEngine
+    await new Promise((r) => setTimeout(r, 150));
+    const activeXterm =
+      typeof raw._getActiveXtermEngine === 'function' ? raw._getActiveXtermEngine() : null;
+    const engine = activeXterm || raw.ptyEngine;
+
+    // Up Arrow recall on active terminal engine
+    let upArrowBuffer = '';
+    let ctrlRMatched = '';
+    if (engine && typeof engine.handleKey === 'function') {
+      engine.handleKey({ key: 'ArrowUp', preventDefault() {}, stopPropagation() {} });
+      upArrowBuffer = engine.buffer || '';
+
+      // Clear and test Ctrl+R reverse search for the first persisted command
+      engine.buffer = '';
+      engine.cursor = 0;
+      engine.handleKey({ key: 'r', ctrlKey: true, preventDefault() {}, stopPropagation() {} });
+      for (const ch of 'first-persisted') {
+        engine.handleKey({ key: ch, preventDefault() {}, stopPropagation() {} });
+      }
+      ctrlRMatched =
+        engine.searchMatchIdx >= 0 && Array.isArray(engine.history)
+          ? engine.history[engine.searchMatchIdx] || ''
+          : '';
+      // Exit reverse search cleanly
+      engine.handleKey({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+    } else if (engine && typeof engine._handleXtermData === 'function') {
+      // XtermTerminalEngine processes ANSI escape sequences via _handleXtermData
+      engine._handleXtermData('\x1b[A'); // Up Arrow
+      upArrowBuffer = engine.buffer || '';
+
+      engine.buffer = '';
+      engine.cursor = 0;
+      engine._handleXtermData('\x12'); // Ctrl+R
+      for (const ch of 'first-persisted') {
+        engine._handleXtermData(ch);
+      }
+      ctrlRMatched =
+        engine.searchMatchIdx >= 0 && Array.isArray(engine.history)
+          ? engine.history[engine.searchMatchIdx] || ''
+          : '';
+      engine._handleXtermData('\x1b'); // Escape
+    }
+
+    // New terminal session inherits persisted workspace history
+    raw.createTerminalSession('bash-2');
+    const newTabHistory = [...raw.replHistory];
+
+    localStorage.removeItem(key);
+    return {
+      hydratedHistory: Array.isArray(engine?.history) ? [...engine.history] : [],
+      upArrowBuffer,
+      ctrlRMatched,
+      newTabHistory
+    };
+  }, labId);
+
+  expect(afterReload.hydratedHistory).toEqual([
+    'echo first-persisted-cmd',
+    'echo second-persisted-cmd'
+  ]);
+  expect(afterReload.upArrowBuffer).toBe('echo second-persisted-cmd');
+  expect(afterReload.ctrlRMatched).toBe('echo first-persisted-cmd');
+  expect(afterReload.newTabHistory).toEqual([
+    'echo first-persisted-cmd',
+    'echo second-persisted-cmd'
+  ]);
+});

@@ -1641,19 +1641,54 @@ export class CppToolchainManager {
     });
   }
 
-  private async _preflightFetchBundle(bundleUrl: string, signal?: AbortSignal): Promise<void> {
+  private _fetchStreamWithProgress(
+    url: string,
+    label: string,
+    fallbackTotalBytes: number,
+    signal: AbortSignal | undefined,
+    options: {
+      collectBytes: true;
+      emitCompletionProgress?: boolean;
+      assetId?: ToolchainAssetId;
+      progress?: ToolchainDownloadProgressAggregator;
+    }
+  ): Promise<Uint8Array>;
+  private _fetchStreamWithProgress(
+    url: string,
+    label: string,
+    fallbackTotalBytes: number,
+    signal?: AbortSignal,
+    options?: {
+      collectBytes?: false;
+      emitCompletionProgress?: boolean;
+      assetId?: ToolchainAssetId;
+      progress?: ToolchainDownloadProgressAggregator;
+    }
+  ): Promise<void>;
+  private async _fetchStreamWithProgress(
+    url: string,
+    label: string,
+    fallbackTotalBytes: number,
+    signal?: AbortSignal,
+    options?: {
+      collectBytes?: boolean;
+      emitCompletionProgress?: boolean;
+      assetId?: ToolchainAssetId;
+      progress?: ToolchainDownloadProgressAggregator;
+    }
+  ): Promise<Uint8Array | void> {
     if (signal && signal.aborted) {
       throw this._createAbortError();
     }
     if (typeof fetch !== 'function') {
       throw new CppToolchainLoadError(
         'network',
-        `Cannot download @yowasp/clang bundle from ${bundleUrl}: global fetch is unavailable.`,
-        { url: bundleUrl }
+        `Cannot download ${label} from ${url}: global fetch is unavailable.`,
+        { url }
       );
     }
 
-    const res = await fetch(bundleUrl, signal ? { signal } : undefined);
+    const res = await fetch(url, signal ? { signal } : undefined);
     if (signal && signal.aborted) {
       throw this._createAbortError();
     }
@@ -1664,14 +1699,27 @@ export class CppToolchainManager {
           : 'network';
       throw new CppToolchainLoadError(
         category,
-        `Failed to download @yowasp/clang bundle from ${bundleUrl} (HTTP ${res.status})`,
-        { url: bundleUrl, status: res.status }
+        `Failed to download ${label} from ${url} (HTTP ${res.status})`,
+        { url, status: res.status }
       );
     }
 
-    const totalBytes = Number(res.headers.get('content-length') || 0) || 400 * 1024;
+    const collectBytes = options?.collectBytes === true;
+    const emitCompletionProgress = options?.emitCompletionProgress === true;
+    const assetId = options?.assetId;
+    const progress = options?.progress;
+
+    const contentLength = Number(res.headers?.get?.('content-length') || 0);
+    const totalBytes = contentLength || fallbackTotalBytes;
+    if (progress && assetId && contentLength > 0) {
+      progress.setTotal(assetId, contentLength);
+    }
+
+    let data: Uint8Array | undefined;
+
     if (res.body && typeof res.body.getReader === 'function') {
       const reader = res.body.getReader();
+      const chunks: Uint8Array[] | null = collectBytes ? [] : null;
       let loadedBytes = 0;
       let lastEmitAt = 0;
       const THROTTLE_MS = 100;
@@ -1698,35 +1746,86 @@ export class CppToolchainManager {
           }
           if (done) break;
           if (value) {
+            if (chunks) {
+              chunks.push(value);
+            }
             loadedBytes += value.byteLength;
-            const now = performance.now();
-            if (lastEmitAt === 0 || now - lastEmitAt >= THROTTLE_MS) {
-              lastEmitAt = now;
-              const percent = Math.min(
-                99,
-                Math.round((loadedBytes / Math.max(totalBytes, loadedBytes)) * 100)
-              );
-              this._emitProgress({
-                stage: 'downloading',
-                loadedBytes,
-                totalBytes: Math.max(totalBytes, loadedBytes),
-                percent,
-                message: `Downloading @yowasp/clang bundle (${(loadedBytes / (1024 * 1024)).toFixed(1)} MB)...`
-              });
+            if (progress && assetId) {
+              progress.update(assetId, loadedBytes);
+            } else {
+              const now = performance.now();
+              if (lastEmitAt === 0 || now - lastEmitAt >= THROTTLE_MS) {
+                lastEmitAt = now;
+                const percent = Math.min(
+                  99,
+                  Math.round((loadedBytes / Math.max(totalBytes, loadedBytes)) * 100)
+                );
+                this._emitProgress({
+                  stage: 'downloading',
+                  loadedBytes,
+                  totalBytes: Math.max(totalBytes, loadedBytes),
+                  percent,
+                  message: `Downloading ${label} (${(loadedBytes / (1024 * 1024)).toFixed(1)} MB)...`
+                });
+              }
             }
           }
+        }
+        if (progress && assetId) {
+          progress.completeDownload(assetId, loadedBytes);
+        } else if (emitCompletionProgress && loadedBytes > 0) {
+          this._emitProgress({
+            stage: 'downloading',
+            loadedBytes,
+            totalBytes: Math.max(totalBytes, loadedBytes),
+            percent: 100,
+            message: `Downloaded ${label} (${(loadedBytes / (1024 * 1024)).toFixed(1)} MB)`
+          });
         }
       } finally {
         if (signal) {
           signal.removeEventListener('abort', onAbort);
         }
       }
-    } else if (typeof res.arrayBuffer === 'function') {
-      await res.arrayBuffer();
+
+      if (chunks) {
+        data = new Uint8Array(loadedBytes);
+        let offset = 0;
+        for (const chunk of chunks) {
+          data.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+      }
+    } else if (!collectBytes) {
+      if (typeof res.arrayBuffer === 'function') {
+        await res.arrayBuffer();
+        if (signal && signal.aborted) {
+          throw this._createAbortError();
+        }
+      }
+    } else {
+      const buf = await res.arrayBuffer();
       if (signal && signal.aborted) {
         throw this._createAbortError();
       }
+      data = new Uint8Array(buf);
+      if (progress && assetId) {
+        progress.completeDownload(assetId, data.byteLength);
+      }
     }
+
+    if (signal && signal.aborted) {
+      throw this._createAbortError();
+    }
+
+    return data;
+  }
+
+  private async _preflightFetchBundle(bundleUrl: string, signal?: AbortSignal): Promise<void> {
+    await this._fetchStreamWithProgress(bundleUrl, '@yowasp/clang bundle', 400 * 1024, signal, {
+      collectBytes: false,
+      emitCompletionProgress: false
+    });
   }
 
   private async _loadYoWaspModule(
@@ -1793,127 +1892,12 @@ export class CppToolchainManager {
       }
     }
 
-    if (typeof fetch !== 'function') {
-      throw new CppToolchainLoadError(
-        'network',
-        `Cannot download ${label}: global fetch is unavailable.`,
-        { url }
-      );
-    }
-
-    const res = await fetch(url, signal ? { signal } : undefined);
-    if (signal && signal.aborted) {
-      throw this._createAbortError();
-    }
-    if (!res.ok) {
-      const category: CppToolchainLoadErrorCategory =
-        res.status === 404 || res.status === 403 || res.status === 410
-          ? 'asset-missing'
-          : 'network';
-      throw new CppToolchainLoadError(
-        category,
-        `Failed to download ${label} from ${url} (HTTP ${res.status})`,
-        { url, status: res.status }
-      );
-    }
-
-    const contentLength = Number(res.headers?.get?.('content-length') || 0);
-    const totalBytes = contentLength || 12 * 1024 * 1024;
-    if (progress && assetId && contentLength > 0) {
-      progress.setTotal(assetId, contentLength);
-    }
-
-    let data: Uint8Array;
-
-    if (res.body && typeof res.body.getReader === 'function') {
-      const reader = res.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let loadedBytes = 0;
-      let lastEmitAt = 0;
-      const THROTTLE_MS = 100;
-
-      const onAbort = () => {
-        try {
-          void reader.cancel();
-        } catch (cancelErr) {
-          void cancelErr;
-        }
-      };
-      if (signal) {
-        signal.addEventListener('abort', onAbort, { once: true });
-      }
-
-      try {
-        while (true) {
-          if (signal && signal.aborted) {
-            throw this._createAbortError();
-          }
-          const { done, value } = await reader.read();
-          if (signal && signal.aborted) {
-            throw this._createAbortError();
-          }
-          if (done) break;
-          if (value) {
-            chunks.push(value);
-            loadedBytes += value.byteLength;
-            if (progress && assetId) {
-              progress.update(assetId, loadedBytes);
-            } else {
-              const now = performance.now();
-              if (lastEmitAt === 0 || now - lastEmitAt >= THROTTLE_MS) {
-                lastEmitAt = now;
-                const percent = Math.min(
-                  99,
-                  Math.round((loadedBytes / Math.max(totalBytes, loadedBytes)) * 100)
-                );
-                this._emitProgress({
-                  stage: 'downloading',
-                  loadedBytes,
-                  totalBytes: Math.max(totalBytes, loadedBytes),
-                  percent,
-                  message: `Downloading ${label} (${(loadedBytes / (1024 * 1024)).toFixed(1)} MB)...`
-                });
-              }
-            }
-          }
-        }
-        if (progress && assetId) {
-          progress.completeDownload(assetId, loadedBytes);
-        } else if (loadedBytes > 0) {
-          this._emitProgress({
-            stage: 'downloading',
-            loadedBytes,
-            totalBytes: Math.max(totalBytes, loadedBytes),
-            percent: 100,
-            message: `Downloaded ${label} (${(loadedBytes / (1024 * 1024)).toFixed(1)} MB)`
-          });
-        }
-      } finally {
-        if (signal) {
-          signal.removeEventListener('abort', onAbort);
-        }
-      }
-
-      data = new Uint8Array(loadedBytes);
-      let offset = 0;
-      for (const chunk of chunks) {
-        data.set(chunk, offset);
-        offset += chunk.byteLength;
-      }
-    } else {
-      const buf = await res.arrayBuffer();
-      if (signal && signal.aborted) {
-        throw this._createAbortError();
-      }
-      data = new Uint8Array(buf);
-      if (progress && assetId) {
-        progress.completeDownload(assetId, data.byteLength);
-      }
-    }
-
-    if (signal && signal.aborted) {
-      throw this._createAbortError();
-    }
+    const data = await this._fetchStreamWithProgress(url, label, 12 * 1024 * 1024, signal, {
+      collectBytes: true,
+      emitCompletionProgress: true,
+      assetId,
+      progress
+    });
 
     const postTasks: Array<Promise<unknown>> = [];
     if (this.options.cacheInIndexedDB !== false) {
@@ -1988,18 +1972,17 @@ export class CppToolchainManager {
       : this._resolveYoWaspBundleUrl();
 
     this._loadingPromise = (async () => {
-      const internalAbortController =
-        typeof AbortController === 'function' ? new AbortController() : null;
-      const effectiveSignal = internalAbortController ? internalAbortController.signal : signal;
+      const internalAbortController = new AbortController();
+      const effectiveSignal = internalAbortController.signal;
       let firstNonAbortError: unknown = null;
       let sharedDb: IDBDatabase | null = null;
 
       const onCallerAbort = () => {
-        if (internalAbortController && !internalAbortController.signal.aborted) {
+        if (!internalAbortController.signal.aborted) {
           internalAbortController.abort(signal?.reason);
         }
       };
-      if (signal && internalAbortController) {
+      if (signal) {
         if (signal.aborted) {
           internalAbortController.abort(signal.reason);
         } else {
@@ -2039,7 +2022,7 @@ export class CppToolchainManager {
 
             if (needsIdbOpen) {
               sharedDb = await openToolchainIdb();
-              if (effectiveSignal && effectiveSignal.aborted) {
+              if (effectiveSignal.aborted) {
                 throw this._createAbortError();
               }
             }
@@ -2059,7 +2042,7 @@ export class CppToolchainManager {
                 if (!this._isAbortError(taskErr, signal) && firstNonAbortError === null) {
                   firstNonAbortError = taskErr;
                 }
-                if (internalAbortController && !internalAbortController.signal.aborted) {
+                if (!internalAbortController.signal.aborted) {
                   internalAbortController.abort(taskErr);
                 }
                 throw taskErr;
@@ -2138,7 +2121,7 @@ export class CppToolchainManager {
             await this._compileCachedModules();
           }
 
-          if (effectiveSignal && effectiveSignal.aborted) {
+          if (effectiveSignal.aborted) {
             throw this._createAbortError();
           }
 
@@ -2250,7 +2233,7 @@ export class CppToolchainManager {
           message: formatCppLoadProgressError(info)
         });
       } finally {
-        if (signal && internalAbortController) {
+        if (signal) {
           signal.removeEventListener('abort', onCallerAbort);
         }
         closeToolchainIdb(sharedDb);
@@ -2722,136 +2705,6 @@ export class CppToolchainManager {
       wasmBinary,
       outputPath,
       stdout: stdoutAcc,
-      stderr: stderrAcc
-    };
-  }
-
-  protected async _compileVirtualFallback(
-    req: CppCompileRequest,
-    sourceFiles: string[],
-    outputPath: string
-  ): Promise<CppCompileResult> {
-    const vfs = req.vfs;
-    const stdoutAcc = '';
-    let stderrAcc = '';
-    const handleErr = (t: string) => {
-      stderrAcc += t;
-      if (req.onStderr) req.onStderr(t);
-    };
-
-    const fallbackReason = this.loadError
-      ? getCppErrorMessage(this.loadError)
-      : 'WASI Clang/LLD binaries not loaded';
-    handleErr(
-      `clang++: warning: native WASI toolchain unavailable (${fallbackReason}); using limited offline C++ fallback.\n`
-    );
-
-    const scanBalancedDelimiters = (code: string): { braceCount: number; parenCount: number } => {
-      let braceCount = 0;
-      let parenCount = 0;
-      let i = 0;
-      const len = code.length;
-      while (i < len) {
-        const ch = code[i];
-        const next = code[i + 1];
-        if (ch === '/' && next === '/') {
-          i += 2;
-          while (i < len && code[i] !== '\n') i++;
-          continue;
-        }
-        if (ch === '/' && next === '*') {
-          i += 2;
-          while (i < len && !(code[i] === '*' && code[i + 1] === '/')) i++;
-          i += 2;
-          continue;
-        }
-        if (ch === 'R' && next === '"') {
-          const openParen = code.indexOf('(', i + 2);
-          if (openParen !== -1) {
-            const delim = code.slice(i + 2, openParen);
-            const closeSeq = `)${delim}"`;
-            const closeIdx = code.indexOf(closeSeq, openParen + 1);
-            i = closeIdx !== -1 ? closeIdx + closeSeq.length : len;
-            continue;
-          }
-        }
-        if (ch === '"' || ch === "'") {
-          const quote = ch;
-          i++;
-          while (i < len && code[i] !== quote) {
-            if (code[i] === '\\') i += 2;
-            else i++;
-          }
-          i++;
-          continue;
-        }
-        if (ch === '{') braceCount++;
-        else if (ch === '}') braceCount--;
-        else if (ch === '(') parenCount++;
-        else if (ch === ')') parenCount--;
-        i++;
-      }
-      return { braceCount, parenCount };
-    };
-
-    let allValid = true;
-    for (const src of sourceFiles) {
-      const code = vfs.readFileSync(src, 'utf8');
-      const { braceCount, parenCount } = scanBalancedDelimiters(code);
-      if (braceCount !== 0 || parenCount !== 0) {
-        const err = `clang++: error: syntax error in '${src}': unmatched ${braceCount !== 0 ? 'curly braces' : 'parentheses'}\n`;
-        handleErr(err);
-        allValid = false;
-      }
-    }
-
-    if (!allValid) {
-      return {
-        ok: false,
-        exitCode: 1,
-        wasmBinary: null,
-        outputPath,
-        stdout: stdoutAcc,
-        stderr: stderrAcc
-      };
-    }
-
-    const primarySource = vfs.readFileSync(sourceFiles[0], 'utf8');
-    let outText = '';
-
-    const coutMatches = primarySource.match(/std::cout\s*<<\s*("[^"]*")/g);
-    if (coutMatches && coutMatches.length > 0) {
-      const extracted = coutMatches
-        .map((m: string) => {
-          const strMatch = m.match(/"([^"]*)"/);
-          return strMatch ? strMatch[1].replace(/\\n/g, '\n').replace(/\\t/g, '\t') : '';
-        })
-        .join('');
-      outText = extracted
-        ? extracted.endsWith('\n')
-          ? extracted
-          : extracted + '\n'
-        : 'C++20 program executed successfully.\n';
-    } else {
-      outText = 'Compiled and executed with C++20 (Virtual WASI Runtime)!\n';
-    }
-
-    const wasmBinary = buildWasiPrintWasm(outText, 0);
-    vfs.writeFileSync(outputPath, wasmBinary);
-    if (typeof vfs.chmodSync === 'function') {
-      try {
-        vfs.chmodSync(outputPath, 0o755);
-      } catch (err) {
-        if (err) void err;
-      }
-    }
-
-    return {
-      ok: true,
-      exitCode: 0,
-      wasmBinary,
-      outputPath,
-      stdout: outText,
       stderr: stderrAcc
     };
   }
@@ -3344,8 +3197,6 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
   }
 };
 
-let _cppWorkspaceFilesGetter: (() => Record<string, string>) | null = null;
-
 const CPP_STL_CONTAINER_MEMBERS: Record<
   string,
   Array<{ name: string; detail: string; insert?: string; doc: string }>
@@ -3634,68 +3485,59 @@ function inferCppLocalContainerKind(source: string, ident: string): string | nul
   return raw;
 }
 
-function collectWorkspaceCppSymbols(currentSource: string, currentPath = 'main.cpp') {
-  const files: Record<string, string> = _cppWorkspaceFilesGetter
-    ? { ...(_cppWorkspaceFilesGetter() || {}) }
-    : {};
-  const cleanCurrent =
-    String(currentPath || 'main.cpp')
-      .replace(/^file:\/\/\/workspace\//, '')
-      .replace(/^\/workspace\//, '')
-      .replace(/^\/+/, '') || 'main.cpp';
-  if (currentSource) files[cleanCurrent] = currentSource;
+const CPP_SOURCE_FILE_RE = /\.(?:cpp|cc|cxx|c|h|hpp|hxx)$/i;
 
-  const symbols: Array<{
-    name: string;
-    kind: 'function' | 'struct' | 'class';
-    detail: string;
-    file: string;
-    line: number;
-    col: number;
-    params: string[];
-  }> = [];
-  for (const [filePath, src] of Object.entries(files)) {
-    if (!/\.(?:cpp|cc|cxx|c|h|hpp|hxx)$/i.test(filePath)) continue;
-    const lines = String(src || '').split('\n');
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('#')) continue;
-      const scMatch = line.match(/^\s*(struct|class)\s+([A-Za-z_][A-Za-z0-9_]*)/);
-      if (scMatch) {
-        symbols.push({
-          name: scMatch[2],
-          kind: scMatch[1] as 'struct' | 'class',
-          detail: `${scMatch[1]} ${scMatch[2]}`,
-          file: filePath,
-          line: i + 1,
-          col: line.indexOf(scMatch[2]) + 1,
-          params: []
-        });
-        continue;
-      }
-      const fnMatch = line.match(
-        /^\s*(?:template\s*<[^>]+>\s*)?(?:inline\s+|static\s+|constexpr\s+)*([A-Za-z_][A-Za-z0-9_:<>,&\s*]*?)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^;{}]*)\)\s*(?:const\s*)?(?:noexcept\s*)?[{;]/
-      );
-      if (fnMatch && !/^(?:if|for|while|switch|catch|return)$/.test(fnMatch[2])) {
-        const ret = fnMatch[1].trim();
-        const name = fnMatch[2];
-        const rawParams = fnMatch[3].trim();
-        symbols.push({
-          name,
-          kind: 'function',
-          detail: `${ret} ${name}(${rawParams})`,
-          file: filePath,
-          line: i + 1,
-          col: line.indexOf(name) + 1,
-          params: rawParams
-            ? rawParams
-                .split(',')
-                .map((p) => p.trim())
-                .filter(Boolean)
-            : []
-        });
-      }
+export interface CppWorkspaceSymbol {
+  name: string;
+  kind: 'function' | 'struct' | 'class';
+  detail: string;
+  file: string;
+  line: number;
+  col: number;
+  params: string[];
+}
+
+function extractCppFileSymbols(src: string, filePath: string): CppWorkspaceSymbol[] {
+  const symbols: CppWorkspaceSymbol[] = [];
+  const lines = String(src || '').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('#')) continue;
+    const scMatch = line.match(/^\s*(struct|class)\s+([A-Za-z_][A-Za-z0-9_]*)/);
+    if (scMatch) {
+      symbols.push({
+        name: scMatch[2],
+        kind: scMatch[1] as 'struct' | 'class',
+        detail: `${scMatch[1]} ${scMatch[2]}`,
+        file: filePath,
+        line: i + 1,
+        col: line.indexOf(scMatch[2]) + 1,
+        params: []
+      });
+      continue;
+    }
+    const fnMatch = line.match(
+      /^\s*(?:template\s*<[^>]+>\s*)?(?:inline\s+|static\s+|constexpr\s+)*([A-Za-z_][A-Za-z0-9_:<>,&\s*]*?)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^;{}]*)\)\s*(?:const\s*)?(?:noexcept\s*)?[{;]/
+    );
+    if (fnMatch && !/^(?:if|for|while|switch|catch|return)$/.test(fnMatch[2])) {
+      const ret = fnMatch[1].trim();
+      const name = fnMatch[2];
+      const rawParams = fnMatch[3].trim();
+      symbols.push({
+        name,
+        kind: 'function',
+        detail: `${ret} ${name}(${rawParams})`,
+        file: filePath,
+        line: i + 1,
+        col: line.indexOf(name) + 1,
+        params: rawParams
+          ? rawParams
+              .split(',')
+              .map((p) => p.trim())
+              .filter(Boolean)
+          : []
+      });
     }
   }
   return symbols;
@@ -3716,12 +3558,10 @@ export function registerMonacoCppLanguageService(
       defaultFilename: 'main.cpp',
       triggerCharacters: ['.', ':', '>', '<'],
       builtins: CPP_COMPLETIONS_AND_HOVERS,
-      collectWorkspaceSymbols: collectWorkspaceCppSymbols,
+      filePattern: CPP_SOURCE_FILE_RE,
+      extractFileSymbols: extractCppFileSymbols,
       resolveWorkspaceSymbolKind: (kind, CIK) =>
         kind === 'function' ? (CIK.Function ?? 1) : (CIK.Struct ?? 6),
-      onWorkspaceFilesGetter: (getter) => {
-        _cppWorkspaceFilesGetter = getter;
-      },
       provideMemberCompletions({ fullSource, linePrefix, range, CIK, CITR }) {
         // Member access `vec.` or `node->`
         const memberMatch = linePrefix.match(

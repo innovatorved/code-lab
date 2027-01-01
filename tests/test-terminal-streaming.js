@@ -389,6 +389,19 @@ async function runTestSuite() {
     }
   });
 
+  await test('[T3.6] \\r rewrites collapse multi-character bulk runs within and across chunks', () => {
+    const engine = terminal.createPTYTerminalEngine(null);
+    engine.writeStreamChunk('Downloading step 1\rDownloading step 2\rDone!\n');
+    assert.equal(engine.logs.length, 1);
+    assert.equal(engine.logs[0].text, 'Done!\n');
+
+    engine.writeStreamChunk('Phase A: 25%\r');
+    engine.writeStreamChunk('Phase A: 100% complete');
+    engine.writeStreamChunk(' (ok)\n');
+    assert.equal(engine.logs.length, 2);
+    assert.equal(engine.logs[1].text, 'Phase A: 100% complete (ok)\n');
+  });
+
   // ───────────────────────────────────────────────────────────────────────────
   // Tier 4: ANSI Escape Sequences Handling
   // ───────────────────────────────────────────────────────────────────────────
@@ -441,6 +454,64 @@ async function runTestSuite() {
     const boldHtml = terminal.ansiToHtml(boldRed);
     assert.equal(boldHtml.includes('FAIL'), true);
     assert.equal(boldHtml.includes('cl-ansi-red'), true);
+  });
+
+  await test('[T4.5] Split CSI and OSC escape sequences across chunks parse identically', () => {
+    const engine = terminal.createPTYTerminalEngine(null);
+    // Split CSI across single ESC and partial params
+    engine.writeStreamChunk('Status: \x1b');
+    engine.writeStreamChunk('[3');
+    engine.writeStreamChunk('2mOK\x1b[0m');
+    // Split BEL-terminated OSC
+    engine.writeStreamChunk('\x1b]0;Window');
+    engine.writeStreamChunk(' Title\x07');
+    // Split ST-terminated OSC right before backslash
+    engine.writeStreamChunk('\x1b]2;Tab Name\x1b');
+    engine.writeStreamChunk('\\');
+    // Complete ST-terminated OSC at end of chunk must not stall in _pendingEscape
+    engine.writeStreamChunk(' done\x1b]0;CompleteST\x1b\\');
+    assert.equal(engine._pendingEscape, '');
+    engine.writeStreamChunk('\n');
+
+    assert.equal(engine.logs.length, 1);
+    assert.equal(engine.logs[0].text, 'Status: \x1b[32mOK\x1b[0m done\n');
+  });
+
+  await test('[T4.6] Unrecognized \\x1b sequences fall through literally before subsequent escapes', () => {
+    const engine = terminal.createPTYTerminalEngine(null);
+    engine.writeStreamChunk('pre\x1bXmid\x1b[31mred\x1b[0m\n');
+    engine.writeStreamChunk('bad\x1b[1!csi\x1b[32mok\x1b[0m\n');
+
+    assert.equal(engine.logs.length, 2);
+    assert.equal(engine.logs[0].text, 'pre\x1bXmid\x1b[31mred\x1b[0m\n');
+    assert.equal(engine.logs[1].text, 'bad\x1b[1!csi\x1b[32mok\x1b[0m\n');
+  });
+
+  await test('[T4.7] Large mixed ANSI/plain burst produces identical logs whether single or chunked', () => {
+    const lines = [];
+    for (let i = 0; i < 600; i++) {
+      lines.push(
+        `\x1b]0;job-${i}\x1b\\\x1b[90m[${i}]\x1b[0m progress 50%\r\x1b[32m[${i}] OK\x1b[0m payload=alpha-beta-gamma\n`
+      );
+    }
+    const payload = lines.join('');
+
+    const single = terminal.createPTYTerminalEngine(null);
+    single.writeStreamChunk(payload);
+
+    const chunked = terminal.createPTYTerminalEngine(null);
+    const step = 37;
+    for (let offset = 0; offset < payload.length; offset += step) {
+      chunked.writeStreamChunk(payload.slice(offset, offset + step));
+    }
+
+    assert.equal(chunked._pendingEscape, '');
+    assert.equal(single._pendingEscape, '');
+    assert.equal(chunked.logs.length, single.logs.length);
+    for (let i = 0; i < single.logs.length; i++) {
+      assert.equal(chunked.logs[i].text, single.logs[i].text, `Mismatch at line ${i}`);
+      assert.equal(chunked.logs[i].type, single.logs[i].type, `Type mismatch at line ${i}`);
+    }
   });
 
   // ───────────────────────────────────────────────────────────────────────────

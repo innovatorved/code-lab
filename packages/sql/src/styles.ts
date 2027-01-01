@@ -8,8 +8,8 @@ export const SQL_EDITOR_CSS = `/* @innovatorved/code-lab/sql — Lightweight SQL
   --cl-accent-hover: #ffffff;
   --cl-accent-fg: var(--brand-accent-ink, var(--accent-fg, #0f0f10));
   --cl-focus-ring: var(--focus-ring, #f4f4f5);
-  --cl-border: var(--ds-border, var(--border, #27272a));
-  --cl-border-strong: var(--ds-border-strong, var(--border-strong, #3a3a3e));
+  --cl-border: var(--ds-border, var(--border, #686870));
+  --cl-border-strong: var(--ds-border-strong, var(--border-strong, #82828c));
   --cl-surface: var(--ds-surface, var(--surface, #18181a));
   --cl-surface-hover: var(--ds-surface-hover, var(--surface-hover, #1f1f22));
   --cl-font-sans: var(--ds-font-sans, var(--font-sans, "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif));
@@ -43,7 +43,7 @@ export const SQL_EDITOR_CSS = `/* @innovatorved/code-lab/sql — Lightweight SQL
   --cl-sql-warn-border: rgba(251, 191, 36, 0.30);
   --cl-sql-info: #e4e4e7;
   --cl-sql-info-bg: #1d1d20;
-  --cl-sql-info-border: #323236;
+  --cl-sql-info-border: #686870;
   --cl-sql-font-size: 0.8125rem;
   --cl-sql-line-height: 1.55;
 
@@ -75,8 +75,8 @@ export const SQL_EDITOR_CSS = `/* @innovatorved/code-lab/sql — Lightweight SQL
   --cl-accent-hover: #27272a;
   --cl-accent-fg: var(--brand-accent-ink, var(--accent-fg, #ffffff));
   --cl-focus-ring: var(--focus-ring, #171717);
-  --cl-border: var(--ds-border, var(--border, #e6e4df));
-  --cl-border-strong: var(--ds-border-strong, var(--border-strong, #d3d0c9));
+  --cl-border: var(--ds-border, var(--border, #8a8a8a));
+  --cl-border-strong: var(--ds-border-strong, var(--border-strong, #737373));
   --cl-surface: var(--ds-surface, var(--surface, #ffffff));
   --cl-surface-hover: var(--ds-surface-hover, var(--surface-hover, #f5f5f2));
   --cl-sql-gutter-bg: var(--ds-canvas, var(--bg, #f7f7f5));
@@ -105,7 +105,7 @@ export const SQL_EDITOR_CSS = `/* @innovatorved/code-lab/sql — Lightweight SQL
   --cl-sql-warn-border: #fedf89;
   --cl-sql-info: #18181b;
   --cl-sql-info-bg: #f3f3f0;
-  --cl-sql-info-border: #dcdad3;
+  --cl-sql-info-border: #8a8a8a;
   color-scheme: light;
   background: var(--cl-bg);
   color: var(--cl-fg);
@@ -503,7 +503,7 @@ export const SQL_EDITOR_CSS = `/* @innovatorved/code-lab/sql — Lightweight SQL
 /* Schema-aware completion popup (viewport-anchored fixed portal) */
 .cl-sql-completions {
   --cl-fg: var(--code-fg, var(--ds-ink, var(--fg, #f4f4f5)));
-  --cl-border: var(--ds-border, var(--border, #27272a));
+  --cl-border: var(--ds-border, var(--border, #686870));
   --cl-font-sans: var(--ds-font-sans, var(--font-sans, "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif));
   --cl-font-mono: var(--ds-font-mono, var(--font-mono, "Geist Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace));
   --cl-text-2xs: var(--ds-text-2xs, 0.6875rem);
@@ -544,7 +544,7 @@ export const SQL_EDITOR_CSS = `/* @innovatorved/code-lab/sql — Lightweight SQL
 .cl-sql-completions[data-cl-sql-theme="light"],
 :root[data-theme="light"] .cl-sql-completions:not([data-cl-sql-theme="dark"]) {
   --cl-fg: var(--code-fg, var(--ds-ink, var(--fg, #18181b)));
-  --cl-border: var(--ds-border, var(--border, #e6e4df));
+  --cl-border: var(--ds-border, var(--border, #8a8a8a));
   --cl-sql-gutter-bg: var(--ds-canvas, var(--bg, #f7f7f5));
   --cl-sql-gutter-fg: var(--ds-ink-faint, #6e6a64);
   --cl-sql-popup-bg: #ffffff;
@@ -678,7 +678,7 @@ export const SQL_EDITOR_CSS = `/* @innovatorved/code-lab/sql — Lightweight SQL
 }
 `;
 
-export const SQL_STUDIO_CSS = `
+export const SQL_STUDIO_CSS = `/* SQL Studio (Schema Explorer, History & Drawer) */
 .cl-sql-schema-body,
 .cl-sql-schema-table,
 .cl-sql-drawer-root,
@@ -919,10 +919,17 @@ export const SQL_STUDIO_CSS = `
 .cl-sql-drawer-subbar {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
   padding: 6px 10px;
   border-bottom: 1px solid var(--cl-border);
   background: var(--cl-bg-panel);
+  flex-shrink: 0;
+}
+.cl-sql-drawer-subtabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   flex-shrink: 0;
 }
 .cl-sql-drawer-subtab {
@@ -956,25 +963,61 @@ export const SQL_STUDIO_CSS = `
   font-size: 12px;
   color: var(--cl-fg);
 }
-.cl-sql-history-toolbar,
-.cl-sql-history-item__meta,
-.cl-sql-history-detail__meta {
+.cl-sql-history-panel {
+  height: 100%;
+  padding: 8px 10px;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.cl-sql-history-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+.cl-sql-history-item__meta {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
 }
+.cl-sql-history-detail__meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .cl-sql-history-filter-input {
   flex: 1 1 180px;
-  min-width: 140px;
+  min-width: 120px;
+  max-width: 280px;
+  height: 26px;
+}
+.cl-sql-history-clear-btn {
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11px;
 }
 .cl-sql-subtab-chip {
-  padding: 4px 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 8px;
   border-radius: 4px;
   border: 1px solid var(--cl-border);
   background: var(--cl-bg-panel);
   color: var(--cl-fg-muted);
   font-size: 11px;
+  white-space: nowrap;
   cursor: pointer;
 }
 .cl-sql-subtab-chip.active,
@@ -986,28 +1029,28 @@ export const SQL_STUDIO_CSS = `
 }
 .cl-sql-history-split {
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(260px, 1.2fr);
+  grid-template-columns: minmax(200px, 0.72fr) minmax(320px, 1.45fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: 10px;
   min-height: 0;
   flex: 1 1 auto;
-}
-@media (max-width: 720px) {
-  .cl-sql-history-split {
-    grid-template-columns: 1fr;
-  }
+  overflow: hidden;
 }
 .cl-sql-history-list {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  height: 100%;
+  min-height: 0;
   overflow-y: auto;
-  max-height: 300px;
+  box-sizing: border-box;
 }
 .cl-sql-history-item {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
+  flex-shrink: 0;
   width: 100%;
   padding: 7px 9px;
   border-radius: 6px;
@@ -1038,41 +1081,113 @@ export const SQL_STUDIO_CSS = `
 .cl-sql-history-detail {
   display: flex;
   flex-direction: column;
-  padding: 10px;
+  gap: 6px;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  padding: 6px 10px;
   border-radius: 6px;
   border: 1px solid var(--cl-border);
   background: var(--cl-bg-elevated);
-  min-width: 0;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 .cl-sql-history-detail__header {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  min-width: 0;
+  gap: 8px;
+}
+.cl-sql-history-detail__actions {
+  flex-wrap: nowrap;
+}
+.cl-sql-history-detail__actions .codelab-btn {
+  height: 24px;
+  padding: 0 7px;
+  font-size: 11px;
+  white-space: nowrap;
 }
 .cl-sql-history-detail__sql {
   margin: 0;
-  max-height: 180px;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: auto;
+  padding: 5px 8px;
+  font-size: 11.5px;
+  line-height: 1.4;
   white-space: pre-wrap;
   word-break: break-word;
 }
 .cl-sql-history-detail__error {
   margin: 0;
+  flex-shrink: 0;
+  max-height: 44px;
+  overflow-y: auto;
+  padding: 4px 8px;
+  font-size: 11px;
 }
-`;
+@media (max-width: 720px) {
+  .cl-sql-drawer-subbar {
+    flex-wrap: wrap;
+  }
+  .cl-sql-history-toolbar {
+    flex-wrap: wrap;
+    flex-basis: 100%;
+    justify-content: flex-start;
+  }
+  .cl-sql-history-panel {
+    height: auto;
+    overflow: visible;
+  }
+  .cl-sql-history-split {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto;
+    overflow: visible;
+  }
+  .cl-sql-history-list {
+    height: auto;
+    max-height: 180px;
+  }
+  .cl-sql-history-detail {
+    height: auto;
+    overflow: visible;
+  }
+  .cl-sql-history-detail__header {
+    flex-wrap: wrap;
+  }
+  .cl-sql-history-detail__actions {
+    flex-wrap: wrap;
+  }
+  .cl-sql-history-detail__sql {
+    max-height: 200px;
+  }
+}`;
 
-const STYLE_TAG_ID = 'codelab-sql-inline-styles';
+export const SQL_STYLE_TAG_ID = 'codelab-sql-inline-styles';
+
+function hasExternalSqlStylesheet(targetDoc: Document): boolean {
+  if (typeof targetDoc.querySelector !== 'function') return false;
+  return Boolean(targetDoc.querySelector('link[rel="stylesheet"][href*="code-lab-sql.css"]'));
+}
+
+function findExistingSqlStyleTag(targetDoc: Document): Element | null {
+  if (typeof targetDoc.getElementById === 'function') {
+    return targetDoc.getElementById(SQL_STYLE_TAG_ID);
+  }
+  if (targetDoc.head && typeof targetDoc.head.querySelector === 'function') {
+    return targetDoc.head.querySelector(`#${SQL_STYLE_TAG_ID}`);
+  }
+  return null;
+}
 
 export function ensureSqlStylesInjected(doc?: Document): void {
   const targetDoc = doc ?? (typeof document !== 'undefined' ? document : undefined);
   if (!targetDoc || !targetDoc.head) return;
-  const existing =
-    typeof targetDoc.getElementById === 'function'
-      ? targetDoc.getElementById(STYLE_TAG_ID)
-      : typeof targetDoc.head.querySelector === 'function'
-        ? targetDoc.head.querySelector(`#${STYLE_TAG_ID}`)
-        : null;
-  if (existing) return;
+  const css = SQL_EDITOR_CSS.trim();
+  if (!css || hasExternalSqlStylesheet(targetDoc)) return;
+  if (findExistingSqlStyleTag(targetDoc)) return;
   const styleEl = targetDoc.createElement('style');
-  styleEl.id = STYLE_TAG_ID;
-  styleEl.textContent = SQL_EDITOR_CSS + '\n' + SQL_STUDIO_CSS;
+  styleEl.id = SQL_STYLE_TAG_ID;
+  styleEl.textContent = css;
   targetDoc.head.appendChild(styleEl);
 }

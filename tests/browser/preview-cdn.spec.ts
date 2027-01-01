@@ -98,7 +98,13 @@ test('invalid allowlist entries are dropped instead of widening the policy', asy
     }
   });
 
-  const policy = await page.evaluate(() => window.__codelabTest.ide._previewPolicy());
+  const policy = await page.evaluate(async () => {
+    const ide = window.__codelabTest.ide;
+    if (typeof ide._ensureWebPreviewChunk === 'function') {
+      await ide._ensureWebPreviewChunk();
+    }
+    return ide._previewPolicy();
+  });
   expect(policy).not.toContain('script-src *');
   expect(policy).not.toMatch(/script-src[^;]*\*/);
   expect(await page.evaluate(() => window.__codelabTest.ide._previewNetworkHosts())).toEqual([]);

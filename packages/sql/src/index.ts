@@ -27,8 +27,27 @@ export {
   type SqlMarkdownSerializeOptions,
   type SqlResultsViewerOptions,
   type SqlResultsViewerInstance,
+  type SqlParameterizedStatement,
+  type SqlTableRowKey,
+  type SqlTableSortState,
+  type SqlTableQueryState,
+  type SqlDmlBatch,
+  type SqlTableEditorConfig,
   type SqlRunnerFn
 } from './types';
+
+export {
+  type SqlCellValidationResult,
+  type BuildTableDmlBatchOptions,
+  quoteSqlIdentifier,
+  resolveTableRowKey,
+  isIntegerSqlType,
+  isNumericSqlType,
+  isBooleanSqlType,
+  validateCellValue,
+  buildTableSelectQuery,
+  buildTableDmlBatch
+} from './table-editor';
 
 export {
   type SqlTokenType,
@@ -59,29 +78,3 @@ export { createSqlResultsViewer } from './results-viewer';
 export { SQL_EDITOR_CSS, ensureSqlStylesInjected } from './styles';
 
 export { createSqlEditor } from './sql-editor';
-
-export {
-  MAX_SQL_HISTORY_ENTRIES,
-  type SqlRunMode,
-  type SqlHistoryEntry,
-  type SqlVerificationSnapshot,
-  type SqlResultSnapshot,
-  type SqlSchemaRenderOptions,
-  type SqlDrawerRenderOptions,
-  type SqliteDatabaseLike,
-  type SqliteDatabaseCtor,
-  formatSqlIdentifier,
-  buildQuickPreviewQuery,
-  normalizeSqlSchema,
-  introspectSqliteSchema,
-  renderSqlSchemaTreeHtml,
-  createSqlHistoryEntry,
-  appendSqlHistoryEntry,
-  serializeSqlHistoryForStorage,
-  hydrateSqlHistoryFromStorage,
-  renderSqlResultsDrawerHtml,
-  handleSqlSchemaTreeKeydown,
-  type SqlStudioHost,
-  dispatchSqlStudioClick,
-  dispatchSqlStudioAction
-} from './studio';

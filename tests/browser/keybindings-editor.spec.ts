@@ -63,14 +63,28 @@ test.describe('Interactive Keyboard Shortcuts Editor', () => {
 
     // 1. Open via Command Palette and verify live rules + unbound commands
     await openShortcutsViaPalette(page);
-    const totalCommands = await page.evaluate(
-      () => (window as unknown as TestWindow).__codelabTest.ide.commands.getCommands().length
-    );
+    const { totalCommands, expectedRows } = await page.evaluate(() => {
+      const ide = (window as unknown as TestWindow).__codelabTest.ide as any;
+      const commands: Array<{ id: string }> = ide.commands.getCommands();
+      const effectiveRules: Array<{ command: string }> =
+        typeof ide.keybindings?.getEffectiveRules === 'function'
+          ? ide.keybindings.getEffectiveRules()
+          : [];
+      const countsByCommand = new Map<string, number>();
+      for (const rule of effectiveRules) {
+        countsByCommand.set(rule.command, (countsByCommand.get(rule.command) || 0) + 1);
+      }
+      let rowsCount = 0;
+      for (const cmd of commands) {
+        rowsCount += Math.max(1, countsByCommand.get(cmd.id) || 0);
+      }
+      return { totalCommands: commands.length, expectedRows: rowsCount };
+    });
     expect(totalCommands).toBeGreaterThan(15);
 
-    // workbench.action.showCommands has 2 default rules (F1 and Mod+Shift+p), so rows >= totalCommands
+    // Commands with multiple default rules (e.g. showCommands, navigateBack, navigateForward) get one row per rule
     const rows = page.locator('tr[data-cl-kb-row-id]');
-    await expect(rows).toHaveCount(totalCommands + 1);
+    await expect(rows).toHaveCount(expectedRows);
 
     // Source filter chips display plain-language labels while preserving @source:* filter values
     await expect(page.locator('.cl-kb-chip[data-cl-kb-filter=""]')).toHaveText('All');
@@ -433,5 +447,196 @@ test.describe('Interactive Keyboard Shortcuts Editor', () => {
       .first();
     await expect(panelOption).toBeVisible();
     await expect(panelOption).toContainText('Ctrl+J');
+  });
+
+  test('enforces accessible headings, live regions, button labels, inert background, scoped recorder keys, and deterministic focus retention', async ({
+    page
+  }) => {
+    await page.route('https://cdn.jsdelivr.net/**', (route) => route.abort());
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/tests/browser/fixtures/');
+
+    await page.evaluate(() => {
+      (window as unknown as TestWindow).__codelabTest.ide.showKeyboardShortcutsReference();
+    });
+
+    const outerDialog = page.locator('dialog.codelab-dialog.codelab-dialog--keybindings');
+    await expect(outerDialog).toBeVisible();
+    await expect(outerDialog).toHaveAttribute('aria-labelledby', 'cl-kb-dialog-title');
+
+    // Heading semantics and live count status region
+    const titleHeading = outerDialog.locator('h2#cl-kb-dialog-title.cl-kb-header__title');
+    await expect(titleHeading).toHaveText('Keyboard Shortcuts');
+
+    const countEl = outerDialog.locator('[data-cl-kb-role="count"]');
+    await expect(countEl).toHaveAttribute('role', 'status');
+    await expect(countEl).toHaveAttribute('aria-live', 'polite');
+
+    // Row selection updates .is-selected in place without replacing tbody rows
+    const searchInput = outerDialog.locator('[data-cl-kb-role="search"]');
+    await searchInput.fill('workbench.action.togglePanel');
+    const panelRow = outerDialog.locator('tr[data-cl-kb-command="workbench.action.togglePanel"]');
+    await expect(panelRow).toHaveCount(1);
+
+    const editBtn = panelRow.locator('[data-cl-kb-action="edit"]');
+    const unbindBtn = panelRow.locator('[data-cl-kb-action="unbind"]');
+    await expect(editBtn).toHaveText('Edit');
+    await expect(editBtn).toHaveAttribute(
+      'aria-label',
+      'Edit keybinding for View: Toggle Panel Visibility'
+    );
+    await expect(unbindBtn).toHaveText('Unbind');
+    await expect(unbindBtn).toHaveAttribute(
+      'aria-label',
+      'Unbind keybinding for View: Toggle Panel Visibility'
+    );
+
+    const sameRowNodeAfterSelect = await page.evaluate(() => {
+      const tr = document.querySelector<HTMLElement>(
+        'tr[data-cl-kb-command="workbench.action.togglePanel"]'
+      );
+      if (!tr) return false;
+      tr.click();
+      const after = document.querySelector<HTMLElement>(
+        'tr[data-cl-kb-command="workbench.action.togglePanel"]'
+      );
+      return tr === after && after.classList.contains('is-selected');
+    });
+    expect(sameRowNodeAfterSelect).toBe(true);
+
+    // Open recorder and verify heading, capture box role/name, inert background, and persistent live region
+    await editBtn.click();
+    const recorder = outerDialog.locator('[data-cl-kb-recorder="active"]');
+    await expect(recorder).toBeVisible();
+    await expect(recorder).toHaveAttribute('aria-labelledby', 'cl-kb-recorder-title');
+    await expect(recorder.locator('h3#cl-kb-recorder-title.cl-kb-recorder__title')).toBeVisible();
+
+    const captureBox = recorder.locator('[data-cl-kb-role="capture-box"]');
+    await expect(captureBox).toBeFocused();
+    await expect(captureBox).toHaveAttribute('role', 'textbox');
+    await expect(captureBox).toHaveAttribute('aria-readonly', 'true');
+    await expect(captureBox).toHaveAttribute(
+      'aria-label',
+      'Keybinding input for View: Toggle Panel Visibility'
+    );
+
+    const statusNode = recorder.locator('[data-cl-kb-role="recorder-status"]');
+    await expect(statusNode).toHaveAttribute('role', 'status');
+    await expect(statusNode).toHaveAttribute('aria-live', 'polite');
+
+    // Sibling sections inside .cl-kb-modal must be inert while recording
+    const inertWhileRecording = await page.evaluate(() => {
+      const header = document.querySelector('.cl-kb-header');
+      const toolbar = document.querySelector('.cl-kb-toolbar');
+      const body = document.querySelector('.cl-kb-body');
+      return Boolean(
+        header?.hasAttribute('inert') &&
+        toolbar?.hasAttribute('inert') &&
+        body?.hasAttribute('inert')
+      );
+    });
+    expect(inertWhileRecording).toBe(true);
+
+    // Capture DOM node identities before recording multiple keystrokes
+    await page.evaluate(() => {
+      const win = window as unknown as {
+        __kbCaptureNode?: Element | null;
+        __kbStatusNode?: Element | null;
+      };
+      win.__kbCaptureNode = document.querySelector('[data-cl-kb-role="capture-box"]');
+      win.__kbStatusNode = document.querySelector('[data-cl-kb-role="recorder-status"]');
+    });
+
+    // Record conflicting chord (Ctrl+B) then non-conflicting chord (Alt+Shift+P)
+    await page.keyboard.press('Control+b');
+    await expect(statusNode).toContainText('1 existing command has this keybinding');
+    await page.keyboard.press('Alt+Shift+p');
+    await expect(statusNode).toContainText('Alt+Shift+p');
+    await expect(statusNode).not.toContainText('existing command');
+
+    const persistentNodes = await page.evaluate(() => {
+      const win = window as unknown as {
+        __kbCaptureNode?: Element | null;
+        __kbStatusNode?: Element | null;
+      };
+      return {
+        sameCaptureBox:
+          win.__kbCaptureNode !== null &&
+          win.__kbCaptureNode === document.querySelector('[data-cl-kb-role="capture-box"]'),
+        sameStatusNode:
+          win.__kbStatusNode !== null &&
+          win.__kbStatusNode === document.querySelector('[data-cl-kb-role="recorder-status"]')
+      };
+    });
+    expect(persistentNodes).toEqual({ sameCaptureBox: true, sameStatusNode: true });
+
+    // Tab to Cancel (Esc): pressing a non-Enter/Space chord neither records nor triggers global shortcuts
+    await page.keyboard.press('Tab');
+    const cancelBtn = recorder.locator('[data-cl-kb-action="recorder-cancel"]');
+    const saveBtn = recorder.locator('[data-cl-kb-action="recorder-confirm"]');
+    await expect(cancelBtn).toBeFocused();
+
+    const sidebarBefore = await page.evaluate(
+      () => (window as unknown as TestWindow).__codelabTest.ide.sidebarVisible
+    );
+    await page.keyboard.press('Control+b');
+    const sidebarAfter = await page.evaluate(
+      () => (window as unknown as TestWindow).__codelabTest.ide.sidebarVisible
+    );
+    expect(sidebarAfter).toBe(sidebarBefore);
+    await expect(captureBox).toContainText('Alt+Shift+p');
+
+    // Tab wraps cleanly inside the recorder (Cancel -> Save -> capture-box -> Shift+Tab -> Save)
+    await page.keyboard.press('Tab');
+    await expect(saveBtn).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(captureBox).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(saveBtn).toBeFocused();
+
+    // Pressing Enter on Save Keybinding (Enter) saves, removes inert, and focuses updated row Edit button
+    await page.keyboard.press('Enter');
+    await expect(recorder).toHaveCount(0);
+
+    const inertAfterClose = await page.evaluate(() => {
+      const header = document.querySelector('.cl-kb-header');
+      const toolbar = document.querySelector('.cl-kb-toolbar');
+      const body = document.querySelector('.cl-kb-body');
+      return Boolean(
+        header?.hasAttribute('inert') ||
+        toolbar?.hasAttribute('inert') ||
+        body?.hasAttribute('inert')
+      );
+    });
+    expect(inertAfterClose).toBe(false);
+
+    await expect(panelRow.locator('[data-cl-kb-action="edit"]')).toBeFocused();
+    const resetBtn = panelRow.locator('[data-cl-kb-action="reset"]');
+    await expect(resetBtn).toHaveText('Reset');
+    await expect(resetBtn).toHaveAttribute(
+      'aria-label',
+      'Reset keybinding for View: Toggle Panel Visibility'
+    );
+
+    // Unbind retains focus on the updated row's Edit button (not BODY)
+    await panelRow.locator('[data-cl-kb-action="unbind"]').click();
+    await expect(panelRow.locator('[data-cl-kb-action="edit"]')).toBeFocused();
+
+    // Reset while row stays visible retains focus on the updated row's Edit button
+    await panelRow.locator('[data-cl-kb-action="reset"]').click();
+    await expect(panelRow.locator('[data-cl-kb-action="edit"]')).toBeFocused();
+
+    // Rebind again, filter by @source:user, then Reset -> row disappears and focus falls back to search input
+    await panelRow.locator('[data-cl-kb-action="edit"]').click();
+    await page.keyboard.press('Alt+Shift+p');
+    await page.keyboard.press('Enter');
+    await expect(recorder).toHaveCount(0);
+    await expect(panelRow.locator('[data-cl-kb-action="edit"]')).toBeFocused();
+
+    await searchInput.fill('@source:user');
+    await expect(panelRow).toHaveCount(1);
+    await panelRow.locator('[data-cl-kb-action="reset"]').click();
+    await expect(outerDialog.locator('.cl-kb-empty-row')).toBeVisible();
+    await expect(searchInput).toBeFocused();
   });
 });

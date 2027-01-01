@@ -776,6 +776,20 @@ function normalizeSingleKeyChord(raw: string): string {
       key = ' ';
     } else if (p === '~' || p === 'backquote') {
       key = '`';
+    } else if (p === '>' || p === 'period') {
+      key = '.';
+    } else if (p === ':' || p === 'semicolon') {
+      key = ';';
+    } else if (p === 'left') {
+      key = 'arrowleft';
+    } else if (p === 'right') {
+      key = 'arrowright';
+    } else if (p === 'up') {
+      key = 'arrowup';
+    } else if (p === 'down') {
+      key = 'arrowdown';
+    } else if (p === 'minus' || p === '_') {
+      key = '-';
     } else {
       key = p;
     }
@@ -805,7 +819,25 @@ export function eventToChord(event: KeyboardEventLike): string {
   const shift = Boolean(event.shiftKey);
   const rawKey = (event.key || '').toLowerCase();
   const key =
-    rawKey === 'esc' ? 'escape' : rawKey === '~' || event.code === 'Backquote' ? '`' : rawKey;
+    rawKey === 'esc'
+      ? 'escape'
+      : rawKey === 'left'
+        ? 'arrowleft'
+        : rawKey === 'right'
+          ? 'arrowright'
+          : rawKey === 'up'
+            ? 'arrowup'
+            : rawKey === 'down'
+              ? 'arrowdown'
+              : rawKey === '~' || event.code === 'Backquote'
+                ? '`'
+                : rawKey === '>' || event.code === 'Period'
+                  ? '.'
+                  : rawKey === ':' || event.code === 'Semicolon'
+                    ? ';'
+                    : event.code === 'Minus' || (shift && rawKey === '_')
+                      ? '-'
+                      : rawKey;
   const mods: string[] = [];
   if (mod) mods.push('mod');
   if (alt) mods.push('alt');
@@ -823,6 +855,10 @@ function formatSingleShortcutBadge(norm: string, isMac: boolean): string {
       if (p === 'shift') return isMac ? '⇧' : 'Shift';
       if (p === 'enter') return '↵';
       if (p === 'escape') return 'Esc';
+      if (p === 'arrowleft') return isMac ? '←' : 'Left';
+      if (p === 'arrowright') return isMac ? '→' : 'Right';
+      if (p === 'arrowup') return isMac ? '↑' : 'Up';
+      if (p === 'arrowdown') return isMac ? '↓' : 'Down';
       return p.length === 1 ? p.toUpperCase() : p[0].toUpperCase() + p.slice(1);
     })
     .join(isMac ? '' : '+');

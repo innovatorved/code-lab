@@ -1,3 +1,4 @@
+import { normalizeWorkspacePath } from '@code-lab/core';
 import { createLogger } from './logger';
 
 declare function importScripts(...urls: string[]): void;
@@ -21,7 +22,27 @@ if (typeof (globalThis as any).Bun === 'undefined') {
  *   - Structured Test Harness & Console/Process interceptor
  */
 
-function __initVirtualRuntime(rootScope, npmSpecHelpers) {
+function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspacePath = null) {
+  function normalizeWorkspaceSyncPath(rawPath, options = undefined) {
+    if (typeof hostNormalizeWorkspacePath === 'function') {
+      return hostNormalizeWorkspacePath(rawPath, options);
+    }
+    if (typeof rawPath !== 'string' || rawPath.length === 0) return null;
+    if (rawPath.includes('\0') || !rawPath.startsWith('/')) return null;
+    const rawSegments = rawPath.split('/');
+    for (let i = 0; i < rawSegments.length; i++) {
+      const seg = rawSegments[i];
+      if (seg === '..' || seg === '__proto__' || seg === 'constructor' || seg === 'prototype') {
+        return null;
+      }
+    }
+    const normalized = VirtualPath.normalize(rawPath);
+    if (normalized === '/workspace') {
+      return options && options.allowRoot ? '/workspace' : null;
+    }
+    if (!normalized.startsWith('/workspace/')) return null;
+    return normalized;
+  }
   function getNpmSpec() {
     return (
       npmSpecHelpers ||
@@ -2451,6 +2472,126 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         deletedDirs
       };
     };
+    function coerceRawBytes(rawBytes) {
+      return typeof rawBytes === 'string'
+        ? utf8Encode(rawBytes)
+        : rawBytes instanceof Uint8Array
+          ? rawBytes.slice()
+          : ArrayBuffer.isView(rawBytes)
+            ? new Uint8Array(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength).slice()
+            : new Uint8Array((rawBytes as any) || 0);
+    }
+
+    function upsertFileInode(np, bytes) {
+      let inode = files.get(np);
+      if (!inode) {
+        inode = {
+          data: bytes,
+          mtimeMs: Date.now(),
+          ctimeMs: Date.now(),
+          ino: nextIno++,
+          mode: 0o100644
+        };
+        setFile(np, inode);
+      } else {
+        inode.data = bytes;
+        inode.mtimeMs = Date.now();
+      }
+      deletedInspectorCache.delete(np);
+    }
+
+    function applyCreatedDirs(
+      createdDirs,
+      options: {
+        trackDirty?: boolean;
+        batchLog?: Array<{ kind: string; path: string }> | null;
+        resolvePath?: (p: string) => string | null;
+      } = {}
+    ) {
+      if (!Array.isArray(createdDirs)) return;
+      const { trackDirty = false, batchLog = null, resolvePath = null } = options;
+      for (const rawDir of createdDirs) {
+        const d = resolvePath
+          ? resolvePath(rawDir)
+          : typeof rawDir === 'string' && rawDir
+            ? rawDir
+            : null;
+        if (!d) continue;
+        ensureParentDirs(d, false);
+        if (!trackDirty && !batchLog) {
+          addDir(d);
+        } else if (!dirs.has(d)) {
+          if (trackDirty) markDirDirty(d);
+          addDir(d);
+          if (batchLog) batchLog.push({ kind: 'dir', path: d });
+        }
+      }
+    }
+
+    function applyModifiedFiles(
+      modifiedEntries,
+      options: {
+        trackDirty?: boolean;
+        batchLog?: Array<{ kind: string; path: string }> | null;
+        resolvePath?: (p: string) => string | null;
+      } = {}
+    ) {
+      const { trackDirty = false, batchLog = null, resolvePath = null } = options;
+      for (const [fPath, rawBytes] of modifiedEntries) {
+        const np = resolvePath ? resolvePath(fPath) : normPath(fPath);
+        if (!np) continue;
+        ensureParentDirs(np, false);
+        if (trackDirty) markFileDirty(np);
+        upsertFileInode(np, coerceRawBytes(rawBytes));
+        if (batchLog) batchLog.push({ kind: 'file', path: np });
+      }
+    }
+
+    function applyBatchDeletions(
+      deletedFiles,
+      deletedDirs,
+      options: {
+        trackDirty?: boolean;
+        recordDeleted?: boolean;
+        batchLog?: Array<{ kind: string; path: string }> | null;
+        deleteDirs?: boolean;
+        resolvePath?: (p: string) => string | null;
+      } = {}
+    ) {
+      const {
+        trackDirty = false,
+        recordDeleted = false,
+        batchLog = null,
+        deleteDirs = false,
+        resolvePath = null
+      } = options;
+      if (Array.isArray(deletedFiles)) {
+        for (const fPath of deletedFiles) {
+          const np = resolvePath ? resolvePath(fPath) : normPath(fPath);
+          if (!np) continue;
+          if (recordDeleted || trackDirty || batchLog) {
+            if (files.has(np)) {
+              const inode = files.get(np);
+              if (trackDirty) markFileDirty(np);
+              if (recordDeleted) recordDeletedForInspector(np, inode.data, inode.mtimeMs);
+              deleteFile(np);
+              if (batchLog) batchLog.push({ kind: 'file', path: np });
+            }
+          } else {
+            deleteFile(np);
+            deletedInspectorCache.delete(np);
+          }
+        }
+      }
+      if (deleteDirs && Array.isArray(deletedDirs)) {
+        for (const d of deletedDirs) {
+          if (d && !isProtectedDir(d)) {
+            deleteDir(d);
+          }
+        }
+      }
+    }
+
     fsShim._applyDelta = (delta) => {
       if (!delta || typeof delta !== 'object') return;
       const prevTrack = suppressTracking;
@@ -2459,53 +2600,11 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
       suppressRevision = true;
       try {
         const { createdDirs = [], deletedDirs = [], modifiedFiles = {}, deletedFiles = [] } = delta;
-        for (const d of createdDirs) {
-          if (typeof d === 'string' && d) {
-            ensureParentDirs(d + '/placeholder', false);
-            addDir(d);
-          }
-        }
-        for (const [fPath, rawBytes] of Object.entries(modifiedFiles)) {
-          const np = normPath(fPath);
-          ensureParentDirs(np, false);
-          const bytes =
-            typeof rawBytes === 'string'
-              ? utf8Encode(rawBytes)
-              : rawBytes instanceof Uint8Array
-                ? rawBytes.slice()
-                : ArrayBuffer.isView(rawBytes)
-                  ? new Uint8Array(
-                      rawBytes.buffer,
-                      rawBytes.byteOffset,
-                      rawBytes.byteLength
-                    ).slice()
-                  : new Uint8Array((rawBytes as any) || 0);
-          let inode = files.get(np);
-          if (!inode) {
-            inode = {
-              data: bytes,
-              mtimeMs: Date.now(),
-              ctimeMs: Date.now(),
-              ino: nextIno++,
-              mode: 0o100644
-            };
-            setFile(np, inode);
-          } else {
-            inode.data = bytes;
-            inode.mtimeMs = Date.now();
-          }
-          deletedInspectorCache.delete(np);
-        }
-        for (const fPath of deletedFiles) {
-          const np = normPath(fPath);
-          deleteFile(np);
-          deletedInspectorCache.delete(np);
-        }
-        for (const d of deletedDirs) {
-          if (d && !isProtectedDir(d)) {
-            deleteDir(d);
-          }
-        }
+        const modifiedEntries =
+          modifiedFiles && typeof modifiedFiles === 'object' ? Object.entries(modifiedFiles) : [];
+        applyCreatedDirs(createdDirs);
+        applyModifiedFiles(modifiedEntries);
+        applyBatchDeletions(deletedFiles, deletedDirs, { deleteDirs: true });
       } finally {
         suppressTracking = prevTrack;
         suppressRevision = prevRev;
@@ -2525,66 +2624,27 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
       suppressRevision = true;
       const batchLog = [];
       try {
-        if (Array.isArray(createdDirs)) {
-          for (const d of createdDirs) {
-            if (typeof d === 'string' && d) {
-              ensureParentDirs(d + '/placeholder', false);
-              if (!dirs.has(d)) {
-                markDirDirty(d);
-                addDir(d);
-                batchLog.push({ kind: 'dir', path: d });
-              }
-            }
-          }
-        }
-        for (const [absPath, rawBytes] of modifiedEntries) {
-          const np = normPath(absPath);
-          ensureParentDirs(np, false);
-          markFileDirty(np);
-          const bytes =
-            typeof rawBytes === 'string'
-              ? utf8Encode(rawBytes)
-              : rawBytes instanceof Uint8Array
-                ? rawBytes.slice()
-                : ArrayBuffer.isView(rawBytes)
-                  ? new Uint8Array(
-                      rawBytes.buffer,
-                      rawBytes.byteOffset,
-                      rawBytes.byteLength
-                    ).slice()
-                  : new Uint8Array((rawBytes as any) || 0);
-          let inode = files.get(np);
-          if (!inode) {
-            inode = {
-              data: bytes,
-              mtimeMs: Date.now(),
-              ctimeMs: Date.now(),
-              ino: nextIno++,
-              mode: 0o100644
-            };
-            setFile(np, inode);
-          } else {
-            inode.data = bytes;
-            inode.mtimeMs = Date.now();
-          }
-          deletedInspectorCache.delete(np);
-          batchLog.push({ kind: 'file', path: np });
-        }
-        if (Array.isArray(deletedFiles)) {
-          for (const absPath of deletedFiles) {
-            const np = normPath(absPath);
-            if (files.has(np)) {
-              const inode = files.get(np);
-              markFileDirty(np);
-              recordDeletedForInspector(np, inode.data, inode.mtimeMs);
-              deleteFile(np);
-              batchLog.push({ kind: 'file', path: np });
-            }
-          }
-        }
+        applyCreatedDirs(createdDirs, {
+          trackDirty: true,
+          batchLog,
+          resolvePath: normalizeWorkspaceSyncPath
+        });
+        applyModifiedFiles(modifiedEntries, {
+          trackDirty: true,
+          batchLog,
+          resolvePath: normalizeWorkspaceSyncPath
+        });
+        applyBatchDeletions(deletedFiles, null, {
+          trackDirty: true,
+          recordDeleted: true,
+          batchLog,
+          deleteDirs: false,
+          resolvePath: normalizeWorkspaceSyncPath
+        });
       } finally {
         suppressRevision = prevRev;
       }
+      if (batchLog.length === 0) return revision;
       revision++;
       for (const item of batchLog) {
         mutationLog.push({ rev: revision, kind: item.kind, path: item.path });
@@ -2603,25 +2663,28 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
     fsShim._endDirtyTracking = () => {
       const tracker = dirtyTracker;
       dirtyTracker = null;
-      const modifiedFiles = {};
+      const modifiedFiles = Object.create(null);
       const deletedFiles = [];
       const createdDirs = [];
       if (!tracker) return { modifiedFiles, deletedFiles, createdDirs };
       const isNodeModulesPath = (p) =>
         p === '/workspace/node_modules' || p.startsWith('/workspace/node_modules/');
       for (const [dPath, info] of tracker.dirs.entries()) {
-        if (!isNodeModulesPath(dPath) && !info.existedBefore && dirs.has(dPath)) {
-          createdDirs.push(dPath);
+        const safeDir = normalizeWorkspaceSyncPath(dPath);
+        if (!safeDir) continue;
+        if (!isNodeModulesPath(safeDir) && !info.existedBefore && dirs.has(safeDir)) {
+          createdDirs.push(safeDir);
         }
       }
       for (const [fPath, info] of tracker.files.entries()) {
-        if (isNodeModulesPath(fPath)) continue;
-        const inode = files.get(fPath);
+        const safeFile = normalizeWorkspaceSyncPath(fPath);
+        if (!safeFile || isNodeModulesPath(safeFile)) continue;
+        const inode = files.get(safeFile);
         if (inode) {
-          modifiedFiles[fPath] =
+          modifiedFiles[safeFile] =
             inode.data instanceof Uint8Array ? inode.data.slice() : new Uint8Array(inode.data || 0);
         } else if (info.existedBefore) {
-          deletedFiles.push(fPath);
+          deletedFiles.push(safeFile);
         }
       }
       return { modifiedFiles, deletedFiles, createdDirs };
@@ -4850,14 +4913,8 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
     return fmt(val, 0);
   }
 
-  function utilFormat(...args) {
-    if (args.length === 0) return '';
+  function formatPrintfArgs(args, formatTrailingArg) {
     const first = args[0];
-    if (typeof first !== 'string') {
-      return args
-        .map((a) => (typeof a === 'object' && a !== null ? utilInspect(a) : String(a)))
-        .join(' ');
-    }
     let idx = 1;
     let out = '';
     for (let i = 0; i < first.length; i++) {
@@ -4915,10 +4972,18 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
       out += first[i];
     }
     while (idx < args.length) {
-      const a = args[idx++];
-      out += ' ' + (typeof a === 'object' && a !== null ? utilInspect(a) : String(a));
+      out += ' ' + formatTrailingArg(args[idx++]);
     }
     return out;
+  }
+
+  function utilFormat(...args) {
+    if (args.length === 0) return '';
+    const formatValue = (a) => (typeof a === 'object' && a !== null ? utilInspect(a) : String(a));
+    if (typeof args[0] !== 'string') {
+      return args.map(formatValue).join(' ');
+    }
+    return formatPrintfArgs(args, formatValue);
   }
 
   function utilPromisify(original) {
@@ -5708,6 +5773,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
       }
     }
 
+    const preserveLines = Boolean(o && o.preserveLines);
     const props = [];
     let selfClosing = false;
     if (!isFragment) {
@@ -5725,12 +5791,13 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
           j++;
           break;
         }
+        const propOffset = j;
         if (c === '{') {
           const br = jsxReadBraced(source, j, o);
           const inner = br.inner.trim();
           if (inner.slice(0, 3) !== '...')
             jsxThrow('jsx: only a spread {...} may appear where an attribute is expected');
-          props.push({ spread: jsxTransform(inner.slice(3), o) });
+          props.push({ spread: jsxTransform(inner.slice(3), o), origOffset: propOffset });
           j = br.next;
           continue;
         }
@@ -5766,7 +5833,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         const propKey = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(attrName)
           ? attrName
           : JSON.stringify(attrName);
-        props.push({ key: propKey, value: valueExpr });
+        props.push({ key: propKey, value: valueExpr, origOffset: propOffset });
       }
     }
 
@@ -5787,9 +5854,10 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
           j++;
           break;
         }
+        const childOffset = j;
         if (c === '<') {
           const el = jsxParseElement(source, j, o);
-          children.push(el.code);
+          children.push({ code: el.code, origOffset: childOffset });
           j = el.next;
           continue;
         }
@@ -5798,9 +5866,10 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
           if (!isJsxCommentOnly(br.inner)) {
             const inner = jsxTransform(br.inner, o);
             if (inner && inner.trim()) {
-              children.push(
-                inner.indexOf('//') !== -1 && !inner.endsWith('\n') ? inner + '\n' : inner
-              );
+              children.push({
+                code: inner.indexOf('//') !== -1 && !inner.endsWith('\n') ? inner + '\n' : inner,
+                origOffset: childOffset
+              });
             }
           }
           j = br.next;
@@ -5809,21 +5878,63 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         let k = j;
         while (k < source.length && source[k] !== '<' && source[k] !== '{') k++;
         const text = normalizeJsxText(source.slice(j, k));
-        if (text) children.push(text);
+        if (text) children.push({ code: text, origOffset: childOffset });
         j = k;
       }
     }
 
-    let propsCode = 'null';
-    if (props.length) {
-      const parts = props.map((p) =>
-        p.spread !== undefined ? '...(' + p.spread + ')' : p.key + ': ' + p.value
-      );
-      propsCode = '{ ' + parts.join(', ') + ' }';
+    if (!preserveLines) {
+      let propsCode = 'null';
+      if (props.length) {
+        const parts = props.map((p) =>
+          p.spread !== undefined ? '...(' + p.spread + ')' : p.key + ': ' + p.value
+        );
+        propsCode = '{ ' + parts.join(', ') + ' }';
+      }
+      const args = [typeExpr, propsCode].concat(children.map((ch) => ch.code));
+      return { code: o.pragma + '(' + args.join(', ') + ')', next: j };
     }
 
-    const args = [typeExpr, propsCode].concat(children);
-    return { code: o.pragma + '(' + args.join(', ') + ')', next: j };
+    const countNl = (s) => {
+      let n = 0;
+      for (let idx = 0; idx < s.length; idx++) if (s.charCodeAt(idx) === 10) n++;
+      return n;
+    };
+    const lineOfOffset = (off) => countNl(source.slice(0, off));
+    let emittedLine = lineOfOffset(i);
+    const padTo = (off) => {
+      const target = lineOfOffset(off);
+      if (target > emittedLine) {
+        const diff = target - emittedLine;
+        emittedLine = target;
+        return '\n'.repeat(diff);
+      }
+      return '';
+    };
+
+    let propsCode = 'null';
+    if (props.length) {
+      let pOut = '{ ';
+      for (let pi = 0; pi < props.length; pi++) {
+        const p = props[pi];
+        if (pi > 0) pOut += ', ';
+        pOut += padTo(p.origOffset);
+        const pText = p.spread !== undefined ? '...(' + p.spread + ')' : p.key + ': ' + p.value;
+        pOut += pText;
+        emittedLine += countNl(pText);
+      }
+      pOut += ' }';
+      propsCode = pOut;
+    }
+
+    let outCode = o.pragma + '(' + typeExpr + ', ' + propsCode;
+    for (let ci = 0; ci < children.length; ci++) {
+      const ch = children[ci];
+      outCode += ', ' + padTo(ch.origOffset) + ch.code;
+      emittedLine += countNl(ch.code);
+    }
+    outCode += padTo(j) + ')';
+    return { code: outCode, next: j };
   }
 
   function jsxTransform(source, opts) {
@@ -5857,14 +5968,181 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
   // =========================================================================
   // 8. FAST TYPESCRIPT & ESM-TO-CJS TRANSPILER
   // =========================================================================
+  const REGEX_PREFIX_OPS = new Set('(,=:[!&|?{};+-*/%~^<>');
+  const REGEX_PREFIX_KEYWORDS = new Set([
+    'return',
+    'throw',
+    'case',
+    'in',
+    'of',
+    'typeof',
+    'instanceof',
+    'void',
+    'delete',
+    'await',
+    'yield'
+  ]);
+  const TRANSPILE_CACHE_MAX_ENTRIES = 256;
+  const TRANSPILE_CACHE_MAX_CHARS = 8 * 1024 * 1024;
+  const transpileCache = new Map<string, { output: string; chars: number }>();
+  let transpileCacheChars = 0;
+
+  function setTranspileCache(key: string, output: string): string {
+    const entryChars = key.length + output.length;
+    if (entryChars > TRANSPILE_CACHE_MAX_CHARS) return output;
+    const existing = transpileCache.get(key);
+    if (existing !== undefined) {
+      transpileCacheChars -= existing.chars;
+      transpileCache.delete(key);
+    }
+    while (
+      transpileCache.size > 0 &&
+      (transpileCache.size >= TRANSPILE_CACHE_MAX_ENTRIES ||
+        transpileCacheChars + entryChars > TRANSPILE_CACHE_MAX_CHARS)
+    ) {
+      const oldestKey = transpileCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = transpileCache.get(oldestKey);
+      if (oldest) transpileCacheChars -= oldest.chars;
+      transpileCache.delete(oldestKey);
+    }
+    transpileCache.set(key, { output, chars: entryChars });
+    transpileCacheChars += entryChars;
+    return output;
+  }
+
+  const VLQ_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  function encodeVlq(value) {
+    let vlq = value < 0 ? (-value << 1) + 1 : value << 1;
+    let out = '';
+    do {
+      let digit = vlq & 31;
+      vlq >>>= 5;
+      if (vlq > 0) digit |= 32;
+      out += VLQ_CHARS[digit];
+    } while (vlq > 0);
+    return out;
+  }
+
+  function buildTranspileSourceMap(originalSource, generatedCode, filename, prependedLines = 0) {
+    const origLines = String(originalSource || '').split('\n');
+    const genLines = String(generatedCode || '').split('\n');
+    const tokenRe =
+      /[A-Za-z_$][A-Za-z0-9_$]*|\d+(?:\.\d+)?|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|=>|[{}()[\].,;:=+\-*/<>!&|?]/g;
+    const scanTokens = (line) => {
+      const toks = [];
+      tokenRe.lastIndex = 0;
+      let m;
+      while ((m = tokenRe.exec(line)) !== null) {
+        toks.push({ text: m[0], col: m.index });
+      }
+      return toks;
+    };
+
+    let prevSourceIdx = 0;
+    let prevOrigLine = 0;
+    let prevOrigCol = 0;
+    const lineMappings = [];
+
+    for (let g = 0; g < genLines.length; g++) {
+      if (g < prependedLines) {
+        lineMappings.push('');
+        continue;
+      }
+      const origLineIdx = Math.max(0, Math.min(origLines.length - 1, g - prependedLines));
+      const genLine = genLines[g];
+      const origLine = origLines[origLineIdx] || '';
+      const segs = [];
+      let prevGenCol = 0;
+      const pushSeg = (genCol, origCol) => {
+        segs.push(
+          encodeVlq(genCol - prevGenCol) +
+            encodeVlq(0 - prevSourceIdx) +
+            encodeVlq(origLineIdx - prevOrigLine) +
+            encodeVlq(origCol - prevOrigCol)
+        );
+        prevGenCol = genCol;
+        prevSourceIdx = 0;
+        prevOrigLine = origLineIdx;
+        prevOrigCol = origCol;
+      };
+
+      if (genLine === origLine) {
+        pushSeg(0, 0);
+      } else {
+        const genToks = scanTokens(genLine);
+        const origToks = scanTokens(origLine);
+        let oi = 0;
+        const matched = [];
+        for (let gi = 0; gi < genToks.length; gi++) {
+          const gt = genToks[gi];
+          let found = -1;
+          for (let k = oi; k < origToks.length && k < oi + 16; k++) {
+            if (origToks[k].text === gt.text) {
+              found = k;
+              break;
+            }
+          }
+          if (found !== -1) {
+            matched.push([gt.col, origToks[found].col]);
+            oi = found + 1;
+          }
+        }
+        if (matched.length === 0) {
+          pushSeg(0, 0);
+        } else {
+          if (matched[0][0] > 0) {
+            const firstLead = (origLine.match(/^[ \t]*/) || [''])[0].length;
+            pushSeg(0, firstLead);
+          }
+          for (let mi = 0; mi < matched.length; mi++) {
+            pushSeg(matched[mi][0], matched[mi][1]);
+          }
+        }
+      }
+      lineMappings.push(segs.join(','));
+    }
+
+    return {
+      version: 3,
+      file: filename,
+      sources: [filename],
+      sourcesContent: [originalSource],
+      names: [],
+      mappings: lineMappings.join(';')
+    };
+  }
+
   function transpileTS(source, filename = 'module.ts', opts: any = {}) {
     // `keepEsm` leaves `import`/`export` statements intact so the output can run
     // natively in a browser as an ES module (used by the built-in preview server).
+    const originalSource = source;
     const keepEsm = Boolean(opts && (opts.keepEsm || opts.expressionOnly));
     const expressionOnly = Boolean(opts && opts.expressionOnly);
+    const wantSourceMap = Boolean(opts && opts.sourceMap && !expressionOnly);
+    const preserveNewlines = (str) => (wantSourceMap ? str.replace(/[^\n]/g, '') : '');
+    let prependedLines = 0;
+    const isTsExt = /\.(ts|tsx|mts|cts)$/i.test(filename || '');
+    const isJsxExt = /\.(jsx|tsx)$/i.test(filename || '');
+    const canCache =
+      !expressionOnly &&
+      !wantSourceMap &&
+      typeof source === 'string' &&
+      source.length <= TRANSPILE_CACHE_MAX_CHARS;
+    const cacheKey = canCache
+      ? `${(isTsExt ? 1 : 0) | (isJsxExt ? 2 : 0) | (keepEsm ? 4 : 0)}:${source}`
+      : '';
+    if (canCache) {
+      const cached = transpileCache.get(cacheKey);
+      if (cached !== undefined) {
+        transpileCache.delete(cacheKey);
+        transpileCache.set(cacheKey, cached);
+        return cached.output;
+      }
+    }
     const isTS =
       expressionOnly ||
-      /\.(ts|tsx|mts|cts)$/i.test(filename) ||
+      isTsExt ||
       /^[ \t]*(?:export\s+)?(?:abstract\s+class\s+[A-Za-z_$]|declare\s+(?:const|let|var|function|class|namespace|module|global)\b|interface\s+[A-Za-z_$][A-Za-z0-9_$]*|type\s+[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<[^>]*>)?\s*=|enum\s+[A-Za-z_$][A-Za-z0-9_$]*\s*\{|namespace\s+[A-Za-z_$][A-Za-z0-9_$]*\s*\{)/m.test(
         source
       );
@@ -5874,8 +6152,13 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         /\bexport\s*\{/.test(source) ||
         /\bimport\s*\{/.test(source) ||
         /\bexport\s+default\b/.test(source));
-    const hasJsx = detectJsxSyntax(source, filename);
-    if (!isTS && !hasESM && !hasJsx) return source;
+    const hasJsx = isJsxExt || detectJsxSyntax(source, '');
+    if (!isTS && !hasESM && !hasJsx) {
+      if (wantSourceMap) {
+        return { code: source, map: buildTranspileSourceMap(originalSource, source, filename, 0) };
+      }
+      return canCache ? setTranspileCache(cacheKey, source) : source;
+    }
 
     // JSX/TSX must be rewritten before masking so JSX text is kept verbatim.
     if (hasJsx) {
@@ -5888,7 +6171,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         !expressionOnly &&
         pragma === 'React.createElement' &&
         (keepEsm ? !hasReactBinding : !/\bReact\b/.test(source));
-      const transformed = jsxTransform(source, { pragma, frag });
+      const transformed = jsxTransform(source, { pragma, frag, preserveLines: wantSourceMap });
       if (transformed !== source) {
         source = transformed;
         // The classic runtime needs a React binding available to the JSX output.
@@ -5896,29 +6179,38 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
           source =
             (keepEsm ? 'import React from "react";\n' : 'const React = require("react");\n') +
             source;
+          prependedLines += 1;
         }
       } else if (!isTS && !hasESM) {
-        return source;
+        if (wantSourceMap) {
+          return {
+            code: source,
+            map: buildTranspileSourceMap(originalSource, source, filename, 0)
+          };
+        }
+        return canCache ? setTranspileCache(cacheKey, source) : source;
       }
     }
 
     // Step 1: Mask strings, template literals, regex literals, and comments so transforms never corrupt literals
     const placeholders = [];
+    let lastNonWsChar = '';
+    let lastWord = '';
+    let inWord = false;
+
     const mask = (str) => {
       const id = `\x00__LIT_${placeholders.length}__\x00`;
       placeholders.push(str);
+      lastNonWsChar = '\0';
+      lastWord = '';
+      inWord = false;
       return id;
     };
 
-    const canPrecedeRegex = (prefix) => {
-      const trimmed = prefix.trimEnd();
-      if (!trimmed) return true;
-      const lastChar = trimmed[trimmed.length - 1];
-      if ('(,=:[!&|?{};+-*/%~^<>'.includes(lastChar)) return true;
-      return /\b(?:return|throw|case|in|of|typeof|instanceof|void|delete|await|yield)$/.test(
-        trimmed
-      );
-    };
+    const canPrecedeRegex = () =>
+      lastNonWsChar === '' ||
+      REGEX_PREFIX_OPS.has(lastNonWsChar) ||
+      (lastWord !== '' && REGEX_PREFIX_KEYWORDS.has(lastWord));
 
     let code = '';
     let i = 0;
@@ -5944,7 +6236,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         continue;
       }
       // Regex literal `/.../flags`
-      if (ch === '/' && next !== '/' && next !== '*' && next !== '=' && canPrecedeRegex(code)) {
+      if (ch === '/' && next !== '/' && next !== '*' && next !== '=' && canPrecedeRegex()) {
         let j = i + 1;
         let inCharClass = false;
         let validRegex = false;
@@ -6089,6 +6381,27 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         continue;
       }
       code += ch;
+      const c = ch.charCodeAt(0);
+      if (c === 32 || (c >= 9 && c <= 13) || (c >= 128 && /\s/.test(ch))) {
+        inWord = false;
+      } else if (
+        (c >= 65 && c <= 90) ||
+        (c >= 97 && c <= 122) ||
+        (c >= 48 && c <= 57) ||
+        c === 95
+      ) {
+        lastNonWsChar = ch;
+        if (inWord) {
+          if (lastWord.length <= 10) lastWord += ch;
+        } else {
+          lastWord = ch;
+          inWord = true;
+        }
+      } else {
+        lastNonWsChar = ch;
+        lastWord = '';
+        inWord = false;
+      }
       i++;
     }
 
@@ -6179,7 +6492,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
       // Remove `declare ...` statements
       code = code.replace(
         /^\s*(?:export\s+)?declare\s+(?:const|let|var|function|class|type|interface)\s+[^;{}\n]+(?:;|\{[^}]*\})?/gm,
-        ''
+        (m) => preserveNewlines(m)
       );
 
       // Remove `export interface ... { ... }` and `interface ... { ... }` with balanced braces
@@ -6197,8 +6510,9 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
             else if (result[k] === '}') depth--;
             k++;
           }
-          result = result.slice(0, start) + result.slice(k);
-          headerRe.lastIndex = start;
+          const nlPad = preserveNewlines(result.slice(start, k));
+          result = result.slice(0, start) + nlPad + result.slice(k);
+          headerRe.lastIndex = start + nlPad.length;
         }
         return result;
       };
@@ -6211,7 +6525,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
       // Transform `enum Name { A, B = 1, C = 'c' }` into runtime IIFE (stripping any masked comments inside enum body)
       code = code.replace(
         /\b(export\s+)?(?:const\s+)?enum\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\{([^}]*)\}/g,
-        (_, isExp, name, body) => {
+        (fullMatch, isExp, name, body) => {
           const cleanBody = body.replace(/\x00__LIT_(\d+)__\x00/g, (m, id) => {
             const lit = placeholders[Number(id)] || '';
             return lit.startsWith('//') || lit.startsWith('/*') ? '' : m;
@@ -6241,12 +6555,14 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
               );
             }
           }
-          return `${isExp ? 'export ' : ''}const ${name} = {}; (function(${name}){ ${assigns.join(' ')} })(${name});`;
+          return `${isExp ? 'export ' : ''}const ${name} = {}; (function(${name}){ ${assigns.join(' ')} })(${name});${preserveNewlines(fullMatch)}`;
         }
       );
 
       // Remove `export type { ... } from ...` or `export type { ... }` (single or multi-line)
-      code = code.replace(/^\s*export\s+type\s*\{[\s\S]*?\}(?:\s*from\s*[^\n;]+)?;?/gm, '');
+      code = code.replace(/^\s*export\s+type\s*\{[\s\S]*?\}(?:\s*from\s*[^\n;]+)?;?/gm, (m) =>
+        preserveNewlines(m)
+      );
 
       // Remove `type Foo<...> = ...;` (including multi-line object type aliases)
       code = stripBracedBlock(
@@ -6255,12 +6571,14 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
       );
       code = code.replace(
         /^\s*(?:export\s+)?type\s+[A-Za-z_$][A-Za-z0-9_$]*(?:\s*<[^>]*>)?\s*=\s*[^;]+;?/gm,
-        ''
+        (m) => preserveNewlines(m)
       );
 
       // Remove `import type ...` (including multi-line `import type { ... } from ...`)
-      code = code.replace(/^\s*import\s+type\s*\{[\s\S]*?\}\s*from\s*[^\n;]+;?/gm, '');
-      code = code.replace(/^\s*import\s+type\s+[^;\n]+;?/gm, '');
+      code = code.replace(/^\s*import\s+type\s*\{[\s\S]*?\}\s*from\s*[^\n;]+;?/gm, (m) =>
+        preserveNewlines(m)
+      );
+      code = code.replace(/^\s*import\s+type\s+[^;\n]+;?/gm, (m) => preserveNewlines(m));
 
       // Convert `abstract class` -> `class`
       code = code.replace(/\b(export\s+(?:default\s+)?)?abstract\s+class\b/g, '$1class');
@@ -6539,7 +6857,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
           if (foundBodyStart !== -1) {
             const typeSegment = input.slice(k + 1, foundBodyStart).trim();
             if (typeSegment.length > 0 && !/^[0-9]/.test(typeSegment)) {
-              out += ' ';
+              out += ' ' + preserveNewlines(input.slice(k + 1, foundBodyStart));
               idx = foundBodyStart;
               continue;
             }
@@ -6705,8 +7023,9 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
           }
 
           if (consumedAny && k > typeStart) {
-            result = result.slice(0, match.index + 1) + result.slice(k);
-            kwRe.lastIndex = match.index;
+            const nlPad = preserveNewlines(result.slice(match.index + 1, k));
+            result = result.slice(0, match.index + 1) + nlPad + result.slice(k);
+            kwRe.lastIndex = match.index + nlPad.length;
           }
         }
         return result;
@@ -6903,7 +7222,13 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
 
     // Restore masked literals
     code = code.replace(/\x00__LIT_(\d+)__\x00/g, (_, idx) => placeholders[Number(idx)]);
-    return code;
+    if (wantSourceMap) {
+      return {
+        code,
+        map: buildTranspileSourceMap(originalSource, code, filename, prependedLines)
+      };
+    }
+    return canCache ? setTranspileCache(cacheKey, code) : code;
   }
 
   // =========================================================================
@@ -8572,67 +8897,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
     function formatConsoleArgs(args) {
       if (args.length === 0) return '';
       if (args.length > 1 && typeof args[0] === 'string' && /%[sdifjoO%]/.test(args[0])) {
-        const first = args[0];
-        let idx = 1;
-        let out = '';
-        for (let i = 0; i < first.length; i++) {
-          if (first[i] === '%' && i + 1 < first.length) {
-            const next = first[i + 1];
-            if (next === '%') {
-              out += '%';
-              i++;
-              continue;
-            }
-            if (idx < args.length) {
-              const arg = args[idx];
-              if (next === 's') {
-                out += String(arg);
-                idx++;
-                i++;
-                continue;
-              }
-              if (next === 'd') {
-                out += Number(arg);
-                idx++;
-                i++;
-                continue;
-              }
-              if (next === 'i') {
-                out += parseInt(arg, 10);
-                idx++;
-                i++;
-                continue;
-              }
-              if (next === 'f') {
-                out += parseFloat(arg);
-                idx++;
-                i++;
-                continue;
-              }
-              if (next === 'j') {
-                try {
-                  out += JSON.stringify(arg);
-                } catch (_) {
-                  out += '[Circular]';
-                }
-                idx++;
-                i++;
-                continue;
-              }
-              if (next === 'o' || next === 'O') {
-                out += utilInspect(arg);
-                idx++;
-                i++;
-                continue;
-              }
-            }
-          }
-          out += first[i];
-        }
-        while (idx < args.length) {
-          out += ' ' + formatConsoleArg(args[idx++]);
-        }
-        return out;
+        return formatPrintfArgs(args, formatConsoleArg);
       }
       return args.map(formatConsoleArg).join(' ');
     }
@@ -11480,7 +11745,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
       vfsChanges = vfs._endDirtyTracking();
     } else if (initialVfsState && typeof vfs._exportRawState === 'function') {
       const finalVfsState = vfs._exportRawState();
-      const modifiedFiles = {};
+      const modifiedFiles = Object.create(null);
       const deletedFiles = [];
       const createdDirs = [];
       const isNodeModulesPath = (p) =>
@@ -11494,21 +11759,24 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
       };
 
       for (const d of finalVfsState.dirs) {
-        if (!initialVfsState.dirs.has(d) && !isNodeModulesPath(d)) {
-          createdDirs.push(d);
+        const safeDir = normalizeWorkspaceSyncPath(d);
+        if (safeDir && !initialVfsState.dirs.has(d) && !isNodeModulesPath(safeDir)) {
+          createdDirs.push(safeDir);
         }
       }
       for (const [fPath, data] of finalVfsState.files.entries()) {
-        if (isNodeModulesPath(fPath)) continue;
+        const safeFile = normalizeWorkspaceSyncPath(fPath);
+        if (!safeFile || isNodeModulesPath(safeFile)) continue;
         const prev = initialVfsState.files.get(fPath);
         if (!prev || !bytesEqual(prev, data)) {
-          modifiedFiles[fPath] = data;
+          modifiedFiles[safeFile] = data;
         }
       }
       for (const fPath of initialVfsState.files.keys()) {
-        if (isNodeModulesPath(fPath)) continue;
+        const safeFile = normalizeWorkspaceSyncPath(fPath);
+        if (!safeFile || isNodeModulesPath(safeFile)) continue;
         if (!finalVfsState.files.has(fPath)) {
-          deletedFiles.push(fPath);
+          deletedFiles.push(safeFile);
         }
       }
       vfsChanges = { modifiedFiles, deletedFiles, createdDirs };
@@ -11546,8 +11814,12 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
   // JSX is compiled to the classic runtime (auto-importing React when needed) and
   // TypeScript annotations are stripped, but `import`/`export` are preserved so an
   // import map can resolve bare specifiers to CDN ESM builds.
-  function transpileForBrowser(source, filename = 'module.js') {
-    return transpileTS(source, filename, { keepEsm: true });
+  function transpileForBrowser(source, filename = 'module.js', opts: any = null) {
+    return transpileTS(
+      source,
+      filename,
+      opts && typeof opts === 'object' ? { ...opts, keepEsm: true } : { keepEsm: true }
+    );
   }
 
   function createSqliteDatabase(vfs = null, getCwd = null) {
@@ -11622,8 +11894,10 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
       if (s.length >= 2) {
         const first = s[0];
         const last = s[s.length - 1];
+        if (first === '"' && last === '"') {
+          return s.slice(1, -1).replace(/""/g, '"');
+        }
         if (
-          (first === '"' && last === '"') ||
           (first === "'" && last === "'") ||
           (first === '`' && last === '`') ||
           (first === '[' && last === ']')
@@ -11632,6 +11906,29 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         }
       }
       return s;
+    }
+
+    const SQL_IDENT_SRC = '(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\\[[^\\]]+\\]|[a-zA-Z0-9_]+)';
+    const SQL_QUAL_IDENT_SRC = `${SQL_IDENT_SRC}(?:\\.${SQL_IDENT_SRC})?`;
+
+    function resolveRowCol(row, rawCol) {
+      const clean = rawCol
+        .split('.')
+        .map((part) => stripSqlIdentifierQuotes(part))
+        .join('.');
+      if (Object.hasOwn(row, clean)) return row[clean];
+      const lower = clean.toLowerCase();
+      if (
+        (lower === 'rowid' || lower === '_rowid_' || lower === 'oid') &&
+        row.__cl_rowid__ !== undefined
+      ) {
+        return row.__cl_rowid__;
+      }
+      if (clean.includes('.')) {
+        const shortName = clean.split('.').pop();
+        if (shortName && Object.hasOwn(row, shortName)) return row[shortName];
+      }
+      return row[clean];
     }
 
     function matchSqlLike(value, pattern) {
@@ -11667,6 +11964,41 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
       return pi === p.length;
     }
 
+    function serializeSqlKey(val) {
+      if (val === null || val === undefined) return 'N';
+      if (typeof val === 'number') {
+        return Number.isNaN(val) ? 'N' : `D:${Object.is(val, -0) ? 0 : val}`;
+      }
+      if (typeof val === 'string') return `S:${val}`;
+      if (typeof val === 'boolean') return `B:${val ? '1' : '0'}`;
+      return `O:${JSON.stringify(val)}`;
+    }
+
+    function sqlSortRank(val) {
+      if (val === null || val === undefined) return 0;
+      if (typeof val === 'number' || typeof val === 'boolean') return 1;
+      if (typeof val === 'string') return 2;
+      return 3;
+    }
+
+    function compareSqlValues(a, b) {
+      const rankA = sqlSortRank(a);
+      const rankB = sqlSortRank(b);
+      if (rankA !== rankB) return rankA - rankB;
+      if (rankA === 0) return 0;
+      if (rankA === 1) {
+        const na = Number(a);
+        const nb = Number(b);
+        return na < nb ? -1 : na > nb ? 1 : 0;
+      }
+      if (rankA === 2) {
+        return a < b ? -1 : a > b ? 1 : 0;
+      }
+      const sa = String(a);
+      const sb = String(b);
+      return sa < sb ? -1 : sa > sb ? 1 : 0;
+    }
+
     return class SqliteDatabase {
       [key: string]: any;
       constructor(filename = ':memory:') {
@@ -11675,6 +12007,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         this.indexes = new Map();
         this._persistBatchDepth = 0;
         this._persistDirty = false;
+        this._txSnapshot = null;
         this._loadFromVfs();
       }
 
@@ -11682,6 +12015,36 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         if (!this.filename || this.filename === ':memory:') return null;
         const cwd = typeof getCwd === 'function' ? getCwd() : '/workspace';
         return VirtualPath.resolve(cwd || '/workspace', String(this.filename));
+      }
+
+      _attachPkIndex(table, pkIndex = new Map()) {
+        Object.defineProperty(table, 'pkIndex', {
+          value: pkIndex,
+          writable: true,
+          configurable: true,
+          enumerable: false
+        });
+        return pkIndex;
+      }
+
+      _rebuildPkIndex(table) {
+        const pkIndex =
+          table.pkIndex instanceof Map ? table.pkIndex : this._attachPkIndex(table, new Map());
+        pkIndex.clear();
+        const pkCol = Array.isArray(table.columns) ? table.columns.find((c) => c.isPk) : null;
+        if (!pkCol || !Array.isArray(table.rows)) return pkIndex;
+        const pkName = pkCol.name;
+        for (let i = 0; i < table.rows.length; i++) {
+          const key = String(table.rows[i][pkName]);
+          if (!pkIndex.has(key)) {
+            pkIndex.set(key, i);
+          }
+        }
+        return pkIndex;
+      }
+
+      _ensurePkIndex(table) {
+        return table.pkIndex instanceof Map ? table.pkIndex : this._rebuildPkIndex(table);
       }
 
       _loadFromVfs() {
@@ -11696,6 +12059,9 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
             if (parsed && parsed.__codelab_sqlite__) {
               if (parsed.tables && typeof parsed.tables === 'object') {
                 for (const [tName, tVal] of Object.entries(parsed.tables)) {
+                  if (tVal && typeof tVal === 'object') {
+                    this._rebuildPkIndex(tVal);
+                  }
                   this.tables.set(tName, tVal);
                 }
               }
@@ -11753,13 +12119,64 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         }
       }
 
+      _captureSnapshot() {
+        const tableSnapshot = new Map();
+        for (const [tblName, tbl] of this.tables.entries()) {
+          tableSnapshot.set(tblName, {
+            columns: tbl.columns.map((c) => Object.assign({}, c)),
+            rows: tbl.rows.map((r) => Object.assign({}, r)),
+            autoInc: tbl.autoInc,
+            ...(tbl.sql !== undefined ? { sql: tbl.sql } : {})
+          });
+        }
+        const indexSnapshot = new Map();
+        for (const [idxName, idx] of this.indexes.entries()) {
+          indexSnapshot.set(idxName, {
+            ...idx,
+            columns: Array.isArray(idx.columns) ? [...idx.columns] : idx.columns
+          });
+        }
+        return { tables: tableSnapshot, indexes: indexSnapshot, wasDirty: this._persistDirty };
+      }
+
       run(sql, params = []) {
         const stmt = stripSqlComments(sql).replace(/;$/, '').trim();
         if (!stmt) return { changes: 0, lastInsertRowid: 0 };
 
+        if (/^BEGIN(?:\s+(?:DEFERRED|IMMEDIATE|EXCLUSIVE))?(?:\s+TRANSACTION)?$/i.test(stmt)) {
+          if (!this._txSnapshot) {
+            this._txSnapshot = this._captureSnapshot();
+            this._persistBatchDepth++;
+          }
+          return { changes: 0, lastInsertRowid: 0 };
+        }
+        if (/^(?:COMMIT|END)(?:\s+TRANSACTION)?$/i.test(stmt)) {
+          if (this._txSnapshot) {
+            this._txSnapshot = null;
+            this._persistBatchDepth = Math.max(0, this._persistBatchDepth - 1);
+            if (this._persistBatchDepth === 0 && this._persistDirty) {
+              this._persistToVfs();
+            }
+          }
+          return { changes: 0, lastInsertRowid: 0 };
+        }
+        if (/^ROLLBACK(?:\s+TRANSACTION)?$/i.test(stmt)) {
+          if (this._txSnapshot) {
+            this.tables = this._txSnapshot.tables;
+            this.indexes = this._txSnapshot.indexes;
+            this._persistDirty = this._txSnapshot.wasDirty;
+            this._txSnapshot = null;
+            this._persistBatchDepth = Math.max(0, this._persistBatchDepth - 1);
+          }
+          return { changes: 0, lastInsertRowid: 0 };
+        }
+
         if (/^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE/i.test(stmt)) {
           const match = stmt.match(
-            /^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(["`[]?[a-zA-Z0-9_]+["`\]]?)\s*\(([\s\S]*)\)/i
+            new RegExp(
+              `^CREATE\\s+(?:TEMP\\s+|TEMPORARY\\s+)?TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(${SQL_IDENT_SRC})\\s*\\(([\\s\\S]*)\\)`,
+              'i'
+            )
           );
           if (match) {
             const tableName = stripSqlIdentifierQuotes(match[1]);
@@ -11779,7 +12196,10 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
                 continue;
               }
               const fkTableMatch = c.match(
-                /^(?:CONSTRAINT\s+\S+\s+)?FOREIGN\s+KEY\s*\(([^)]+)\)\s+REFERENCES\s+(["`[]?[a-zA-Z0-9_]+["`\]]?)(?:\s*\(([^)]+)\))?/i
+                new RegExp(
+                  `^(?:CONSTRAINT\\s+\\S+\\s+)?FOREIGN\\s+KEY\\s*\\(([^)]+)\\)\\s+REFERENCES\\s+(${SQL_IDENT_SRC})(?:\\s*\\(([^)]+)\\))?`,
+                  'i'
+                )
               );
               if (fkTableMatch) {
                 const fromCol = stripSqlIdentifierQuotes(
@@ -11798,14 +12218,19 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
                 continue;
               }
               if (/^(PRIMARY\s+KEY|FOREIGN\s+KEY|CONSTRAINT|UNIQUE|CHECK)\b/i.test(c)) continue;
-              const parts = c.split(/\s+/);
-              const colName = stripSqlIdentifierQuotes(parts[0]);
+              const colStartMatch = c.match(new RegExp(`^(${SQL_IDENT_SRC})(?:\\s+([\\s\\S]*))?$`));
+              const colName = stripSqlIdentifierQuotes(
+                colStartMatch ? colStartMatch[1] : c.split(/\s+/)[0]
+              );
+              const colRest = colStartMatch && colStartMatch[2] ? colStartMatch[2].trim() : '';
+              const colType = colRest ? colRest.split(/\s+/)[0] : 'TEXT';
               const isPk = /\bPRIMARY\s+KEY\b/i.test(c);
               const isAuto =
-                /\bAUTOINCREMENT\b/i.test(c) || (/INTEGER/i.test(parts[1] || '') && isPk);
+                /\bAUTOINCREMENT\b/i.test(c) || (/INTEGER/i.test(colType || '') && isPk);
               const notNull = isPk || /\bNOT\s+NULL\b/i.test(c);
+              const hasDefault = /\bDEFAULT\b/i.test(c);
               const inlineRef = c.match(
-                /\bREFERENCES\s+(["`[]?[a-zA-Z0-9_]+["`\]]?)(?:\s*\(([^)]+)\))?/i
+                new RegExp(`\\bREFERENCES\\s+(${SQL_IDENT_SRC})(?:\\s*\\(([^)]+)\\))?`, 'i')
               );
               let fk = '';
               if (inlineRef) {
@@ -11817,10 +12242,11 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
               }
               cols.push({
                 name: colName,
-                type: parts[1] || 'TEXT',
+                type: colType || 'TEXT',
                 isPk,
                 isAuto,
                 notNull,
+                hasDefault,
                 fk: fk || undefined,
                 raw: c
               });
@@ -11836,7 +12262,9 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
               }
             }
             if (!this.tables.has(tableName)) {
-              this.tables.set(tableName, { columns: cols, rows: [], autoInc: 0, sql: stmt });
+              const table = { columns: cols, rows: [], autoInc: 0, sql: stmt };
+              this._attachPkIndex(table, new Map());
+              this.tables.set(tableName, table);
               this._persistToVfs();
             }
           }
@@ -11844,9 +12272,11 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         }
 
         if (/^DROP\s+TABLE/i.test(stmt)) {
-          const match = stmt.match(/^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?([a-zA-Z0-9_]+)/i);
+          const match = stmt.match(
+            new RegExp(`^DROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(${SQL_IDENT_SRC})`, 'i')
+          );
           if (match) {
-            this.tables.delete(match[1]);
+            this.tables.delete(stripSqlIdentifierQuotes(match[1]));
             this._persistToVfs();
           }
           return { changes: 0, lastInsertRowid: 0 };
@@ -11907,16 +12337,23 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
 
         if (/^INSERT\s+(?:OR\s+(?:REPLACE|IGNORE)\s+)?INTO/i.test(stmt)) {
           const match = stmt.match(
-            /^INSERT\s+(?:OR\s+(REPLACE|IGNORE)\s+)?INTO\s+([a-zA-Z0-9_]+)(?:\s*\(([^)]+)\))?\s*VALUES\s*([\s\S]*)$/i
+            new RegExp(
+              `^INSERT\\s+(?:OR\\s+(REPLACE|IGNORE)\\s+)?INTO\\s+(${SQL_IDENT_SRC})(?:\\s*\\(([^)]+)\\))?\\s*VALUES\\s*([\\s\\S]*)$`,
+              'i'
+            )
           );
           if (match) {
             const conflictMode = (match[1] || '').toUpperCase();
-            const tableName = match[2];
+            const tableName = stripSqlIdentifierQuotes(match[2]);
             const table = this.tables.get(tableName);
             if (!table) throw new Error(`no such table: ${tableName}`);
-            const explicitCols = match[3] ? match[3].split(',').map((s) => s.trim()) : null;
+            const explicitCols = match[3]
+              ? splitCsvRespectingQuotes(match[3]).map((s) => stripSqlIdentifierQuotes(s))
+              : null;
             const tuples = splitValueTuples(match[4]);
             const pList = Array.isArray(params) ? [...params] : [params];
+            const pkCol = table.columns.find((c) => c.isPk);
+            const pkIndex = pkCol ? this._ensurePkIndex(table) : null;
             let insertedCount = 0;
 
             for (const tupleStr of tuples.length > 0
@@ -11928,8 +12365,9 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
                 : valExprs.length === table.columns.length
                   ? table.columns.map((c) => c.name)
                   : table.columns.filter((c) => !c.isPk).map((c) => c.name);
-              const row = {};
-              const pkCol = table.columns.find((c) => c.isPk);
+              const row: Record<string, any> = {};
+              const pkCols = table.columns.filter((c) => c.isPk);
+              const singlePkCol = pkCols.length === 1 ? pkCols[0] : null;
 
               for (let i = 0; i < colNames.length; i++) {
                 const cName = colNames[i];
@@ -11940,6 +12378,10 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
                   row[cName] = expr.slice(1, -1).replace(/''/g, "'");
                 } else if (/^null$/i.test(expr)) {
                   row[cName] = null;
+                } else if (/^true$/i.test(expr)) {
+                  row[cName] = 1;
+                } else if (/^false$/i.test(expr)) {
+                  row[cName] = 0;
                 } else if (!isNaN(Number(expr))) {
                   row[cName] = Number(expr);
                 } else {
@@ -11947,26 +12389,58 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
                 }
               }
 
-              if (pkCol) {
-                if (row[pkCol.name] === undefined || row[pkCol.name] === null) {
-                  table.autoInc++;
-                  row[pkCol.name] = table.autoInc;
-                } else if (typeof row[pkCol.name] === 'number' && row[pkCol.name] > table.autoInc) {
-                  table.autoInc = row[pkCol.name];
+              if (singlePkCol) {
+                if (row[singlePkCol.name] === undefined || row[singlePkCol.name] === null) {
+                  if (singlePkCol.isAuto || /INT/i.test(singlePkCol.type || '')) {
+                    table.autoInc++;
+                    row[singlePkCol.name] = table.autoInc;
+                  }
+                } else if (
+                  typeof row[singlePkCol.name] === 'number' &&
+                  row[singlePkCol.name] > table.autoInc
+                ) {
+                  table.autoInc = row[singlePkCol.name];
                 }
-                const existingIdx = table.rows.findIndex(
-                  (r) => String(r[pkCol.name]) === String(row[pkCol.name])
-                );
+              }
+
+              for (const colDef of table.columns) {
+                if (colDef.notNull && !colDef.hasDefault) {
+                  const val = row[colDef.name];
+                  if (val === null || val === undefined) {
+                    throw new Error(`NOT NULL constraint failed: ${tableName}.${colDef.name}`);
+                  }
+                }
+              }
+
+              if (pkCols.length > 0) {
+                const singlePkKey = singlePkCol ? String(row[singlePkCol.name]) : null;
+                const existingIdx =
+                  singlePkCol && singlePkKey !== null
+                    ? (pkIndex.get(singlePkKey) ?? -1)
+                    : table.rows.findIndex((r) =>
+                        pkCols.every((pk) => String(r[pk.name]) === String(row[pk.name]))
+                      );
                 if (existingIdx !== -1) {
                   if (conflictMode === 'IGNORE') continue;
                   if (conflictMode === 'REPLACE') {
+                    row.__cl_rowid__ = table.rows[existingIdx].__cl_rowid__ ?? ++table.autoInc;
                     table.rows[existingIdx] = row;
                     insertedCount++;
                     continue;
                   }
+                  throw new Error(
+                    `UNIQUE constraint failed: ${pkCols.map((pk) => `${tableName}.${pk.name}`).join(', ')}`
+                  );
+                } else if (singlePkCol && singlePkKey !== null) {
+                  pkIndex.set(singlePkKey, table.rows.length);
                 }
+              }
+
+              if (singlePkCol && typeof row[singlePkCol.name] === 'number') {
+                row.__cl_rowid__ = row[singlePkCol.name];
               } else {
                 table.autoInc++;
+                row.__cl_rowid__ = table.autoInc;
               }
 
               table.rows.push(row);
@@ -11978,17 +12452,24 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         }
 
         if (/^DELETE\s+FROM/i.test(stmt)) {
-          const match = stmt.match(/^DELETE\s+FROM\s+([a-zA-Z0-9_]+)(?:\s+WHERE\s+([\s\S]*))?$/i);
+          const match = stmt.match(
+            new RegExp(`^DELETE\\s+FROM\\s+(${SQL_IDENT_SRC})(?:\\s+WHERE\\s+([\\s\\S]*))?$`, 'i')
+          );
           if (match) {
-            const table = this.tables.get(match[1]);
-            if (!table) throw new Error(`no such table: ${match[1]}`);
+            const tableName = stripSqlIdentifierQuotes(match[1]);
+            const table = this.tables.get(tableName);
+            if (!table) throw new Error(`no such table: ${tableName}`);
             const whereClause = match[2] ? match[2].trim() : null;
             const pList = Array.isArray(params) ? [...params] : [params];
             const beforeLen = table.rows.length;
             if (!whereClause) {
               table.rows = [];
+              if (table.pkIndex instanceof Map) table.pkIndex.clear();
             } else {
               table.rows = table.rows.filter((r) => !this._matchWhere(r, whereClause, [...pList]));
+              if (table.rows.length !== beforeLen) {
+                this._rebuildPkIndex(table);
+              }
             }
             this._persistToVfs();
             return { changes: beforeLen - table.rows.length, lastInsertRowid: table.autoInc };
@@ -11997,36 +12478,73 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
 
         if (/^UPDATE\s+/i.test(stmt)) {
           const match = stmt.match(
-            /^UPDATE\s+([a-zA-Z0-9_]+)\s+SET\s+([\s\S]*?)(?:\s+WHERE\s+([\s\S]*))?$/i
+            new RegExp(
+              `^UPDATE\\s+(${SQL_IDENT_SRC})\\s+SET\\s+([\\s\\S]*?)(?:\\s+WHERE\\s+([\\s\\S]*))?$`,
+              'i'
+            )
           );
           if (match) {
-            const table = this.tables.get(match[1]);
-            if (!table) throw new Error(`no such table: ${match[1]}`);
+            const tableName = stripSqlIdentifierQuotes(match[1]);
+            const table = this.tables.get(tableName);
+            if (!table) throw new Error(`no such table: ${tableName}`);
             const setParts = splitCsvRespectingQuotes(match[2]);
             const whereClause = match[3] ? match[3].trim() : null;
             const pList = Array.isArray(params) ? [...params] : [params];
+            const pkCols = table.columns.filter((c) => c.isPk);
+            const pkCol = pkCols.length === 1 ? pkCols[0] : null;
+            let pkUpdated = false;
             let changes = 0;
             for (const row of table.rows) {
               const rowParams = [...pList];
               const setUpdates = [];
               for (const sp of setParts) {
                 const eqIdx = sp.indexOf('=');
-                const col = sp.slice(0, eqIdx).trim();
+                const col = stripSqlIdentifierQuotes(sp.slice(0, eqIdx).trim());
                 const valExpr = sp.slice(eqIdx + 1).trim();
                 const val =
                   valExpr === '?'
                     ? rowParams.shift()
-                    : /^['"][\s\S]*['"]$/.test(valExpr)
-                      ? valExpr.slice(1, -1)
-                      : !isNaN(Number(valExpr))
-                        ? Number(valExpr)
-                        : valExpr;
+                    : /^null$/i.test(valExpr)
+                      ? null
+                      : /^['"][\s\S]*['"]$/.test(valExpr)
+                        ? valExpr.slice(1, -1).replace(/''/g, "'")
+                        : !isNaN(Number(valExpr))
+                          ? Number(valExpr)
+                          : valExpr;
                 setUpdates.push([col, val]);
               }
               if (!whereClause || this._matchWhere(row, whereClause, rowParams)) {
-                for (const [col, val] of setUpdates) row[col] = val;
+                const candidate = Object.assign({}, row);
+                for (const [col, val] of setUpdates) candidate[col] = val;
+                for (const colDef of table.columns) {
+                  if (
+                    colDef.notNull &&
+                    (candidate[colDef.name] === null || candidate[colDef.name] === undefined)
+                  ) {
+                    throw new Error(`NOT NULL constraint failed: ${tableName}.${colDef.name}`);
+                  }
+                }
+                if (pkCols.length > 0) {
+                  const dup = table.rows.find(
+                    (other) =>
+                      other !== row &&
+                      pkCols.every((pk) => String(other[pk.name]) === String(candidate[pk.name]))
+                  );
+                  if (dup) {
+                    throw new Error(
+                      `UNIQUE constraint failed: ${pkCols.map((pk) => `${tableName}.${pk.name}`).join(', ')}`
+                    );
+                  }
+                }
+                for (const [col, val] of setUpdates) {
+                  row[col] = val;
+                  if (pkCol && col === pkCol.name) pkUpdated = true;
+                }
                 changes++;
               }
+            }
+            if (changes > 0 && pkUpdated) {
+              this._rebuildPkIndex(table);
             }
             this._persistToVfs();
             return { changes, lastInsertRowid: table.autoInc };
@@ -12041,36 +12559,49 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         const andParts = whereClause.split(/\s+AND\s+/i);
         for (const part of andParts) {
           const trimmed = part.trim();
-          const isNullMatch = trimmed.match(/^([a-zA-Z0-9_.]+)\s+IS\s+(NOT\s+)?NULL$/i);
+          const isNullMatch = trimmed.match(
+            new RegExp(`^(${SQL_QUAL_IDENT_SRC})\\s+IS\\s+(NOT\\s+)?NULL$`, 'i')
+          );
           if (isNullMatch) {
-            const col = isNullMatch[1];
+            const val = resolveRowCol(row, isNullMatch[1]);
             const isNot = Boolean(isNullMatch[2]);
-            const isNull = row[col] === null || row[col] === undefined;
+            const isNull = val === null || val === undefined;
             if (isNot ? isNull : !isNull) return false;
             continue;
           }
-          const likeMatch = trimmed.match(/^([a-zA-Z0-9_.]+)\s+LIKE\s+(.+)$/i);
+          const castLikeMatch = trimmed.match(
+            new RegExp(
+              `^CAST\\s*\\(\\s*(${SQL_QUAL_IDENT_SRC})\\s+AS\\s+TEXT\\s*\\)\\s+LIKE\\s+(.+)$`,
+              'i'
+            )
+          );
+          const likeMatch =
+            castLikeMatch ||
+            trimmed.match(new RegExp(`^(${SQL_QUAL_IDENT_SRC})\\s+LIKE\\s+(.+)$`, 'i'));
           if (likeMatch) {
-            const col = likeMatch[1];
+            const val = resolveRowCol(row, likeMatch[1]);
             let pat = likeMatch[2].trim();
             if (pat === '?') pat = String(pList.shift() || '');
             else if (/^['"].*['"]$/.test(pat)) pat = pat.slice(1, -1);
-            if (!matchSqlLike(String(row[col] ?? ''), pat)) return false;
+            if (!matchSqlLike(String(val ?? ''), pat)) return false;
             continue;
           }
-          const eqMatch = trimmed.match(/^([a-zA-Z0-9_.]+)\s*(=|!=|<>|>=|<=|>|<)\s*(.*)$/);
+          const eqMatch = trimmed.match(
+            new RegExp(`^(${SQL_QUAL_IDENT_SRC})\\s*(=|!=|<>|>=|<=|>|<)\\s*(.*)$`)
+          );
           if (eqMatch) {
-            const col = eqMatch[1].trim();
             const op = eqMatch[2];
             let expected = eqMatch[3].trim();
             if (expected === '?') {
               expected = pList.shift();
+            } else if (/^null$/i.test(expected)) {
+              expected = null;
             } else if (/^['"].*['"]$/.test(expected)) {
-              expected = expected.slice(1, -1);
+              expected = expected.slice(1, -1).replace(/''/g, "'");
             } else if (!isNaN(Number(expected))) {
               expected = Number(expected);
             }
-            const actual = row[col];
+            const actual = resolveRowCol(row, eqMatch[1].trim());
             let ok = true;
             if (op === '=') ok = String(actual) === String(expected);
             else if (op === '!=' || op === '<>') ok = String(actual) !== String(expected);
@@ -12138,12 +12669,16 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         return (...args) => {
           const tableSnapshot = new Map();
           for (const [tblName, tbl] of db.tables.entries()) {
-            tableSnapshot.set(tblName, {
+            const snapTbl = {
               columns: tbl.columns.map((c) => Object.assign({}, c)),
               rows: tbl.rows.map((r) => Object.assign({}, r)),
               autoInc: tbl.autoInc,
               ...(tbl.sql !== undefined ? { sql: tbl.sql } : {})
-            });
+            };
+            if (tbl.pkIndex instanceof Map) {
+              db._attachPkIndex(snapTbl, new Map(tbl.pkIndex));
+            }
+            tableSnapshot.set(tblName, snapTbl);
           }
           const indexSnapshot = new Map();
           for (const [idxName, idx] of db.indexes.entries()) {
@@ -12209,18 +12744,32 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
           if (aggCol === '*') return rows.length;
           return rows.filter((r) => r[aggCol] !== null && r[aggCol] !== undefined).length;
         }
+        const values = [];
+        for (const r of rows) {
+          const v = r[aggCol];
+          if (v !== null && v !== undefined) values.push(v);
+        }
+        if (values.length === 0) return null;
         if (fn === 'AVG') {
-          const sum = rows.reduce((acc, r) => acc + (Number(r[aggCol]) || 0), 0);
-          return rows.length > 0 ? sum / rows.length : 0;
+          const sum = values.reduce((acc, v) => acc + (Number(v) || 0), 0);
+          return sum / values.length;
         }
         if (fn === 'SUM') {
-          return rows.reduce((acc, r) => acc + (Number(r[aggCol]) || 0), 0);
+          return values.reduce((acc, v) => acc + (Number(v) || 0), 0);
         }
         if (fn === 'MIN') {
-          return rows.length > 0 ? Math.min(...rows.map((r) => Number(r[aggCol]) || 0)) : null;
+          let best = values[0];
+          for (let i = 1; i < values.length; i++) {
+            if (compareSqlValues(values[i], best) < 0) best = values[i];
+          }
+          return best;
         }
         if (fn === 'MAX') {
-          return rows.length > 0 ? Math.max(...rows.map((r) => Number(r[aggCol]) || 0)) : null;
+          let best = values[0];
+          for (let i = 1; i < values.length; i++) {
+            if (compareSqlValues(values[i], best) > 0) best = values[i];
+          }
+          return best;
         }
         return null;
       }
@@ -12229,7 +12778,9 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         const trimmed = expr.trim();
         const roundMatch = trimmed.match(/^ROUND\s*\(([\s\S]+),\s*(\d+)\s*\)$/i);
         if (roundMatch) {
-          const innerVal = Number(this._evalSelectExpr(roundMatch[1], rows, fallbackRow));
+          const innerRaw = this._evalSelectExpr(roundMatch[1], rows, fallbackRow);
+          if (innerRaw === null || innerRaw === undefined) return null;
+          const innerVal = Number(innerRaw);
           const decimals = Number(roundMatch[2]);
           const factor = Math.pow(10, decimals);
           return Number.isFinite(innerVal) ? Math.round(innerVal * factor) / factor : null;
@@ -12238,7 +12789,9 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
           /^((?:AVG|SUM|COUNT|MIN|MAX)\s*\([^)]+\))\s*([/*+-])\s*([0-9.]+)$/i
         );
         if (arithMatch) {
-          const base = Number(this._evalSelectExpr(arithMatch[1], rows, fallbackRow));
+          const baseRaw = this._evalSelectExpr(arithMatch[1], rows, fallbackRow);
+          if (baseRaw === null || baseRaw === undefined) return null;
+          const base = Number(baseRaw);
           const rhs = Number(arithMatch[3]);
           if (arithMatch[2] === '/') return rhs !== 0 ? base / rhs : null;
           if (arithMatch[2] === '*') return base * rhs;
@@ -12306,11 +12859,14 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         }
 
         const pragmaMatch = s.match(
-          /^PRAGMA\s+(table_info|foreign_key_list|index_list|index_info)\s*\(\s*["'`[]?([a-zA-Z0-9_]+)["'`\]]?\s*\)/i
+          new RegExp(
+            `^PRAGMA\\s+(table_info|foreign_key_list|index_list|index_info)\\s*\\(\\s*(${SQL_IDENT_SRC})\\s*\\)`,
+            'i'
+          )
         );
         if (pragmaMatch) {
           const pKind = pragmaMatch[1].toLowerCase();
-          const pName = pragmaMatch[2];
+          const pName = stripSqlIdentifierQuotes(pragmaMatch[2]);
           if (pKind === 'table_info') {
             const tbl = this.tables.get(pName);
             return tbl
@@ -12360,7 +12916,10 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         }
 
         const match = s.match(
-          /^SELECT\s+(?:DISTINCT\s+)?([\s\S]*?)\s+FROM\s+([a-zA-Z0-9_]+)(?:\s+(?:AS\s+)?(?!WHERE\b|JOIN\b|INNER\b|LEFT\b|RIGHT\b|FULL\b|CROSS\b|GROUP\b|ORDER\b|LIMIT\b)([a-zA-Z0-9_]+))?((?:\s+(?:(?:INNER|LEFT(?:\s+OUTER)?)\s+)?JOIN\s+[a-zA-Z0-9_]+(?:\s+(?:AS\s+)?(?!ON\b)[a-zA-Z0-9_]+)?\s+ON\s+[a-zA-Z0-9_.]+\s*=\s*[a-zA-Z0-9_.]+)*)(?:\s+WHERE\s+([\s\S]*?))?(?:\s+GROUP\s+BY\s+([\s\S]*?))?(?:\s+ORDER\s+BY\s+([\s\S]*?))?(?:\s+LIMIT\s+(\d+|\?)(?:\s+OFFSET\s+(\d+|\?))?)?$/i
+          new RegExp(
+            `^SELECT\\s+(DISTINCT\\s+)?([\\s\\S]*?)\\s+FROM\\s+(${SQL_IDENT_SRC})(?:\\s+(?:AS\\s+)?(?!WHERE\\b|JOIN\\b|INNER\\b|LEFT\\b|RIGHT\\b|FULL\\b|CROSS\\b|GROUP\\b|ORDER\\b|LIMIT\\b)([a-zA-Z0-9_]+))?((?:\\s+(?:(?:INNER|LEFT(?:\\s+OUTER)?)\\s+)?JOIN\\s+[a-zA-Z0-9_]+(?:\\s+(?:AS\\s+)?(?!ON\\b)[a-zA-Z0-9_]+)?\\s+ON\\s+[a-zA-Z0-9_.]+\\s*=\\s*[a-zA-Z0-9_.]+)*)(?:\\s+WHERE\\s+([\\s\\S]*?))?(?:\\s+GROUP\\s+BY\\s+([\\s\\S]*?))?(?:\\s+ORDER\\s+BY\\s+([\\s\\S]*?))?(?:\\s+LIMIT\\s+(\\d+|\\?)(?:\\s+OFFSET\\s+(\\d+|\\?))?)?$`,
+            'i'
+          )
         );
         if (!match) {
           const noFromMatch = s.match(/^SELECT\s+([\s\S]+)$/i);
@@ -12380,22 +12939,30 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
           }
           return [];
         }
-        const selectColsRaw = match[1].trim();
-        const tableName = match[2].trim();
-        const tableAlias = (match[3] || tableName).trim();
-        const joinsRaw = (match[4] || '').trim();
-        const whereClause = match[5] ? match[5].trim() : null;
-        const groupByClause = match[6] ? match[6].trim() : null;
-        const orderByClause = match[7] ? match[7].trim() : null;
-        const limitRaw = match[8] ? match[8].trim() : null;
-        const offsetRaw = match[9] ? match[9].trim() : null;
+        const isDistinct = Boolean(match[1]);
+        const selectColsRaw = match[2].trim();
+        const tableName = stripSqlIdentifierQuotes(match[3].trim());
+        const tableAlias = (match[4] || tableName).trim();
+        const joinsRaw = (match[5] || '').trim();
+        const whereClause = match[6] ? match[6].trim() : null;
+        const groupByClause = match[7] ? match[7].trim() : null;
+        const orderByClause = match[8] ? match[8].trim() : null;
+        const limitRaw = match[9] ? match[9].trim() : null;
+        const offsetRaw = match[10] ? match[10].trim() : null;
 
         const table = this.tables.get(tableName);
         if (!table) return [];
 
+        for (let rIdx = 0; rIdx < table.rows.length; rIdx++) {
+          if (table.rows[rIdx].__cl_rowid__ === undefined) {
+            table.rows[rIdx].__cl_rowid__ = rIdx + 1;
+          }
+        }
+
         const qualifyRow = (rawRow, tblName, aliasName) => {
           const out = Object.assign({}, rawRow);
           for (const [k, v] of Object.entries(rawRow)) {
+            if (k === '__cl_rowid__') continue;
             out[`${tblName}.${k}`] = v;
             if (aliasName && aliasName !== tblName) out[`${aliasName}.${k}`] = v;
           }
@@ -12427,6 +12994,9 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
             const pushNullPad = (baseRow) => {
               const nullPad = Object.assign({}, baseRow);
               for (const colDef of joinTbl.columns) {
+                if (!Object.hasOwn(nullPad, colDef.name)) {
+                  nullPad[colDef.name] = null;
+                }
                 nullPad[`${joinTblName}.${colDef.name}`] = null;
                 if (joinAlias !== joinTblName) nullPad[`${joinAlias}.${colDef.name}`] = null;
               }
@@ -12465,7 +13035,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
               const joinIndex = new Map();
               for (const qJr of qualifiedJoinRows) {
                 const jv = Object.hasOwn(qJr, joinKey) ? qJr[joinKey] : undefined;
-                if (jv === undefined) continue;
+                if (jv === null || jv === undefined) continue;
                 const k = String(jv);
                 let bucket = joinIndex.get(k);
                 if (!bucket) {
@@ -12476,7 +13046,8 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
               }
               for (const baseRow of workingRows) {
                 const bv = Object.hasOwn(baseRow, baseKey) ? baseRow[baseKey] : undefined;
-                const matches = bv !== undefined ? joinIndex.get(String(bv)) : undefined;
+                const matches =
+                  bv !== null && bv !== undefined ? joinIndex.get(String(bv)) : undefined;
                 if (matches && matches.length > 0) {
                   for (const qJr of matches) {
                     nextRows.push(Object.assign({}, baseRow, qJr));
@@ -12491,7 +13062,13 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
                 for (const qJr of qualifiedJoinRows) {
                   const lv = Object.hasOwn(baseRow, leftKey) ? baseRow[leftKey] : qJr[leftKey];
                   const rv = Object.hasOwn(qJr, rightKey) ? qJr[rightKey] : baseRow[rightKey];
-                  if (lv !== undefined && rv !== undefined && String(lv) === String(rv)) {
+                  if (
+                    lv !== null &&
+                    lv !== undefined &&
+                    rv !== null &&
+                    rv !== undefined &&
+                    String(lv) === String(rv)
+                  ) {
                     nextRows.push(Object.assign({}, baseRow, qJr));
                     matchedAny = true;
                   }
@@ -12520,15 +13097,24 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         if (selectColsRaw !== '*') {
           const parts = splitCsvRespectingQuotes(selectColsRaw);
           for (const p of parts) {
+            if (p.trim() === '*') {
+              for (const colDef of table.columns) {
+                colSpecs.push({ expr: colDef.name, alias: colDef.name });
+              }
+              continue;
+            }
             const asMatch =
               p.match(/^([\s\S]*?)\s+AS\s+([a-zA-Z0-9_]+)$/i) ||
               (!/\)/.test(p.trim()) ? p.match(/^([a-zA-Z0-9_.]+)\s+([a-zA-Z0-9_]+)$/) : null);
             const rawExpr = (asMatch ? asMatch[1] : p).trim();
+            const unquotedExpr = stripSqlIdentifierQuotes(rawExpr);
             const defaultAlias =
-              rawExpr.includes('.') && !/[()\s]/.test(rawExpr) ? rawExpr.split('.').pop() : rawExpr;
+              unquotedExpr.includes('.') && !/[()\s]/.test(unquotedExpr)
+                ? unquotedExpr.split('.').pop()
+                : unquotedExpr;
             const spec = {
-              expr: rawExpr,
-              alias: asMatch ? asMatch[2].trim() : defaultAlias
+              expr: unquotedExpr,
+              alias: asMatch ? stripSqlIdentifierQuotes(asMatch[2].trim()) : defaultAlias
             };
             if (/\b(AVG|SUM|COUNT|MIN|MAX)\s*\(/i.test(spec.expr)) {
               hasAggregate = true;
@@ -12537,7 +13123,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
           }
         }
 
-        let outputRows = [];
+        let outputEntries = [];
         if (groupByClause) {
           const groupCols = groupByClause
             .split(',')
@@ -12547,8 +13133,8 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
           for (const row of filteredRows) {
             const key =
               groupCols.length === 1
-                ? row[groupCols[0]]
-                : JSON.stringify(groupCols.map((gc) => row[gc]));
+                ? serializeSqlKey(row[groupCols[0]])
+                : JSON.stringify(groupCols.map((gc) => serializeSqlKey(row[gc])));
             if (!groups.has(key)) groups.set(key, []);
             groups.get(key).push(row);
           }
@@ -12558,44 +13144,125 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
             for (const col of colSpecs) {
               outRow[col.alias] = this._evalSelectExpr(col.expr, rows, rows[0]);
             }
-            outputRows.push(outRow);
+            outputEntries.push({ outRow, sourceRow: rows[0] });
           }
         } else if (hasAggregate) {
           const outRow = {};
           for (const col of colSpecs) {
             outRow[col.alias] = this._evalSelectExpr(col.expr, filteredRows, filteredRows[0]);
           }
-          outputRows.push(outRow);
+          outputEntries.push({ outRow, sourceRow: filteredRows[0] || null });
         } else {
           for (const row of filteredRows) {
             if (selectColsRaw === '*') {
               const clean = {};
               for (const [k, v] of Object.entries(row)) {
-                if (!k.includes('.')) clean[k] = v;
+                if (!k.includes('.') && k !== '__cl_rowid__') clean[k] = v;
               }
-              outputRows.push(clean);
+              outputEntries.push({ outRow: clean, sourceRow: row });
             } else {
               const outRow = {};
               for (const col of colSpecs) {
-                outRow[col.alias] = this._evalSelectExpr(col.expr, [row], row);
+                const lowerExpr = col.expr.toLowerCase();
+                if (
+                  (lowerExpr === 'rowid' || lowerExpr === '_rowid_' || lowerExpr === 'oid') &&
+                  !Object.hasOwn(row, col.expr)
+                ) {
+                  outRow[col.alias] = row.__cl_rowid__;
+                } else {
+                  outRow[col.alias] = this._evalSelectExpr(col.expr, [row], row);
+                }
               }
-              outputRows.push(outRow);
+              outputEntries.push({ outRow, sourceRow: row });
             }
           }
         }
 
+        if (isDistinct) {
+          const seen = new Set();
+          const uniqueEntries = [];
+          for (const entry of outputEntries) {
+            const rowKey = JSON.stringify(
+              Object.keys(entry.outRow).map((k) => serializeSqlKey(entry.outRow[k]))
+            );
+            if (!seen.has(rowKey)) {
+              seen.add(rowKey);
+              uniqueEntries.push(entry);
+            }
+          }
+          outputEntries = uniqueEntries;
+        }
+
         if (orderByClause) {
-          const parts = orderByClause.trim().split(/\s+/);
-          const orderCol = parts[0];
-          const desc = parts[1] && parts[1].toUpperCase() === 'DESC';
-          outputRows.sort((a, b) => {
-            const valA = a[orderCol];
-            const valB = b[orderCol];
-            if (valA === valB) return 0;
-            if (valA === undefined) return 1;
-            if (valB === undefined) return -1;
-            const res = valA > valB ? 1 : -1;
-            return desc ? -res : res;
+          const terms = splitCsvRespectingQuotes(orderByClause)
+            .map((rawTerm) => {
+              let expr = rawTerm.trim();
+              let nullsOrder = null;
+              const nullsMatch = expr.match(/\s+NULLS\s+(FIRST|LAST)$/i);
+              if (nullsMatch) {
+                nullsOrder = nullsMatch[1].toUpperCase();
+                expr = expr.slice(0, nullsMatch.index).trim();
+              }
+              let desc = false;
+              const dirMatch = expr.match(/\s+(ASC|DESC)$/i);
+              if (dirMatch) {
+                desc = dirMatch[1].toUpperCase() === 'DESC';
+                expr = expr.slice(0, dirMatch.index).trim();
+              }
+              const unquotedExpr = stripSqlIdentifierQuotes(expr);
+              const bare =
+                expr.includes('.') && !/[()\s]/.test(expr)
+                  ? stripSqlIdentifierQuotes(expr.split('.').pop() || '')
+                  : unquotedExpr !== expr
+                    ? unquotedExpr
+                    : null;
+              const matchingSpec = colSpecs.find(
+                (spec) => spec.expr.toLowerCase() === expr.toLowerCase()
+              );
+              const ordinal = /^\d+$/.test(expr) ? Number(expr) - 1 : -1;
+              return { expr: unquotedExpr, bare, desc, nullsOrder, matchingSpec, ordinal };
+            })
+            .filter((t) => t.expr);
+
+          const resolveOrderVal = (entry, term) => {
+            if (Object.hasOwn(entry.outRow, term.expr)) return entry.outRow[term.expr];
+            if (entry.sourceRow && Object.hasOwn(entry.sourceRow, term.expr)) {
+              return entry.sourceRow[term.expr];
+            }
+            if (term.matchingSpec && Object.hasOwn(entry.outRow, term.matchingSpec.alias)) {
+              return entry.outRow[term.matchingSpec.alias];
+            }
+            if (term.bare && Object.hasOwn(entry.outRow, term.bare)) {
+              return entry.outRow[term.bare];
+            }
+            if (term.ordinal >= 0) {
+              const vals = Object.values(entry.outRow);
+              if (term.ordinal < vals.length) return vals[term.ordinal];
+            }
+            return null;
+          };
+
+          outputEntries.sort((a, b) => {
+            for (const term of terms) {
+              const valA = resolveOrderVal(a, term);
+              const valB = resolveOrderVal(b, term);
+              const aNull = valA === null || valA === undefined;
+              const bNull = valB === null || valB === undefined;
+              if (aNull && bNull) continue;
+              if (aNull || bNull) {
+                const nullFirst =
+                  term.nullsOrder === 'FIRST'
+                    ? true
+                    : term.nullsOrder === 'LAST'
+                      ? false
+                      : !term.desc;
+                if (aNull) return nullFirst ? -1 : 1;
+                return nullFirst ? 1 : -1;
+              }
+              const cmp = compareSqlValues(valA, valB);
+              if (cmp !== 0) return term.desc ? -cmp : cmp;
+            }
+            return 0;
           });
         }
 
@@ -12607,10 +13274,10 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
                 ? Number(pList.shift() || 0)
                 : Number(offsetRaw)
               : 0;
-          outputRows = outputRows.slice(offsetVal, offsetVal + limitVal);
+          outputEntries = outputEntries.slice(offsetVal, offsetVal + limitVal);
         }
 
-        return outputRows;
+        return outputEntries.map((entry) => entry.outRow);
       }
     };
   }
@@ -13082,7 +13749,7 @@ function __workerMessageLoop(workerScope) {
       delete execPayload.hasSignal;
 
       let workerAbortController = null;
-      if (payload.hasSignal && typeof AbortController === 'function') {
+      if (payload.hasSignal) {
         workerAbortController = new AbortController();
         activeAbortControllers.set(requestId, workerAbortController);
       }
@@ -13213,7 +13880,7 @@ function createWorkerRuntimeSource() {
 
 const _hostScope: any = globalThis;
 const _hostLogger = createLogger();
-const _baseRuntime = __initVirtualRuntime(_hostScope, null);
+const _baseRuntime = __initVirtualRuntime(_hostScope, null, normalizeWorkspacePath);
 const _hostRuntime: any = _baseRuntime;
 _hostRuntime.createWorkerRuntimeSource = createWorkerRuntimeSource;
 
@@ -13400,17 +14067,46 @@ function _extractWorkerBootstrapFromVfs(vfs) {
 
 function _applyWorkerVfsChanges(vfs, vfsChanges) {
   if (!vfs || !vfsChanges || typeof vfsChanges !== 'object') return;
+  const rawCreatedDirs = Array.isArray(vfsChanges.createdDirs) ? vfsChanges.createdDirs : [];
+  const rawModifiedFiles =
+    vfsChanges.modifiedFiles && typeof vfsChanges.modifiedFiles === 'object'
+      ? vfsChanges.modifiedFiles
+      : null;
+  const rawDeletedFiles = Array.isArray(vfsChanges.deletedFiles) ? vfsChanges.deletedFiles : [];
+
+  const createdDirs = [];
+  for (const rawDir of rawCreatedDirs) {
+    const dir = normalizeWorkspacePath(rawDir);
+    if (dir) createdDirs.push(dir);
+  }
+  const modifiedFiles: Record<string, any> = Object.create(null);
+  let hasModifiedFiles = false;
+  if (rawModifiedFiles) {
+    for (const [rawPath, rawBytes] of Object.entries(rawModifiedFiles)) {
+      const absPath = normalizeWorkspacePath(rawPath);
+      if (!absPath) continue;
+      modifiedFiles[absPath] = rawBytes;
+      hasModifiedFiles = true;
+    }
+  }
+  const deletedFiles = [];
+  for (const rawDel of rawDeletedFiles) {
+    const absPath = normalizeWorkspacePath(rawDel);
+    if (absPath) deletedFiles.push(absPath);
+  }
+  if (createdDirs.length === 0 && !hasModifiedFiles && deletedFiles.length === 0) return;
+
+  const sanitizedChanges = { createdDirs, modifiedFiles, deletedFiles };
   if (typeof vfs._applySyncedChanges === 'function') {
     try {
-      vfs._applySyncedChanges(vfsChanges);
+      vfs._applySyncedChanges(sanitizedChanges);
       return;
     } catch (err) {
       _hostLogger.debug('_applyWorkerVfsChanges: _applySyncedChanges failed', err);
     }
   }
-  const { createdDirs = [], modifiedFiles = {}, deletedFiles = [] } = vfsChanges;
   try {
-    if (Array.isArray(createdDirs) && typeof vfs.mkdirSync === 'function') {
+    if (createdDirs.length > 0 && typeof vfs.mkdirSync === 'function') {
       for (const dir of createdDirs) {
         try {
           vfs.mkdirSync(dir, { recursive: true });
@@ -13419,7 +14115,7 @@ function _applyWorkerVfsChanges(vfs, vfsChanges) {
         }
       }
     }
-    if (modifiedFiles && typeof modifiedFiles === 'object') {
+    if (hasModifiedFiles) {
       for (const [absPath, rawBytes] of Object.entries(modifiedFiles)) {
         const slashIdx = absPath.lastIndexOf('/');
         if (slashIdx > 0 && typeof vfs.mkdirSync === 'function') {
@@ -13442,7 +14138,7 @@ function _applyWorkerVfsChanges(vfs, vfsChanges) {
         }
       }
     }
-    if (Array.isArray(deletedFiles)) {
+    if (deletedFiles.length > 0) {
       for (const absPath of deletedFiles) {
         try {
           if (typeof vfs.unlinkSync === 'function') vfs.unlinkSync(absPath);

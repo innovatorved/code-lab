@@ -401,6 +401,28 @@ check('WorkbenchOptions: backward compatible steps & starterFiles', () => {
   assert.strictEqual(res.data.steps.length, 1);
 });
 
+check('WorkbenchOptions: embed, view, hideExplorer, hideTerminal, file validation', () => {
+  for (const v of ['editor', 'preview', 'both']) {
+    const res = WorkbenchOptionsSchema.safeParse({
+      embed: true,
+      view: v,
+      hideExplorer: true,
+      hideTerminal: true,
+      file: 'README.md'
+    });
+    assert.strictEqual(res.success, true);
+    assert.strictEqual(res.data.embed, true);
+    assert.strictEqual(res.data.view, v);
+    assert.strictEqual(res.data.hideExplorer, true);
+    assert.strictEqual(res.data.hideTerminal, true);
+    assert.strictEqual(res.data.file, 'README.md');
+  }
+  assert.strictEqual(WorkbenchOptionsSchema.safeParse({ view: 'split-only' }).success, false);
+  assert.strictEqual(WorkbenchOptionsSchema.safeParse({ embed: 'yes' }).success, false);
+  assert.strictEqual(WorkbenchOptionsSchema.safeParse({ hideExplorer: 1 }).success, false);
+  assert.strictEqual(WorkbenchOptionsSchema.safeParse({ hideTerminal: 'true' }).success, false);
+});
+
 // ── 8. Automated Mutation Fuzzer (600 iterations) ───────────────────────────
 console.log('\n--- 8. Automated Mutation Fuzzer (600 Iterations) ---');
 

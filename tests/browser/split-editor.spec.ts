@@ -424,6 +424,7 @@ test('focused secondary group routes save, format, undo/redo, select-all, and se
   // 4. Splitter keyboard resize and ARIA attributes
   const splitter = page.locator('#cl-splitter-editor');
   await expect(splitter).toHaveAttribute('tabindex', '0');
+  await expect(splitter).toHaveAttribute('aria-controls', 'cl-editor-group-secondary');
   await expect(splitter).toHaveAttribute('aria-valuemin', '20');
   await expect(splitter).toHaveAttribute('aria-valuemax', '80');
   await expect(splitter).toHaveAttribute('aria-valuenow', '50');
@@ -433,4 +434,102 @@ test('focused secondary group routes save, format, undo/redo, select-all, and se
   await page.screenshot({ path: '/tmp/split-editor-a11y-focus.png' });
   await page.keyboard.press('Enter');
   await expect(splitter).toHaveAttribute('aria-valuenow', '50');
+});
+
+test('split divider 24px target size, single-pointer resize buttons, and focus-visible across themes', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.evaluate(() => {
+    const ide = (window as any).__codelabTest.ide;
+    ide.setFiles({
+      'index.js': 'console.log("primary");\n',
+      'utils.js': 'export const ok = true;\n'
+    });
+    ide.openFile('index.js');
+    ide.splitEditor('horizontal', 'utils.js');
+  });
+
+  const splitter = page.locator('#cl-splitter-editor');
+  await expect(splitter).toBeVisible();
+  await expect(splitter).toHaveAttribute('aria-controls', 'cl-editor-group-secondary');
+  await expect(page.locator('#cl-editor-panel-secondary')).toHaveAttribute('role', 'tabpanel');
+
+  // Horizontal split: divider target is >= 24px wide and >= 24px tall
+  const horizBox = await splitter.boundingBox();
+  expect(horizBox).not.toBeNull();
+  expect(horizBox!.width).toBeGreaterThanOrEqual(24);
+  expect(horizBox!.height).toBeGreaterThanOrEqual(24);
+
+  // Single-pointer resize buttons in #cl-file-tabs-actions-secondary are >= 24x24px
+  for (const action of ['split-resize-decrease', 'split-resize-reset', 'split-resize-increase']) {
+    const btn = page.locator(`#cl-file-tabs-actions-secondary [data-cl-action="${action}"]`);
+    await expect(btn).toBeVisible();
+    const box = await btn.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.width).toBeGreaterThanOrEqual(24);
+    expect(box!.height).toBeGreaterThanOrEqual(24);
+  }
+
+  // Click shrink, expand, reset without dragging
+  await page
+    .locator('#cl-file-tabs-actions-secondary [data-cl-action="split-resize-decrease"]')
+    .click();
+  await expect(splitter).toHaveAttribute('aria-valuenow', '40');
+  await expect(splitter).toHaveAttribute('aria-valuetext', '40%');
+
+  await page
+    .locator('#cl-file-tabs-actions-secondary [data-cl-action="split-resize-increase"]')
+    .click();
+  await page
+    .locator('#cl-file-tabs-actions-secondary [data-cl-action="split-resize-increase"]')
+    .click();
+  await expect(splitter).toHaveAttribute('aria-valuenow', '60');
+
+  await page
+    .locator('#cl-file-tabs-actions-secondary [data-cl-action="split-resize-reset"]')
+    .click();
+  await expect(splitter).toHaveAttribute('aria-valuenow', '50');
+
+  // Verify :focus-visible outline in dark, light, and high-contrast themes
+  for (const theme of ['dark', 'light', 'high-contrast'] as const) {
+    await page.evaluate((t) => {
+      (window as any).__codelabTest.ide.setTheme(t);
+    }, theme);
+    await page.locator('#cl-tabs-secondary [role="tab"][aria-selected="true"]').focus();
+    await page.keyboard.press('Shift+Tab');
+    await expect(splitter).toBeFocused();
+    const metrics = await splitter.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        outlineStyle: cs.outlineStyle,
+        matchesFocusVisible: el.matches(':focus-visible')
+      };
+    });
+    expect(metrics.matchesFocusVisible, `expected :focus-visible in ${theme} theme`).toBe(true);
+    expect(metrics.outlineStyle, `expected visible focus outline in ${theme} theme`).not.toBe(
+      'none'
+    );
+  }
+  await page.evaluate(() => {
+    (window as any).__codelabTest.ide.setTheme('dark');
+  });
+  await page.screenshot({ path: '/tmp/split-editor-a11y-horizontal.png' });
+
+  // Switch to vertical split and verify >= 24px height target and keyboard resize
+  await page
+    .locator('#cl-file-tabs-actions-secondary [data-cl-action="toggle-split-orientation"]')
+    .click();
+  await expect(page.locator('#cl-editor-groups')).toHaveClass(/is-split-vertical/);
+  const vertBox = await splitter.boundingBox();
+  expect(vertBox).not.toBeNull();
+  expect(vertBox!.height).toBeGreaterThanOrEqual(24);
+  expect(vertBox!.width).toBeGreaterThanOrEqual(24);
+
+  await splitter.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(splitter).toHaveAttribute('aria-valuenow', '52');
+  await page.keyboard.press('Enter');
+  await expect(splitter).toHaveAttribute('aria-valuenow', '50');
+  await page.screenshot({ path: '/tmp/split-editor-a11y-vertical.png' });
 });

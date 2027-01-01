@@ -275,6 +275,115 @@ async function runAll() {
     assert.strictEqual(res.code, 1, 'kill on nonexistent PID must return exit code 1');
   });
 
+  await testCase(
+    '5.4 Nested background job in brace group shows command label in ps/jobs and respects kill guard',
+    async () => {
+      const started = [];
+      const ended = [];
+      const shell = shellModule.createPosixShell({
+        onJobStart: (job) => started.push(job),
+        onJobEnd: (job) => ended.push(job)
+      });
+
+      const bg = await shell.execute('{ sleep 1 & }');
+      assert.strictEqual(bg.code, 0);
+      const match = bg.stdout.match(/\[\d+\]\s+(\d+)/);
+      assert.ok(match, `Expected [jobId] pid output, got: ${bg.stdout}`);
+      const pid = parseInt(match[1], 10);
+
+      assert.strictEqual(started.length, 1);
+      assert.strictEqual(started[0].pid, pid);
+      assert.strictEqual(started[0].command, 'sleep 1');
+
+      const psRes = await shell.execute('ps');
+      assert.ok(
+        psRes.stdout.includes('sleep 1'),
+        `Expected ps to show 'sleep 1', got: ${psRes.stdout}`
+      );
+      assert.ok(
+        !psRes.stdout.includes('background'),
+        `Expected ps not to fall back to 'background', got: ${psRes.stdout}`
+      );
+
+      const jobsRes = await shell.execute('jobs');
+      assert.ok(
+        jobsRes.stdout.includes('sleep 1 &'),
+        `Expected jobs to show 'sleep 1 &', got: ${jobsRes.stdout}`
+      );
+
+      const killRes = await shell.execute(`kill ${pid}`);
+      assert.strictEqual(killRes.code, 0);
+
+      const job = Array.from(shell.jobs.values()).find((j) => j.pid === pid);
+      assert.strictEqual(job.status, 'Terminated');
+
+      await new Promise((r) => setTimeout(r, 1200));
+      assert.strictEqual(
+        job.status,
+        'Terminated',
+        'Terminated nested background job must stay Terminated after settling'
+      );
+      assert.strictEqual(
+        ended.length,
+        0,
+        'onJobEnd must not be called for a job terminated with kill'
+      );
+    }
+  );
+
+  await testCase(
+    '5.5 Nested background job in conditional refreshes cwd and env from shell state',
+    async () => {
+      const ended = [];
+      const shell = shellModule.createPosixShell({
+        onJobEnd: (job) => ended.push(job)
+      });
+
+      const res = await shell.execute(
+        'if true; then cd /tmp; export NESTED_BG_ENV=refreshed_val; echo "$PWD|$NESTED_BG_ENV" > /tmp/nested_bg_env.txt & fi'
+      );
+      assert.strictEqual(res.code, 0);
+      assert.ok(
+        /\[\d+\]\s+\d+/.test(res.stdout),
+        `Expected background job output, got: ${res.stdout}`
+      );
+
+      await new Promise((r) => setTimeout(r, 100));
+      const catRes = await shell.execute('cat /tmp/nested_bg_env.txt');
+      assert.strictEqual(catRes.code, 0);
+      assert.strictEqual(catRes.stdout.trim(), '/tmp|refreshed_val');
+      assert.strictEqual(ended.length, 1);
+      assert.strictEqual(ended[0].status, 'Done');
+      assert.ok(
+        ended[0].command.includes('echo'),
+        `Expected derived command label to include 'echo', got: ${ended[0].command}`
+      );
+    }
+  );
+
+  await testCase(
+    '5.6 Subshell background job uses subshell cwd/env without leaking to parent',
+    async () => {
+      const shell = shellModule.createPosixShell();
+      await shell.execute('export SUB_ISO=parent');
+      const initialCwd = shell.cwd;
+
+      const res = await shell.execute(
+        '(cd /tmp; export SUB_ISO=child; echo "$PWD|$SUB_ISO" > /tmp/subshell_bg.txt &)'
+      );
+      assert.strictEqual(res.code, 0);
+
+      await new Promise((r) => setTimeout(r, 100));
+      const catRes = await shell.execute('cat /tmp/subshell_bg.txt');
+      assert.strictEqual(catRes.code, 0);
+      assert.strictEqual(catRes.stdout.trim(), '/tmp|child');
+
+      assert.strictEqual(shell.cwd, initialCwd, 'Parent shell cwd must remain unchanged');
+      const envRes = await shell.execute('echo "$SUB_ISO"');
+      assert.strictEqual(envRes.stdout.trim(), 'parent', 'Parent shell env must remain isolated');
+    }
+  );
+
   // -------------------------------------------------------------------------
   // 6. SUBSHELL NESTING & VARIABLE ENVIRONMENT
   // -------------------------------------------------------------------------

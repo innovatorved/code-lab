@@ -232,6 +232,21 @@ test('release workflow enforces least-privilege permissions and npm OIDC provena
   );
   assert.match(
     releaseYml,
+    /^\s+CURRENT_REF:\s*\$\{\{\s*github\.ref\s*\}\}\r?$/m,
+    '.github/workflows/release.yml must pass github.ref via CURRENT_REF env variable in verify'
+  );
+  assert.match(
+    releaseYml,
+    /^\s+if \[ "\$DRY_RUN" != "true" \] && \[ "\$CURRENT_REF" != "refs\/heads\/main" \]; then\r?$/m,
+    '.github/workflows/release.yml verify job must block non-dry-run releases outside refs/heads/main'
+  );
+  assert.match(
+    releaseYml,
+    /^\s+if:\s*\$\{\{\s*!inputs\.dry_run\s*&&\s*github\.ref\s*==\s*'refs\/heads\/main'\s*\}\}\r?$/m,
+    ".github/workflows/release.yml publish job must gate execution on !inputs.dry_run && github.ref == 'refs/heads/main'"
+  );
+  assert.match(
+    releaseYml,
     /^\s+environment:\s*npm-release\r?$/m,
     '.github/workflows/release.yml must gate publishing behind the `npm-release` environment'
   );
@@ -256,6 +271,130 @@ test('release workflow enforces least-privilege permissions and npm OIDC provena
   assert.ok(
     !releaseYml.match(/^\s+run:.*?\$\{\{\s*inputs\./m),
     '.github/workflows/release.yml must pass workflow_dispatch inputs through env variables, not direct interpolation in run scripts'
+  );
+
+  const usesRefs = [...releaseYml.matchAll(/^\s+(?:-\s+)?uses:\s*([^\s#]+)/gm)].map((m) => m[1]);
+  assert.ok(
+    usesRefs.length > 0,
+    '.github/workflows/release.yml must declare at least one action `uses:` reference'
+  );
+  for (const ref of usesRefs) {
+    assert.match(
+      ref,
+      /^[^@\s]+@[0-9a-f]{40}$/,
+      `.github/workflows/release.yml must pin every action to a 40-character commit SHA (got "${ref}")`
+    );
+  }
+});
+
+test('release workflow promotes verified tarball and checksums without rebuilding in publish', () => {
+  const releaseYml = read('.github/workflows/release.yml');
+  const publishSplit = releaseYml.split(/^  publish:\r?$/m);
+  assert.equal(
+    publishSplit.length,
+    2,
+    '.github/workflows/release.yml must define separate `verify` and `publish` jobs'
+  );
+  const [verifyJob, publishJob] = publishSplit;
+
+  assert.match(
+    verifyJob,
+    /^\s+node-version:\s*24\r?$/m,
+    'verify job must run on Node 24 to match publish'
+  );
+  assert.ok(
+    !/^\s+node-version:\s*22\r?$/m.test(releaseYml),
+    '.github/workflows/release.yml must not pin Node 22'
+  );
+  assert.match(
+    verifyJob,
+    /^\s+tarball_name:\s*\$\{\{\s*steps\.pack\.outputs\.tarball_name\s*\}\}\r?$/m,
+    'verify job must export tarball_name output'
+  );
+  assert.match(
+    verifyJob,
+    /^\s+tarball_sha256:\s*\$\{\{\s*steps\.pack\.outputs\.tarball_sha256\s*\}\}\r?$/m,
+    'verify job must export tarball_sha256 output'
+  );
+
+  assert.match(
+    publishJob,
+    /^\s+uses:\s*actions\/download-artifact@/m,
+    'publish job must download the verified release artifact via actions/download-artifact'
+  );
+  assert.match(
+    publishJob,
+    /^\s+name:\s*release-artifacts-\$\{\{\s*needs\.verify\.outputs\.tag\s*\}\}\r?$/m,
+    'publish job must download release-artifacts-${{ needs.verify.outputs.tag }}'
+  );
+  assert.ok(
+    publishJob.includes('sha256sum -c SHA256SUMS.txt'),
+    'publish job must validate SHA256SUMS.txt with `sha256sum -c SHA256SUMS.txt`'
+  );
+  assert.ok(
+    publishJob.includes('needs.verify.outputs.tarball_name') &&
+      publishJob.includes('needs.verify.outputs.tarball_sha256'),
+    'publish job must verify downloaded tarball name and digest against verify job outputs'
+  );
+  assert.ok(
+    publishJob.includes('npm publish --provenance --access public "$TARBALL"'),
+    'publish job must publish the verified tarball path directly with `npm publish --provenance --access public "$TARBALL"`'
+  );
+
+  assert.ok(!publishJob.includes('setup-bun'), 'publish job must not install Bun');
+  assert.ok(!publishJob.includes('bun install'), 'publish job must not re-run `bun install`');
+  assert.ok(!publishJob.includes('bun run build'), 'publish job must not re-run `bun run build`');
+  assert.ok(!publishJob.includes('npm pack'), 'publish job must not re-run `npm pack`');
+  const lines = releaseYml.split(/\r?\n/);
+  const runLines = [];
+  for (let i = 0; i < lines.length; i++) {
+    const runMatch = lines[i].match(/^(\s+)run:\s*(.*)$/);
+    if (!runMatch) continue;
+    const indent = runMatch[1].length;
+    const inlineBody = runMatch[2].trim();
+    if (inlineBody === '|' || inlineBody === '>' || inlineBody === '|-' || inlineBody === '>-') {
+      while (i + 1 < lines.length) {
+        const next = lines[i + 1];
+        if (next.trim() === '' || next.search(/\S/) > indent) {
+          runLines.push(next);
+          i++;
+        } else {
+          break;
+        }
+      }
+    } else {
+      runLines.push(inlineBody);
+    }
+  }
+  assert.ok(
+    !runLines.some((line) => /\$\{\{\s*(?:inputs|needs|steps)\./.test(line)),
+    '.github/workflows/release.yml must pass workflow inputs and job/step outputs through env variables, not direct interpolation in run scripts'
+  );
+
+  const verifySection = releaseYml.split(/^\s{2}publish:/m)[0] || '';
+  assert.match(
+    verifySection,
+    /^\s+run:\s*bun run format:check\r?$/m,
+    '.github/workflows/release.yml verify job must run `bun run format:check`'
+  );
+  assert.ok(
+    verifySection.includes(
+      'cd examples/cloud-ide && bun install --frozen-lockfile && bun run build'
+    ),
+    '.github/workflows/release.yml verify job must build `examples/cloud-ide`'
+  );
+  const rebuildIdx = verifySection.indexOf('find dist examples/cloud-ide/public/dist');
+  const packIdx = verifySection.indexOf('npm pack --pack-destination');
+  assert.ok(
+    rebuildIdx !== -1 &&
+      verifySection.includes('sha256sum > /tmp/build-first.sha') &&
+      verifySection.includes('sha256sum > /tmp/build-second.sha') &&
+      verifySection.includes('diff -u /tmp/build-first.sha /tmp/build-second.sha'),
+    '.github/workflows/release.yml verify job must verify clean-rebuild reproducibility across `dist` and `examples/cloud-ide/public/dist`'
+  );
+  assert.ok(
+    packIdx !== -1 && rebuildIdx < packIdx,
+    '.github/workflows/release.yml must verify clean-rebuild reproducibility before packing the release tarball'
   );
 });
 

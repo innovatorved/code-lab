@@ -1,4 +1,5 @@
 ---
+import githubRoutingScript from '../lib/github-routing.js?raw';
 // code-lab Cloud IDE — System Design In-Depth Aesthetic Alignment
 ---
 
@@ -14,9 +15,20 @@
   <script is:inline>
     (function () {
       try {
-        var saved = localStorage.getItem('codelab:cloud-ide:theme');
-        if (saved === 'light' || saved === 'dark' || saved === 'high-contrast') {
-          document.documentElement.setAttribute('data-theme', saved);
+        var params = new URLSearchParams(window.location.search || '');
+        var embedRaw = (params.get('embed') || '').trim().toLowerCase();
+        if (embedRaw === '1' || embedRaw === 'true') {
+          document.documentElement.classList.add('is-embed');
+          document.documentElement.setAttribute('data-embed', '1');
+        }
+        var urlTheme = (params.get('theme') || '').trim().toLowerCase();
+        if (urlTheme === 'light' || urlTheme === 'dark' || urlTheme === 'high-contrast') {
+          document.documentElement.setAttribute('data-theme', urlTheme);
+        } else {
+          var saved = localStorage.getItem('codelab:cloud-ide:theme');
+          if (saved === 'light' || saved === 'dark' || saved === 'high-contrast') {
+            document.documentElement.setAttribute('data-theme', saved);
+          }
         }
       } catch (_err) {
         void _err;
@@ -378,18 +390,57 @@
       color: var(--fg);
     }
 
+    .cloud-topbar__workspace-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
     .cloud-topbar__workspace {
+      margin: 0;
+      display: inline-flex;
+      align-items: center;
       font-family: var(--font-mono);
       font-size: var(--text-2xs);
+      font-weight: 400;
       color: var(--fg-muted);
       background: var(--surface);
       border: 1px solid var(--border-subtle);
       border-radius: var(--r-full);
       padding: 2px 9px;
+      height: 24px;
       max-width: 260px;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+      cursor: pointer;
+      transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease, color var(--dur-fast) ease;
+    }
+
+    .cloud-topbar__workspace:hover,
+    .cloud-topbar__workspace:focus-visible {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+      color: var(--fg);
+    }
+
+    .cloud-topbar__workspace[hidden],
+    .cloud-topbar__workspace-input[hidden] {
+      display: none !important;
+    }
+
+    .cloud-topbar__workspace-input {
+      font-family: var(--font-mono);
+      font-size: var(--text-2xs);
+      color: var(--fg);
+      background: var(--surface);
+      border: 1px solid var(--accent, #3b82f6);
+      border-radius: var(--r-full);
+      padding: 2px 9px;
+      height: 24px;
+      width: 200px;
+      max-width: 260px;
     }
 
     /* ═══════════════════════════════════════════════════════════════
@@ -1008,6 +1059,12 @@
       display: flex;
     }
 
+    .clone-error-summary {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
     .clone-error-header {
       display: flex;
       align-items: center;
@@ -1035,6 +1092,10 @@
       font-size: 11px;
       color: var(--warning);
       font-variant-numeric: tabular-nums;
+    }
+
+    .clone-error-countdown:empty {
+      display: none;
     }
 
     .clone-error-message {
@@ -1240,6 +1301,130 @@
       inset: 0;
       z-index: 900;
     }
+
+    html.is-embed .cloud-topbar {
+      display: none !important;
+    }
+
+    html.is-embed .app-main {
+      height: 100vh;
+      height: 100dvh;
+    }
+
+    .embed-open-link {
+      position: fixed;
+      right: 14px;
+      bottom: 34px;
+      z-index: 750;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border, #686870);
+      background: var(--surface, #18181a);
+      color: var(--fg, #f4f4f5);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 500;
+      text-decoration: none;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+      transition: transform 0.12s ease, border-color 0.12s ease;
+    }
+
+    .embed-open-link:hover {
+      transform: translateY(-1px);
+      border-color: var(--border-strong, #82828c);
+    }
+
+    .embed-open-link[hidden] {
+      display: none !important;
+    }
+
+    .embed-ctl-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: var(--bg, #0f0f10);
+      color: var(--fg, #f4f4f5);
+    }
+
+    .embed-ctl-overlay[hidden] {
+      display: none !important;
+    }
+
+    .embed-ctl-card {
+      width: 100%;
+      max-width: 440px;
+      padding: 28px 24px;
+      border-radius: 14px;
+      border: 1px solid var(--border, #686870);
+      background: var(--surface, #18181a);
+      text-align: center;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.25);
+    }
+
+    .embed-ctl-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border, #686870);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--fg-muted, #a1a1aa);
+      margin-bottom: 12px;
+    }
+
+    .embed-ctl-title {
+      margin: 0 0 8px;
+      font-size: 18px;
+      font-weight: 600;
+      color: var(--fg, #f4f4f5);
+    }
+
+    .embed-ctl-desc {
+      margin: 0 0 20px;
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--fg-muted, #a1a1aa);
+    }
+
+    .embed-ctl-actions {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .embed-ctl-btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 8px;
+      border: 1px solid #2f6feb;
+      background: #2f6feb;
+      color: #ffffff;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .embed-ctl-btn:hover {
+      background: #388bfd;
+      border-color: #388bfd;
+    }
   </style>
 </head>
 <body>
@@ -1258,12 +1443,19 @@
         <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9.5 12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
         <span>Projects</span>
       </button>
-      <span class="cloud-topbar__workspace" id="cloud-topbar-workspace" title="Active workspace">cloud-ide</span>
+      <div class="cloud-topbar__workspace-group">
+        <h1 class="cloud-topbar__workspace" id="cloud-topbar-workspace" tabindex="0" aria-label="Rename active workspace" title="Click to rename workspace">cloud-ide</h1>
+        <input type="text" class="cloud-topbar__workspace-input" id="cloud-topbar-workspace-input" maxlength="80" hidden aria-label="Workspace name" autocomplete="off" spellcheck="false" />
+        <button type="button" class="cloud-topbar__btn cloud-topbar__btn--subtle" id="fork-workspace-btn" aria-label="Fork active workspace" title="Fork active workspace">
+          <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M6 9v2a4 4 0 0 0 4 4h4a4 4 0 0 0 4-4V9"/><line x1="12" y1="15" x2="12" y2="15"/></svg>
+          <span>Fork</span>
+        </button>
+      </div>
     </div>
     <div class="cloud-topbar__right">
-      <button type="button" class="cloud-topbar__btn cloud-topbar__btn--subtle" id="copy-badge-btn" hidden aria-label="Copy Open in CodeLab Markdown badge" title="Copy Open in CodeLab Markdown badge">
-        <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-        <span id="copy-badge-label">Copy Badge</span>
+      <button type="button" class="cloud-topbar__btn" id="share-embed-btn" aria-label="Share or Embed workspace" title="Share link or generate iframe embed">
+        <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+        <span id="share-embed-label">Share</span>
       </button>
       <button type="button" class="cloud-topbar__btn cloud-topbar__btn--subtle" id="open-welcome-btn" aria-label="Open Welcome Tab" title="Open Welcome Tab">
         <span>Welcome</span>
@@ -1291,7 +1483,7 @@
               </button>
             </div>
           </div>
-          <h1 id="landing-title" class="landing-title">Clone &amp; Explore GitHub Repositories</h1>
+          <h2 id="landing-title" class="landing-title">Clone &amp; Explore GitHub Repositories</h2>
           <p class="landing-desc">
             Run any public GitHub repository or interactive sandbox directly in your browser — Node.js v22, Bun, TypeScript, SQL Studio, Python 3.12, and C++20 WASI with zero server setup.
           </p>
@@ -1363,13 +1555,16 @@
           </div>
 
           <!-- Structured Clone Error & Recovery Panel -->
-          <div class="clone-error-panel" id="clone-error-panel" role="alert" aria-live="polite">
-            <div class="clone-error-header">
-              <span class="clone-error-code" id="clone-error-code">ERROR</span>
-              <span class="clone-error-countdown" id="clone-rate-limit-countdown"></span>
+          <div class="clone-error-panel" id="clone-error-panel">
+            <div class="clone-error-summary" id="clone-error-summary" role="alert" aria-atomic="true">
+              <div class="clone-error-header">
+                <span class="clone-error-code" id="clone-error-code">ERROR</span>
+              </div>
+              <div class="clone-error-message" id="clone-error-message"></div>
+              <div class="clone-error-hint" id="clone-error-hint"></div>
             </div>
-            <div class="clone-error-message" id="clone-error-message"></div>
-            <div class="clone-error-hint" id="clone-error-hint"></div>
+            <span class="clone-error-countdown" id="clone-rate-limit-countdown" aria-live="off"></span>
+            <span class="visually-hidden" id="clone-rate-limit-status" role="status" aria-live="polite" aria-atomic="true"></span>
             <div class="clone-token-row" id="clone-token-row">
               <label for="landing-token-input" class="visually-hidden">GitHub personal access token (memory only)</label>
               <input
@@ -1405,12 +1600,35 @@
       <button type="button" class="truncation-banner-dismiss" id="truncation-banner-dismiss" aria-label="Dismiss truncation warning">Dismiss</button>
     </div>
 
+    <!-- Click-to-Load Gate for ?ctl=1 Embeds -->
+    <div class="embed-ctl-overlay" id="embed-ctl-overlay" hidden role="region" aria-label="Click to load CodeLab sandbox">
+      <div class="embed-ctl-card">
+        <div class="embed-ctl-badge">CodeLab Sandbox</div>
+        <h2 class="embed-ctl-title" id="embed-ctl-title">Interactive Sandbox Ready</h2>
+        <p class="embed-ctl-desc" id="embed-ctl-desc">Click below to boot the browser IDE and hydrate this workspace.</p>
+        <div class="embed-ctl-actions">
+          <button type="button" class="embed-ctl-btn" id="embed-ctl-launch-btn">
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            <span>Run in CodeLab</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- Fullscreen CodeLab Workbench Mount -->
     <div id="codelab-mount"></div>
+
+    <!-- Compact Open in CodeLab Link for ?embed=1 -->
+    <a class="embed-open-link" id="embed-open-codelab-link" href="/" target="_blank" rel="noopener noreferrer" hidden aria-label="Open full workspace in CodeLab">
+      <span>Open in CodeLab</span>
+      <span aria-hidden="true">&nearr;</span>
+    </a>
   </main>
 
+  <script is:inline set:html={githubRoutingScript}></script>
   <script is:inline>
     (function () {
+      const githubRouting = window.__codelabGitHubRouting;
       const mountEl = document.getElementById('codelab-mount');
       const landingOverlay = document.getElementById('landing-overlay');
       const landingForm = document.getElementById('landing-form');
@@ -1422,6 +1640,7 @@
       const errorPanel = document.getElementById('clone-error-panel');
       const errorCodeEl = document.getElementById('clone-error-code');
       const errorCountdownEl = document.getElementById('clone-rate-limit-countdown');
+      const errorRateLimitStatusEl = document.getElementById('clone-rate-limit-status');
       const errorMessageEl = document.getElementById('clone-error-message');
       const errorHintEl = document.getElementById('clone-error-hint');
       const tokenRowEl = document.getElementById('clone-token-row');
@@ -1435,12 +1654,19 @@
       const openEmptyBtn = document.getElementById('open-empty-btn');
       const openLauncherBtn = document.getElementById('open-launcher-btn');
       const openWelcomeBtn = document.getElementById('open-welcome-btn');
-      const copyBadgeBtn = document.getElementById('copy-badge-btn');
-      const copyBadgeLabel = document.getElementById('copy-badge-label');
+      const cloudTopbar = document.getElementById('cloud-topbar');
+      const shareEmbedBtn = document.getElementById('share-embed-btn');
+      const embedOpenLink = document.getElementById('embed-open-codelab-link');
+      const embedCtlOverlay = document.getElementById('embed-ctl-overlay');
+      const embedCtlTitle = document.getElementById('embed-ctl-title');
+      const embedCtlDesc = document.getElementById('embed-ctl-desc');
+      const embedCtlLaunchBtn = document.getElementById('embed-ctl-launch-btn');
       const starterSearchInput = document.getElementById('landing-starter-search');
       const starterCategoriesEl = document.getElementById('landing-starter-categories');
       const starterGridEl = document.getElementById('landing-starter-grid');
       const topbarWorkspaceLabel = document.getElementById('cloud-topbar-workspace');
+      const topbarWorkspaceInput = document.getElementById('cloud-topbar-workspace-input');
+      const forkWorkspaceBtn = document.getElementById('fork-workspace-btn');
       const chipItems = document.querySelectorAll('.chip-item');
       const versionStatusLabel = document.getElementById('version-status-label');
       function syncVersionStatusLabel() {
@@ -1452,16 +1678,8 @@
 
       // Restore static 404.html GitHub Pages fallback path if present
       (function restoreStaticFallbackPath() {
-        try {
-          const savedPath = sessionStorage.getItem('codelab:gh-route-fallback');
-          if (savedPath) {
-            sessionStorage.removeItem('codelab:gh-route-fallback');
-            if (/^(?:\/cloud-ide)?\/(?:github|github\.com)(?:\/|$)/i.test(savedPath)) {
-              window.history.replaceState({}, '', savedPath);
-            }
-          }
-        } catch (err) {
-          void err;
+        if (githubRouting && typeof githubRouting.restoreFallbackPath === 'function') {
+          githubRouting.restoreFallbackPath(sessionStorage, window.history);
         }
       })();
 
@@ -1678,12 +1896,76 @@
       let rateLimitTimerId = null;
       let lastAttemptedRepo = '';
       let lastAttemptedIsolate = false;
+      let activeSharedSnapshotLabId = null;
+      let snapshotForkPromise = null;
+      let topbarRenameEditing = false;
 
       function updateTopbarWorkspaceLabel(label) {
         if (!topbarWorkspaceLabel) return;
         const text = String(label || 'cloud-ide').trim() || 'cloud-ide';
         topbarWorkspaceLabel.textContent = text;
-        topbarWorkspaceLabel.setAttribute('title', `Active workspace: ${text}`);
+        topbarWorkspaceLabel.setAttribute('title', `Active workspace: ${text} — Click to rename`);
+        topbarWorkspaceLabel.setAttribute('aria-label', `Rename workspace ${text}`);
+        if (topbarWorkspaceInput && !topbarRenameEditing) {
+          topbarWorkspaceInput.value = text;
+        }
+      }
+
+      function updateUrlToWorkspace(workspaceId) {
+        const cleanId = String(workspaceId || '').trim();
+        if (!cleanId || typeof window === 'undefined' || !window.history || typeof window.history.replaceState !== 'function') {
+          return;
+        }
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.delete('demo');
+          url.searchParams.delete('repo');
+          url.searchParams.delete('blank');
+          url.searchParams.delete('empty');
+          url.searchParams.delete('labId');
+          url.searchParams.set('workspace', cleanId);
+          if (/^#?(?:codelab|snapshot)=/.test(url.hash || '')) {
+            url.hash = '';
+          }
+          window.history.replaceState(null, '', url.toString());
+        } catch (err) {
+          void err;
+        }
+      }
+
+      function maybeAutoForkSharedSnapshot() {
+        if (!activeSharedSnapshotLabId || snapshotForkPromise || !ideInstance) return;
+        if (ideInstance.labId !== activeSharedSnapshotLabId) {
+          activeSharedSnapshotLabId = null;
+          return;
+        }
+        if (typeof ideInstance.forkWorkspace !== 'function') return;
+        const snapshotId = activeSharedSnapshotLabId;
+        activeSharedSnapshotLabId = null;
+        snapshotForkPromise = Promise.resolve(
+          ideInstance.forkWorkspace(snapshotId, {
+            title: 'Shared Snapshot (Copy)',
+            promoteInPlace: true
+          })
+        )
+          .then((res) => {
+            if (!res || !res.ok) {
+              // Restore guard target if fork failed so user can retry on next edit
+              if (ideInstance && ideInstance.labId === snapshotId) {
+                activeSharedSnapshotLabId = snapshotId;
+              }
+            }
+            return res;
+          })
+          .catch((err) => {
+            console.warn('[code-lab] Automatic shared snapshot fork failed:', err);
+            if (ideInstance && ideInstance.labId === snapshotId) {
+              activeSharedSnapshotLabId = snapshotId;
+            }
+          })
+          .finally(() => {
+            snapshotForkPromise = null;
+          });
       }
 
       function openLandingOverlay(fromTrigger = false) {
@@ -1698,196 +1980,145 @@
         launcherOpenedByButton = false;
       }
 
+      function getExternalGitHubRepoParser() {
+        return window.CodeLab && typeof window.CodeLab.parseGitHubRepoUrl === 'function'
+          ? window.CodeLab.parseGitHubRepoUrl
+          : null;
+      }
+
       function parseGitHubRepoSpecFallback(input) {
-        if (!input || typeof input !== 'string') return null;
-        if (window.CodeLab && typeof window.CodeLab.parseGitHubRepoUrl === 'function') {
-          return window.CodeLab.parseGitHubRepoUrl(input);
-        }
-        const cleaned = input.trim().replace(/^https?:\/\/(?:www\.)?github\.com\//i, '').replace(/^\/+|\/+$/g, '');
-        const segs = cleaned.split('/').filter(Boolean);
-        if (segs.length < 2) return null;
-        const owner = segs[0];
-        const repo = segs[1].replace(/\.git$/i, '');
-        if (!/^[A-Za-z0-9_.-]+$/.test(owner) || !repo || !/^[A-Za-z0-9_.-]+$/.test(repo)) return null;
-        let branch = null;
-        let commitSha = null;
-        let pullNumber = null;
-        let subpath = null;
-        if (segs.length > 2) {
-          const kind = segs[2];
-          if (kind === 'tree' || kind === 'blob') {
-            if (segs.length < 4 || !segs[3]) return null;
-            branch = segs[3];
-            subpath = segs.length > 4 ? segs.slice(4).join('/') : null;
-          } else if (kind === 'commit') {
-            if (segs.length !== 4 || !/^[0-9a-fA-F]{4,40}$/.test(segs[3])) return null;
-            commitSha = segs[3];
-          } else if (kind === 'pull') {
-            if (segs.length < 4 || !/^\d+$/.test(segs[3])) return null;
-            if (segs.length > 5 || (segs.length === 5 && !/^(?:files|commits|checks)$/.test(segs[4]))) return null;
-            pullNumber = Number(segs[3]);
-          } else {
-            return null;
-          }
-        }
-        return { owner, repo, branch, commitSha, pullNumber, subpath, fullName: `${owner}/${repo}` };
+        return githubRouting.parseGitHubRepoSpec(input, getExternalGitHubRepoParser());
       }
 
       function buildGitHubCanonicalTail(parsed, rawTail) {
-        if (!parsed || !parsed.owner || !parsed.repo) return '';
-        const base = `${parsed.owner}/${parsed.repo}`;
-        if (rawTail) {
-          const parts = rawTail.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
-          if (parts.length > 2 && /^(?:tree|blob|commit|pull)$/i.test(parts[2])) {
-            return `${base}/${parts.slice(2).join('/')}`;
-          }
-        }
-        if (parsed.commitSha) return `${base}/commit/${parsed.commitSha}`;
-        if (parsed.pullNumber) return `${base}/pull/${parsed.pullNumber}`;
-        if (parsed.branch && parsed.subpath) return `${base}/tree/${parsed.branch}/${parsed.subpath}`;
-        if (parsed.branch) return `${base}/tree/${parsed.branch}`;
-        return base;
+        return githubRouting.buildGitHubCanonicalTail(parsed, rawTail);
       }
 
       function parseGitHubRoutePath(pathname) {
-        const rawPath = String(pathname || '/');
-        const match = rawPath.match(/^(\/cloud-ide)?\/(github|github\.com)(?:\/(.*))?$/i);
-        if (!match) {
-          return { isGitHubRoute: false, valid: false, basePrefix: '' };
-        }
-        const basePrefix = match[1] || '';
-        const rawTail = (match[3] || '').replace(/^\/+|\/+$/g, '');
-        if (!rawTail) {
-          return { isGitHubRoute: true, valid: false, rawTail: '', basePrefix };
-        }
-        const candidateUrl = `https://github.com/${rawTail}`;
-        const parsed = parseGitHubRepoSpecFallback(candidateUrl);
-        if (!parsed) {
-          return { isGitHubRoute: true, valid: false, rawTail, basePrefix };
-        }
-        const canonicalTail = buildGitHubCanonicalTail(parsed, rawTail);
-        const hasExtraSegments = canonicalTail !== `${parsed.owner}/${parsed.repo}`;
+        return githubRouting.parseGitHubRoutePath(pathname, getExternalGitHubRepoParser());
+      }
+
+      let activeShareRepo = '';
+
+      function parseEmbedBoolParam(raw) {
+        if (raw === null || raw === undefined) return undefined;
+        const norm = String(raw).trim().toLowerCase();
+        if (norm === '1' || norm === 'true') return true;
+        if (norm === '0' || norm === 'false') return false;
+        return undefined;
+      }
+
+      function sanitizeEmbedFileParam(raw) {
+        if (typeof raw !== 'string') return null;
+        const trimmed = raw.trim().replace(/^(\.\/|\/)+/, '');
+        if (!trimmed || trimmed.length > 512) return null;
+        if (/[\x00-\x1f\x7f<>"'\\]/.test(trimmed)) return null;
+        const parts = trimmed.split('/');
+        if (parts.some((p) => p === '..' || p === '.')) return null;
+        return trimmed;
+      }
+
+      function parseCloudEmbedParams(searchStr) {
+        const params = new URLSearchParams(searchStr || '');
+        const viewRaw = (params.get('view') || '').trim().toLowerCase();
+        const themeRaw = (params.get('theme') || '').trim().toLowerCase();
         return {
-          isGitHubRoute: true,
-          valid: true,
-          parsed,
-          rawTail,
-          basePrefix,
-          canonicalPath: `${basePrefix}/github/${canonicalTail}`,
-          targetRepo: hasExtraSegments ? `https://github.com/${canonicalTail}` : `${parsed.owner}/${parsed.repo}`
+          embed: parseEmbedBoolParam(params.get('embed')) === true,
+          file: sanitizeEmbedFileParam(params.get('file')),
+          view: viewRaw === 'editor' || viewRaw === 'preview' || viewRaw === 'both' ? viewRaw : null,
+          theme:
+            themeRaw === 'dark' ||
+            themeRaw === 'light' ||
+            themeRaw === 'high-contrast' ||
+            themeRaw === 'auto'
+              ? themeRaw
+              : null,
+          hideExplorer: parseEmbedBoolParam(params.get('hideExplorer')),
+          hideTerminal: parseEmbedBoolParam(params.get('hideTerminal')),
+          ctl: parseEmbedBoolParam(params.get('ctl')) === true
         };
       }
 
-      let copyBadgeResetTimer = null;
+      const embedConfig = parseCloudEmbedParams(window.location.search);
+
+      function buildOpenInCodeLabUrl() {
+        try {
+          const u = new URL(window.location.href);
+          u.searchParams.delete('embed');
+          u.searchParams.delete('ctl');
+          for (const k of ['token', 'access_token', 'github_token', 'gh_token', 'auth', 'secret']) {
+            u.searchParams.delete(k);
+          }
+          return u.toString();
+        } catch (_err) {
+          void _err;
+          return '/';
+        }
+      }
+
+      function syncEmbedChrome() {
+        if (embedConfig.embed) {
+          document.documentElement.classList.add('is-embed');
+          document.documentElement.setAttribute('data-embed', '1');
+          if (cloudTopbar) cloudTopbar.hidden = true;
+          if (embedOpenLink) {
+            embedOpenLink.href = buildOpenInCodeLabUrl();
+            embedOpenLink.hidden = false;
+          }
+        } else {
+          document.documentElement.classList.remove('is-embed');
+          document.documentElement.removeAttribute('data-embed');
+          if (cloudTopbar) cloudTopbar.hidden = false;
+          if (embedOpenLink) embedOpenLink.hidden = true;
+        }
+      }
+
+      syncEmbedChrome();
 
       function updateCopyBadgeButton(repoSpec) {
-        if (!copyBadgeBtn) return;
         const parsed = repoSpec ? parseGitHubRepoSpecFallback(String(repoSpec)) : null;
         if (!parsed || !parsed.owner || !parsed.repo) {
-          copyBadgeBtn.hidden = true;
-          delete copyBadgeBtn.dataset.badgeMarkdown;
-          delete copyBadgeBtn.dataset.badgeUrl;
+          activeShareRepo = '';
           return;
         }
         const rawTail = String(repoSpec).replace(/^https?:\/\/(?:www\.)?github\.com\//i, '').replace(/^\/+|\/+$/g, '');
-        const canonicalTail = buildGitHubCanonicalTail(parsed, rawTail);
-        const origin = window.location.origin && window.location.origin !== 'null'
-          ? window.location.origin
-          : 'https://code-lab.vedgupta.in';
-        const badgeUrl = `${origin}/github/${canonicalTail}`;
-        const badgeMarkdown = `[![Open in CodeLab](https://img.shields.io/badge/Open%20in-CodeLab-2f6feb?logo=github)](${badgeUrl})`;
-        copyBadgeBtn.hidden = false;
-        copyBadgeBtn.dataset.badgeUrl = badgeUrl;
-        copyBadgeBtn.dataset.badgeMarkdown = badgeMarkdown;
-        copyBadgeBtn.setAttribute('title', `Copy Open in CodeLab Markdown badge for ${parsed.owner}/${parsed.repo}`);
+        activeShareRepo = buildGitHubCanonicalTail(parsed, rawTail);
       }
 
-      if (copyBadgeBtn) {
-        copyBadgeBtn.addEventListener('click', () => {
-          const snippet = copyBadgeBtn.dataset.badgeMarkdown || '';
-          if (!snippet) return;
-          const finishCopy = () => {
-            if (copyBadgeLabel) copyBadgeLabel.textContent = 'Copied!';
-            if (copyBadgeResetTimer) clearTimeout(copyBadgeResetTimer);
-            copyBadgeResetTimer = setTimeout(() => {
-              if (copyBadgeLabel) copyBadgeLabel.textContent = 'Copy Badge';
-            }, 1800);
-          };
-          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-            navigator.clipboard.writeText(snippet).then(finishCopy).catch(() => {
-              try {
-                const ta = document.createElement('textarea');
-                ta.value = snippet;
-                ta.setAttribute('readonly', '');
-                ta.style.position = 'fixed';
-                ta.style.opacity = '0';
-                document.body.appendChild(ta);
-                ta.select();
-                document.execCommand('copy');
-                document.body.removeChild(ta);
-                finishCopy();
-              } catch (err) {
-                void err;
-              }
-            });
-          } else {
-            try {
-              const ta = document.createElement('textarea');
-              ta.value = snippet;
-              ta.setAttribute('readonly', '');
-              ta.style.position = 'fixed';
-              ta.style.opacity = '0';
-              document.body.appendChild(ta);
-              ta.select();
-              document.execCommand('copy');
-              document.body.removeChild(ta);
-              finishCopy();
-            } catch (err) {
-              void err;
+      if (shareEmbedBtn) {
+        shareEmbedBtn.addEventListener('click', () => {
+          const openModal = () => {
+            const ide = ideInstance || ensureIde();
+            if (!ide) return;
+            const opts = {
+              canonicalUrl: buildOpenInCodeLabUrl(),
+              repo: activeShareRepo || (ide && ide.repo) || ''
+            };
+            if (typeof ide.openShareDialog === 'function') {
+              ide.openShareDialog(opts);
+            } else if (typeof ide.shareSnapshot === 'function') {
+              ide.shareSnapshot();
             }
+          };
+          if (window.CodeLab) {
+            openModal();
+          } else {
+            runWhenCodeLabReady(openModal);
           }
         });
       }
 
       function replaceUrlParams(nextParams) {
         try {
-          const url = new URL(window.location.href);
-          url.searchParams.delete('demo');
-          url.searchParams.delete('repo');
-          url.searchParams.delete('blank');
-          url.searchParams.delete('empty');
-          url.searchParams.delete('workspace');
-          url.searchParams.delete('labId');
-          if (/^#?(?:codelab|snapshot)=/.test(url.hash || '')) {
-            url.hash = '';
+          const nextHref = githubRouting.computeReplacedUrl(
+            window.location.href,
+            nextParams,
+            getExternalGitHubRepoParser()
+          );
+          window.history.replaceState({}, '', nextHref);
+          if (embedConfig.embed && embedOpenLink) {
+            embedOpenLink.href = buildOpenInCodeLabUrl();
           }
-          const curPath = url.pathname || '/';
-          const isRootHost = curPath === '/' || curPath === '/index.html' || /^\/(?:github|github\.com)(?:\/|$)/i.test(curPath);
-          const isCloudIdeGhPath = /^\/cloud-ide\/(?:github|github\.com)(?:\/|$)/i.test(curPath);
-          const repoValue = nextParams && typeof nextParams === 'object' ? nextParams.repo : null;
-          let normalizedToGitHubPath = false;
-
-          if (repoValue && (isRootHost || isCloudIdeGhPath)) {
-            const parsed = parseGitHubRepoSpecFallback(String(repoValue));
-            if (parsed && parsed.owner && parsed.repo) {
-              const rawTail = String(repoValue).replace(/^https?:\/\/(?:www\.)?github\.com\//i, '').replace(/^\/+|\/+$/g, '');
-              const canonicalTail = buildGitHubCanonicalTail(parsed, rawTail);
-              const prefix = isCloudIdeGhPath ? '/cloud-ide' : '';
-              url.pathname = `${prefix}/github/${canonicalTail}`;
-              normalizedToGitHubPath = true;
-            }
-          } else if (!repoValue && (/^\/(?:github|github\.com)(?:\/|$)/i.test(curPath) || isCloudIdeGhPath)) {
-            url.pathname = isCloudIdeGhPath ? '/cloud-ide' : '/';
-          }
-          if (nextParams && typeof nextParams === 'object') {
-            for (const [k, v] of Object.entries(nextParams)) {
-              if (k === 'repo' && normalizedToGitHubPath) continue;
-              if (v !== null && v !== undefined && v !== '') {
-                url.searchParams.set(k, String(v));
-              }
-            }
-          }
-          window.history.replaceState({}, '', url.toString());
         } catch (err) {
           void err;
         }
@@ -1910,10 +2141,22 @@
         return `Resets in ${secs}s`;
       }
 
+      function clearRepoInputErrorState() {
+        if (!repoInput) return;
+        repoInput.removeAttribute('aria-invalid');
+        repoInput.removeAttribute('aria-describedby');
+      }
+
+      if (repoInput) {
+        repoInput.addEventListener('input', clearRepoInputErrorState);
+      }
+
       function hideCloneError() {
         clearRateLimitTimer();
+        clearRepoInputErrorState();
         if (errorPanel) errorPanel.classList.remove('active');
         if (errorCountdownEl) errorCountdownEl.textContent = '';
+        if (errorRateLimitStatusEl) errorRateLimitStatusEl.textContent = '';
         if (tokenRowEl) tokenRowEl.classList.remove('active');
         if (tokenNoteEl) tokenNoteEl.classList.remove('active');
       }
@@ -1936,20 +2179,32 @@
         if (errorCodeEl) errorCodeEl.textContent = code;
         if (errorMessageEl) errorMessageEl.textContent = message;
         if (errorHintEl) errorHintEl.textContent = hint;
+        if (errorRateLimitStatusEl) errorRateLimitStatusEl.textContent = '';
+
+        if (repoInput) {
+          repoInput.setAttribute('aria-invalid', 'true');
+          repoInput.setAttribute('aria-describedby', 'clone-error-message clone-error-hint');
+        }
 
         if (errorCountdownEl) {
           if (code === 'RATE_LIMITED' && err && typeof err.resetAt === 'number' && err.resetAt > 0) {
             const updateCountdown = () => {
               const remaining = err.resetAt - Date.now();
               if (remaining <= 0) {
-                errorCountdownEl.textContent = 'Quota reset — ready to retry';
+                const resetMessage = 'Quota reset — ready to retry';
+                errorCountdownEl.textContent = resetMessage;
+                if (errorRateLimitStatusEl) {
+                  errorRateLimitStatusEl.textContent = resetMessage;
+                }
                 clearRateLimitTimer();
-              } else {
-                errorCountdownEl.textContent = formatCountdown(remaining);
+                return false;
               }
+              errorCountdownEl.textContent = formatCountdown(remaining);
+              return true;
             };
-            updateCountdown();
-            rateLimitTimerId = setInterval(updateCountdown, 1000);
+            if (updateCountdown()) {
+              rateLimitTimerId = setInterval(updateCountdown, 1000);
+            }
           } else {
             errorCountdownEl.textContent = '';
           }
@@ -2160,11 +2415,65 @@
         }
       }
 
+      function syncIdeTitleAndBanner(ide, nextTitle) {
+        if (!ide) return;
+        const cleanTitle = typeof nextTitle === 'string' ? nextTitle.trim() : '';
+        if (cleanTitle) {
+          ide.title = cleanTitle;
+          if (typeof ide._updateTopbarBrandTitle === 'function') {
+            ide._updateTopbarBrandTitle();
+          }
+          const readyPrefix = '[CodeLab] Virtual Node.js v22 Runtime ready (';
+          const nextBanner = `${readyPrefix}${cleanTitle}).`;
+          let bannerUpdated = false;
+          if (Array.isArray(ide.terminalLogs)) {
+            for (const entry of ide.terminalLogs) {
+              if (
+                entry &&
+                entry.type === 'system' &&
+                typeof entry.text === 'string' &&
+                entry.text.startsWith(readyPrefix)
+              ) {
+                if (entry.text !== nextBanner) {
+                  entry.text = nextBanner;
+                  bannerUpdated = true;
+                }
+                break;
+              }
+            }
+          }
+          if (bannerUpdated) {
+            const termLogEl =
+              ide.container && typeof ide.container.querySelector === 'function'
+                ? ide.container.querySelector('#cl-terminal-log')
+                : null;
+            if (termLogEl) {
+              const firstSysLine = termLogEl.querySelector('.codelab-log-line.system');
+              if (firstSysLine && typeof firstSysLine.textContent === 'string' && firstSysLine.textContent.startsWith(readyPrefix)) {
+                firstSysLine.textContent = nextBanner;
+              }
+            }
+            if (ide._xtermEngine && typeof ide._xtermEngine.syncDomMirrorWithLogs === 'function') {
+              ide._xtermEngine.syncDomMirrorWithLogs(ide.terminalLogs);
+            }
+          }
+        }
+        updateTopbarWorkspaceLabel(cleanTitle || ide.title || ide.labId);
+      }
+
       function ensureIde(options = {}) {
+        const requestedLabId = options.labId || (ideInstance && ideInstance.labId) || 'cloud-ide';
+        const demoDesc = getDemoDescriptorByLabId(requestedLabId);
+        const explicitTitle =
+          (typeof options.title === 'string' && options.title.trim()) ||
+          (demoDesc && demoDesc.title) ||
+          '';
         if (ideInstance && (!options.labId || ideInstance.labId === options.labId)) {
+          syncIdeTitleAndBanner(ideInstance, explicitTitle);
           return ideInstance;
         }
         const targetLabId = options.labId || 'cloud-ide';
+        const resolvedTitle = explicitTitle || 'code-lab';
         if (ideInstance && ideInstance.labId !== targetLabId) {
           if (typeof ideInstance.saveWorkspace === 'function') {
             try {
@@ -2205,13 +2514,19 @@
               targetLabId.startsWith('snapshot-')
           );
           ideInstance = window.CodeLab.mount(mountEl, {
+            ...options,
             labId: targetLabId,
-            title: options.title || 'code-lab',
+            title: resolvedTitle,
             fullbleed: true,
             // Omit `previewDock` so desktop viewports (>= 1024px) inherit the
             // responsive right-split default while honoring saved preferences
             // and explicit `options.previewDock` overrides.
-            theme: document.documentElement.getAttribute('data-theme') || 'dark',
+            theme: embedConfig.theme || document.documentElement.getAttribute('data-theme') || 'dark',
+            embed: embedConfig.embed || undefined,
+            view: embedConfig.view || undefined,
+            hideExplorer: typeof embedConfig.hideExplorer === 'boolean' ? embedConfig.hideExplorer : undefined,
+            hideTerminal: typeof embedConfig.hideTerminal === 'boolean' ? embedConfig.hideTerminal : undefined,
+            file: embedConfig.file || undefined,
             extensions: options.extensions || defaultExtensions,
             welcomeTemplates: options.welcomeTemplates !== undefined ? options.welcomeTemplates : undefined,
             onSelectWelcomeTemplate: options.onSelectWelcomeTemplate || ((demoId) => {
@@ -2221,8 +2536,7 @@
               'README.md': '# Welcome to code-lab v0.11.0\n\n- **Settings UI & Workspace JSON**: Press `Cmd+,` / `Ctrl+,` (or click **Settings** in the top bar) to configure editor, terminal, and SQL dialect preferences, backed by `.codelab/settings.json`.\n- **SQL Studio & Guided Labs**: Open the **SQL Studio** demo from the home screen or run `sqlite3` directly in the POSIX terminal.\n- **Multi-Runtime Terminal**: Click `+` in the terminal drawer header for multiple sessions, or run `git clone <owner/repo>`, `node`, `bun`, `python3`, or `clang++`.\n',
               '.codelab/settings.json': '{\n  "sql.defaultDialect": "sqlite"\n}\n'
             }),
-            entry: isBlank ? null : (options.entry || 'demo.js'),
-            ...options
+            entry: isBlank ? null : (options.entry || 'demo.js')
           });
           if (ideInstance && typeof ideInstance.on === 'function') {
             ideInstance.on('theme-change', (detail) => {
@@ -2232,25 +2546,77 @@
 
             ideInstance.on('workspace:switched', (detail) => {
               const switchedId = (detail && detail.labId) || (ideInstance && ideInstance.labId) || targetLabId;
+              if (activeSharedSnapshotLabId && switchedId !== activeSharedSnapshotLabId) {
+                activeSharedSnapshotLabId = null;
+              }
               const demoDesc = getDemoDescriptorByLabId(switchedId);
               const switchedRepo = (detail && detail.repo) || (ideInstance && ideInstance.repo) || null;
               const switchedKind = (detail && detail.kind) || (demoDesc ? demoDesc.kind : (switchedRepo ? 'repo' : ((switchedId.startsWith('workspace-') || switchedId.startsWith('blank-')) ? 'blank' : 'lab')));
               const switchedTitle = (detail && detail.title) || (demoDesc && demoDesc.title) || switchedRepo || (ideInstance && ideInstance.title) || switchedId;
               updateTopbarWorkspaceLabel(switchedTitle);
               if (demoDesc) {
-                saveSessionMeta({ mode: 'demo', demo: demoDesc.demo, kind: demoDesc.kind, labId: switchedId });
+                saveSessionMeta({ mode: 'demo', demo: demoDesc.demo, kind: demoDesc.kind, labId: switchedId, title: switchedTitle });
                 updateCopyBadgeButton(null);
               } else if (switchedKind === 'repo' || switchedRepo) {
-                saveSessionMeta({ mode: 'repo', kind: 'repo', repo: switchedRepo, labId: switchedId });
+                saveSessionMeta({ mode: 'repo', kind: 'repo', repo: switchedRepo, labId: switchedId, title: switchedTitle });
                 updateCopyBadgeButton(switchedRepo);
               } else if (switchedKind === 'blank') {
-                saveSessionMeta({ mode: 'blank', kind: 'blank', labId: switchedId });
+                saveSessionMeta({ mode: 'blank', kind: 'blank', labId: switchedId, title: switchedTitle });
                 updateCopyBadgeButton(null);
               } else {
-                saveSessionMeta({ mode: 'workspace', kind: switchedKind, repo: switchedRepo, labId: switchedId });
+                saveSessionMeta({ mode: 'workspace', kind: switchedKind, repo: switchedRepo, labId: switchedId, title: switchedTitle });
                 updateCopyBadgeButton(switchedRepo);
               }
             });
+
+            ideInstance.on('workspace:forked', (detail) => {
+              if (!detail || !detail.labId) return;
+              const forkedId = String(detail.labId);
+              const forkedTitle = String(detail.title || forkedId);
+              const forkedRepo = detail.repo || null;
+              const forkedKind = detail.kind || (forkedRepo ? 'repo' : 'custom');
+              if (detail.switched !== false) {
+                activeSharedSnapshotLabId = null;
+                updateTopbarWorkspaceLabel(forkedTitle);
+                updateUrlToWorkspace(forkedId);
+                saveSessionMeta({
+                  mode: forkedKind === 'repo' || forkedRepo ? 'repo' : forkedKind === 'blank' ? 'blank' : 'workspace',
+                  kind: forkedKind,
+                  ...(forkedRepo ? { repo: forkedRepo } : {}),
+                  labId: forkedId,
+                  title: forkedTitle
+                });
+                updateCopyBadgeButton(forkedRepo);
+              }
+            });
+
+            ideInstance.on('workspace:renamed', (detail) => {
+              if (!detail || !detail.labId || !detail.title) return;
+              const isActive = Boolean(detail.isActive) || (ideInstance && ideInstance.labId === detail.labId);
+              if (!isActive) return;
+              const nextTitle = String(detail.title);
+              updateTopbarWorkspaceLabel(nextTitle);
+              const curSession = loadSessionMeta();
+              if (curSession && curSession.labId === detail.labId) {
+                saveSessionMeta({ ...curSession, title: nextTitle });
+              } else {
+                saveSessionMeta({
+                  mode: ideInstance && ideInstance.repo ? 'repo' : 'workspace',
+                  kind: ideInstance && ideInstance.repo ? 'repo' : 'custom',
+                  ...(ideInstance && ideInstance.repo ? { repo: ideInstance.repo } : {}),
+                  labId: detail.labId,
+                  title: nextTitle
+                });
+              }
+            });
+
+            const onSnapshotUserEdit = () => {
+              maybeAutoForkSharedSnapshot();
+            };
+            ideInstance.on('codelab:change', onSnapshotUserEdit);
+            ideInstance.on('codelab:file-create', onSnapshotUserEdit);
+            ideInstance.on('codelab:file-delete', onSnapshotUserEdit);
+            ideInstance.on('codelab:file-rename', onSnapshotUserEdit);
 
             ideInstance.on('repo:cloned', (detail) => {
               const owner = detail && detail.owner ? String(detail.owner).trim() : '';
@@ -2274,7 +2640,7 @@
             });
           }
         }
-        updateTopbarWorkspaceLabel(options.title || (ideInstance && ideInstance.title) || targetLabId);
+        updateTopbarWorkspaceLabel(explicitTitle || (ideInstance && ideInstance.title) || targetLabId);
         // Exposed for the demo console and for end-to-end tests that need the
         // live instance.
         window.__codelabIde = ideInstance;
@@ -2318,6 +2684,7 @@
             setTimeout(() => {
               const ed = ide._editor || ide.editor;
               if (ed && typeof ed.layout === 'function') ed.layout();
+              if (typeof ide._applyEmbedState === 'function') ide._applyEmbedState();
             }, 60);
           }
           return;
@@ -2451,6 +2818,7 @@
             if (ide) {
               const ed = ide._editor || ide.editor;
               if (ed && typeof ed.layout === 'function') ed.layout();
+              if (typeof ide._applyEmbedState === 'function') ide._applyEmbedState();
             }
           }, 350);
 
@@ -2518,7 +2886,11 @@
         setTimeout(() => {
           const ed = ide && (ide._editor || ide.editor);
           if (ed && typeof ed.layout === 'function') ed.layout();
-          if (tpl.entry && ide && typeof ide.openFile === 'function') ide.openFile(tpl.entry);
+          const targetFile = embedConfig.file && ide && ide.files && Object.hasOwn(ide.files, embedConfig.file)
+            ? embedConfig.file
+            : tpl.entry;
+          if (targetFile && ide && typeof ide.openFile === 'function') ide.openFile(targetFile);
+          if (ide && typeof ide._applyEmbedState === 'function') ide._applyEmbedState();
         }, 120);
       }
 
@@ -2555,10 +2927,12 @@
         }
         const isShortener = kind === 'sd-shortener';
         const labId = isShortener ? 'sd-shortener-demo' : 'sd-cluster-demo';
-        const demoFiles = isShortener ? SD_SHORTENER_DEMO_FILES : SD_CLUSTER_DEMO_FILES;
-        const entryFile = isShortener ? 'server.js' : 'cluster.js';
+        const desc = getDemoDescriptorByLabId(labId);
+        const demoFiles = (desc && desc.files) || (isShortener ? SD_SHORTENER_DEMO_FILES : SD_CLUSTER_DEMO_FILES);
+        const entryFile = (desc && desc.entry) || (isShortener ? 'server.js' : 'cluster.js');
+        const title = (desc && desc.title) || labId;
         const hadSaved = hasSavedFilesForLab(labId);
-        const ide = ensureIde({ labId, files: demoFiles, entry: entryFile });
+        const ide = ensureIde({ labId, title, files: demoFiles, entry: entryFile });
         hideLandingOverlay({ restoreFocus: false });
         if (opts.forceReset && ide && typeof ide.setFiles === 'function') {
           ide.setFiles(demoFiles);
@@ -2570,7 +2944,11 @@
         setTimeout(() => {
           const ed = ide && (ide._editor || ide.editor);
           if (ed && typeof ed.layout === 'function') ed.layout();
-          if (ide && typeof ide.openFile === 'function') ide.openFile(entryFile);
+          const targetFile = embedConfig.file && ide && ide.files && Object.hasOwn(ide.files, embedConfig.file)
+            ? embedConfig.file
+            : entryFile;
+          if (ide && typeof ide.openFile === 'function') ide.openFile(targetFile);
+          if (ide && typeof ide._applyEmbedState === 'function') ide._applyEmbedState();
           if (ide && typeof ide.runProject === 'function') ide.runProject();
         }, 150);
       }
@@ -2590,9 +2968,13 @@
         if (!window.CodeLab) {
           return runWhenCodeLabReady(() => openFrameworkDemo(opts));
         }
-        const labId = 'react-demo';
+        const desc = getDemoDescriptorByLabId('react-demo');
+        const labId = (desc && desc.labId) || 'react-demo';
+        const demoFiles = (desc && desc.files) || REACT_DEMO_FILES;
+        const entryFile = (desc && desc.entry) || 'main.tsx';
+        const title = (desc && desc.title) || 'React + TypeScript Demo';
         const hadSaved = hasSavedFilesForLab(labId);
-        const ide = ensureIde({ labId, files: REACT_DEMO_FILES, entry: 'main.tsx' });
+        const ide = ensureIde({ labId, title, files: demoFiles, entry: entryFile });
         hideLandingOverlay({ restoreFocus: false });
         if (opts.forceReset && ide && typeof ide.setFiles === 'function') {
           ide.setFiles(REACT_DEMO_FILES);
@@ -2605,7 +2987,10 @@
         setTimeout(() => {
           const ed = ide && (ide._editor || ide.editor);
           if (ed && typeof ed.layout === 'function') ed.layout();
-          if (ide && typeof ide.previewApp === 'function') ide.previewApp();
+          if (embedConfig.view !== 'editor' && ide && typeof ide.previewApp === 'function') {
+            ide.previewApp();
+          }
+          if (ide && typeof ide._applyEmbedState === 'function') ide._applyEmbedState();
         }, 150);
       }
 
@@ -2625,10 +3010,13 @@
         }
         const isCpp = kind === 'cpp';
         const labId = isCpp ? 'cpp-wasi-demo' : 'python-pyodide-demo';
-        const demoFiles = isCpp ? CPP_DEMO_FILES : PYTHON_DEMO_FILES;
-        const entryFile = isCpp ? 'main.cpp' : 'main.py';
+        const desc = getDemoDescriptorByLabId(labId);
+        const demoFiles = (desc && desc.files) || (isCpp ? CPP_DEMO_FILES : PYTHON_DEMO_FILES);
+        const entryFile = (desc && desc.entry) || (isCpp ? 'main.cpp' : 'main.py');
+        const title = (desc && desc.title) || labId;
+        const language = (desc && desc.language) || (isCpp ? 'cpp' : 'py');
         const hadSaved = hasSavedFilesForLab(labId);
-        const ide = ensureIde({ labId, files: demoFiles, entry: entryFile, language: isCpp ? 'cpp' : 'py' });
+        const ide = ensureIde({ labId, title, files: demoFiles, entry: entryFile, language });
         hideLandingOverlay({ restoreFocus: false });
         if (opts.forceReset && ide && typeof ide.setFiles === 'function') {
           ide.setFiles(demoFiles);
@@ -2640,7 +3028,11 @@
         setTimeout(() => {
           const ed = ide && (ide._editor || ide.editor);
           if (ed && typeof ed.layout === 'function') ed.layout();
-          if (ide && typeof ide.openFile === 'function') ide.openFile(entryFile);
+          const targetFile = embedConfig.file && ide && ide.files && Object.hasOwn(ide.files, embedConfig.file)
+            ? embedConfig.file
+            : entryFile;
+          if (ide && typeof ide.openFile === 'function') ide.openFile(targetFile);
+          if (ide && typeof ide._applyEmbedState === 'function') ide._applyEmbedState();
           if (ide && typeof ide.runProject === 'function') ide.runProject();
         }, 150);
       }
@@ -2801,30 +3193,99 @@
         saveSessionMeta({ mode: 'demo', demo: 'sql', kind: 'sql', labId });
         updateCopyBadgeButton(null);
         setTimeout(() => {
-          if (ide && typeof ide.openFile === 'function') ide.openFile('query.sql');
+          const targetFile = embedConfig.file && ide && ide.files && Object.hasOwn(ide.files, embedConfig.file)
+            ? embedConfig.file
+            : 'query.sql';
+          if (ide && typeof ide.openFile === 'function') ide.openFile(targetFile);
+          if (ide && typeof ide._applyEmbedState === 'function') ide._applyEmbedState();
         }, 120);
+      }
+
+      function focusActiveWorkspaceTarget(ide = ideInstance) {
+        const container =
+          (ide && ide.container instanceof HTMLElement ? ide.container : null) ||
+          (mountEl && mountEl.querySelector('.codelab-workbench'));
+        if (ide && ide.editor && typeof ide.editor.focus === 'function') {
+          const monacoHost = container ? container.querySelector('#cl-monaco-host') : null;
+          if (monacoHost && (!monacoHost.style || monacoHost.style.display !== 'none')) {
+            try {
+              ide.editor.focus();
+              if (
+                document.activeElement &&
+                document.activeElement !== document.body &&
+                document.activeElement !== document.documentElement
+              ) {
+                return true;
+              }
+            } catch (_err) {
+              void _err;
+            }
+          }
+        }
+        const candidates = [];
+        if (container) {
+          candidates.push(
+            container.querySelector('.codelab-empty-shortcut'),
+            container.querySelector('#cl-app-menu-btn'),
+            container.querySelector('button:not([disabled]), [tabindex]:not([tabindex="-1"])')
+          );
+        }
+        candidates.push(document.getElementById('main-content'), openLauncherBtn);
+        for (const el of candidates) {
+          if (el && typeof el.focus === 'function' && el.isConnected !== false) {
+            try {
+              el.focus({ preventScroll: true });
+            } catch (_err) {
+              try {
+                el.focus();
+              } catch (_err2) {
+                void _err2;
+              }
+            }
+            if (
+              document.activeElement &&
+              document.activeElement !== document.body &&
+              document.activeElement !== document.documentElement
+            ) {
+              return true;
+            }
+          }
+        }
+        return false;
       }
 
       function openBlankWorkspace(opts = {}) {
         if (!window.CodeLab) {
           return runWhenCodeLabReady(() => openBlankWorkspace(opts));
         }
+        const wasOverlayOpen = Boolean(
+          !landingOverlay.classList.contains('hidden') &&
+            (landingOverlay.open ||
+              landingOverlay.hasAttribute('open') ||
+              (landingDialogController && landingDialogController.isOpen))
+        );
         if (ideInstance && typeof ideInstance.openBlankWorkspace === 'function') {
-          hideLandingOverlay({ restoreFocus: false });
+          hideLandingOverlay({ restoreFocus: false, ide: ideInstance });
           ideInstance.openBlankWorkspace({ ui: true, force: Boolean(opts && opts.force) }).then((newId) => {
             if (newId) {
               replaceUrlParams({ workspace: newId });
               saveSessionMeta({ mode: 'blank', kind: 'blank', labId: newId });
               updateTopbarWorkspaceLabel('Blank Workspace');
             }
+            if (wasOverlayOpen) {
+              focusActiveWorkspaceTarget(ideInstance);
+            }
           });
           return;
         }
         const labId = 'workspace-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
         const ide = ensureIde({ labId, blank: true, title: 'Blank Workspace', files: {} });
-        hideLandingOverlay({ restoreFocus: false });
+        hideLandingOverlay({ restoreFocus: false, ide });
         replaceUrlParams({ workspace: labId });
         saveSessionMeta({ mode: 'blank', kind: 'blank', labId });
+        if (wasOverlayOpen) {
+          focusActiveWorkspaceTarget(ide);
+        }
         if (ide) {
           setTimeout(() => {
             const ed = ide._editor || ide.editor;
@@ -2923,6 +3384,12 @@
       }
 
       function hideLandingOverlay(opts = {}) {
+        const wasOpen = Boolean(
+          !landingOverlay.classList.contains('hidden') &&
+            (landingOverlay.open ||
+              landingOverlay.hasAttribute('open') ||
+              (landingDialogController && landingDialogController.isOpen))
+        );
         landingOverlay.classList.add('hidden');
         if (landingDialogController) {
           landingDialogController.close({ restoreFocus: opts.restoreFocus !== false });
@@ -2930,6 +3397,16 @@
           landingOverlay.close();
         } else {
           landingOverlay.removeAttribute('open');
+        }
+        const active = document.activeElement;
+        if (
+          wasOpen &&
+          (!active ||
+            active === document.body ||
+            active === document.documentElement ||
+            landingOverlay.contains(active))
+        ) {
+          focusActiveWorkspaceTarget(opts && opts.ide ? opts.ide : ideInstance);
         }
       }
 
@@ -2951,6 +3428,101 @@
             closeLandingOverlay(false);
             if (ide && typeof ide.openWelcomeTab === 'function') {
               ide.openWelcomeTab();
+            }
+          });
+        });
+      }
+
+      if (topbarWorkspaceLabel && topbarWorkspaceInput) {
+        let renameOriginalTitle = '';
+        let renameCommitted = false;
+
+        const exitInlineRename = (restoreFocus) => {
+          topbarRenameEditing = false;
+          topbarWorkspaceInput.hidden = true;
+          topbarWorkspaceLabel.hidden = false;
+          if (restoreFocus && typeof topbarWorkspaceLabel.focus === 'function') {
+            topbarWorkspaceLabel.focus();
+          }
+        };
+
+        const commitInlineRename = async (restoreFocus) => {
+          if (!topbarRenameEditing || renameCommitted) return;
+          renameCommitted = true;
+          const rawVal = String(topbarWorkspaceInput.value || '');
+          const trimmed = rawVal.trim().slice(0, 80).trim();
+          exitInlineRename(restoreFocus);
+          if (!trimmed || trimmed === renameOriginalTitle) {
+            updateTopbarWorkspaceLabel(renameOriginalTitle);
+            return;
+          }
+          if (ideInstance && typeof ideInstance.renameWorkspace === 'function') {
+            const res = await ideInstance.renameWorkspace(trimmed);
+            if (!res || !res.ok) {
+              updateTopbarWorkspaceLabel(renameOriginalTitle);
+            }
+          } else {
+            updateTopbarWorkspaceLabel(trimmed);
+          }
+        };
+
+        const cancelInlineRename = (restoreFocus) => {
+          if (!topbarRenameEditing) return;
+          renameCommitted = true;
+          updateTopbarWorkspaceLabel(renameOriginalTitle);
+          exitInlineRename(restoreFocus);
+        };
+
+        topbarWorkspaceLabel.addEventListener('click', () => {
+          if (topbarRenameEditing) return;
+          topbarRenameEditing = true;
+          renameCommitted = false;
+          renameOriginalTitle =
+            (ideInstance && ideInstance.title) ||
+            (topbarWorkspaceLabel.textContent || '').trim() ||
+            'cloud-ide';
+          topbarWorkspaceInput.value = renameOriginalTitle;
+          topbarWorkspaceLabel.hidden = true;
+          topbarWorkspaceInput.hidden = false;
+          topbarWorkspaceInput.focus();
+          topbarWorkspaceInput.select();
+        });
+
+        topbarWorkspaceLabel.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            topbarWorkspaceLabel.click();
+          }
+        });
+
+        topbarWorkspaceInput.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter') {
+            ev.preventDefault();
+            void commitInlineRename(true);
+          } else if (ev.key === 'Escape') {
+            ev.preventDefault();
+            cancelInlineRename(true);
+          }
+        });
+
+        topbarWorkspaceInput.addEventListener('blur', () => {
+          void commitInlineRename(false);
+        });
+      }
+
+      if (forkWorkspaceBtn) {
+        forkWorkspaceBtn.addEventListener('click', () => {
+          if (forkWorkspaceBtn.disabled) return;
+          forkWorkspaceBtn.disabled = true;
+          runWhenCodeLabReady(() => {
+            const ide = ensureIde();
+            closeLandingOverlay(false);
+            if (ide && typeof ide.forkWorkspace === 'function') {
+              Promise.resolve(ide.forkWorkspace()).finally(() => {
+                forkWorkspaceBtn.disabled = false;
+              });
+            } else {
+              forkWorkspaceBtn.disabled = false;
             }
           });
         });
@@ -2983,10 +3555,16 @@
           // Native <dialog> fallback and static version label remain active.
         });
 
-      function hydrateWorkspaceById(targetWorkspaceId) {
+      function hydrateWorkspaceById(targetWorkspaceId, options = {}) {
         if (!window.CodeLab) {
-          return runWhenCodeLabReady(() => hydrateWorkspaceById(targetWorkspaceId));
+          return runWhenCodeLabReady(() => hydrateWorkspaceById(targetWorkspaceId, options));
         }
+        const repoOverride = options && typeof options.repo === 'string' && options.repo.trim()
+          ? options.repo.trim()
+          : null;
+        const titleOverride = options && typeof options.title === 'string' && options.title.trim()
+          ? options.title.trim()
+          : null;
         const demoDesc = getDemoDescriptorByLabId(targetWorkspaceId);
         if (demoDesc) {
           const hadSaved = hasSavedFilesForLab(targetWorkspaceId);
@@ -3016,56 +3594,60 @@
           return ide;
         }
         const isBlank =
-          targetWorkspaceId.startsWith('workspace-') ||
-          targetWorkspaceId.startsWith('blank-') ||
-          targetWorkspaceId.startsWith('snapshot-');
-        const isRepo = targetWorkspaceId.startsWith('repo-');
-        let recoveredRepo = null;
-        let recoveredTitle = null;
-        if (isRepo) {
-          let savedMeta = null;
-          try {
-            const wsStorage =
-              (window.CodeLab && window.CodeLab.WorkspaceStorage)
-              || (window.CodeLab && window.CodeLab.storage)
-              || window.CodeLabWorkspaceStorage
-              || null;
-            if (wsStorage && typeof wsStorage.getWorkspaceMeta === 'function') {
-              savedMeta = wsStorage.getWorkspaceMeta(targetWorkspaceId);
-            }
-          } catch (err) {
-            void err;
-          }
-          const sessionMeta = loadSessionMeta();
-          const matchingSession = sessionMeta && sessionMeta.labId === targetWorkspaceId ? sessionMeta : null;
-          recoveredRepo =
-            (savedMeta && typeof savedMeta.repo === 'string' && savedMeta.repo.trim())
-            || (matchingSession && typeof matchingSession.repo === 'string' && matchingSession.repo.trim())
+          !repoOverride &&
+          (targetWorkspaceId.startsWith('workspace-') ||
+            targetWorkspaceId.startsWith('blank-') ||
+            targetWorkspaceId.startsWith('snapshot-'));
+        const isRepo = Boolean(repoOverride || targetWorkspaceId.startsWith('repo-'));
+        let savedMeta = null;
+        try {
+          const wsStorage =
+            (window.CodeLab && window.CodeLab.WorkspaceStorage)
+            || (window.CodeLab && window.CodeLab.storage)
+            || window.CodeLabWorkspaceStorage
             || null;
-          const metaTitle = savedMeta && typeof savedMeta.title === 'string' ? savedMeta.title.trim() : '';
-          recoveredTitle =
-            (metaTitle && metaTitle !== targetWorkspaceId)
-              ? metaTitle
-              : (recoveredRepo || metaTitle || targetWorkspaceId);
+          if (wsStorage && typeof wsStorage.getWorkspaceMeta === 'function') {
+            savedMeta = wsStorage.getWorkspaceMeta(targetWorkspaceId);
+          }
+        } catch (err) {
+          void err;
         }
+        const sessionMeta = loadSessionMeta();
+        const matchingSession = sessionMeta && sessionMeta.labId === targetWorkspaceId ? sessionMeta : null;
+        const recoveredRepo =
+          repoOverride
+          || (savedMeta && typeof savedMeta.repo === 'string' && savedMeta.repo.trim())
+          || (matchingSession && typeof matchingSession.repo === 'string' && matchingSession.repo.trim())
+          || null;
+        const metaTitle = savedMeta && typeof savedMeta.title === 'string' ? savedMeta.title.trim() : '';
+        const sessionTitle = matchingSession && typeof matchingSession.title === 'string' ? matchingSession.title.trim() : '';
+        const recoveredTitle =
+          titleOverride
+          || ((metaTitle && metaTitle !== targetWorkspaceId)
+            ? metaTitle
+            : (sessionTitle && sessionTitle !== targetWorkspaceId)
+              ? sessionTitle
+              : (isRepo ? (recoveredRepo || metaTitle || targetWorkspaceId) : (metaTitle || targetWorkspaceId)));
+        const isRepoWorkspace = Boolean(isRepo || recoveredRepo || (savedMeta && savedMeta.kind === 'repo'));
+        const isBlankWorkspace = Boolean(isBlank || (savedMeta && savedMeta.kind === 'blank'));
         const ide = ensureIde(
-          isRepo
+          isRepoWorkspace
             ? {
                 labId: targetWorkspaceId,
                 blank: false,
                 files: {},
                 title: recoveredTitle
               }
-            : { labId: targetWorkspaceId, blank: isBlank, files: {} }
+            : { labId: targetWorkspaceId, blank: isBlankWorkspace, files: {}, title: recoveredTitle }
         );
-        if (isRepo && ide) {
+        if (ide) {
           if (recoveredRepo) {
             ide.repo = recoveredRepo;
           }
           if (recoveredTitle) {
             ide.title = recoveredTitle;
           }
-          if (recoveredRepo && typeof ide._registerWorkspaceMetaInStorage === 'function') {
+          if (isRepoWorkspace && recoveredRepo && typeof ide._registerWorkspaceMetaInStorage === 'function') {
             ide._registerWorkspaceMetaInStorage({
               repo: recoveredRepo,
               title: recoveredTitle,
@@ -3075,21 +3657,24 @@
         }
         hideLandingOverlay({ restoreFocus: false });
         saveSessionMeta(
-          isRepo
+          isRepoWorkspace
             ? {
                 mode: 'repo',
                 kind: 'repo',
                 ...(recoveredRepo ? { repo: recoveredRepo } : {}),
-                labId: targetWorkspaceId
+                labId: targetWorkspaceId,
+                title: recoveredTitle
               }
             : {
-                mode: isBlank ? 'blank' : 'workspace',
-                kind: isBlank ? 'blank' : 'lab',
-                labId: targetWorkspaceId
+                mode: isBlankWorkspace ? 'blank' : 'workspace',
+                kind: isBlankWorkspace ? 'blank' : ((savedMeta && savedMeta.kind) || 'lab'),
+                labId: targetWorkspaceId,
+                title: recoveredTitle
               }
         );
-        if (isRepo) {
-          updateTopbarWorkspaceLabel(recoveredTitle);
+        updateTopbarWorkspaceLabel(recoveredTitle);
+        if (isRepo && recoveredRepo) {
+          updateCopyBadgeButton(recoveredRepo);
         }
         if (ide) {
           setTimeout(() => {
@@ -3106,7 +3691,17 @@
       const initialHash = typeof window.location.hash === 'string' ? window.location.hash : '';
       const hasUrlSnapshotHash = /#(?:codelab|snapshot)=/.test(initialHash);
       const urlRepo = initialParams.get('repo');
-      const urlDemo = initialParams.get('demo');
+      const DEMO_ALIASES = {
+        js: 'vanilla-web',
+        javascript: 'vanilla-web',
+        ts: 'typescript',
+        py: 'python',
+        node: 'node-api',
+        nodejs: 'node-api',
+        html: 'vanilla-web'
+      };
+      const rawUrlDemo = (initialParams.get('demo') || '').trim();
+      const urlDemo = DEMO_ALIASES[rawUrlDemo.toLowerCase()] || rawUrlDemo || null;
       const urlBlank = initialParams.get('blank') === '1' || initialParams.get('blank') === 'true' || initialParams.get('empty') === '1';
       const urlWorkspace = initialParams.get('workspace') || initialParams.get('labId');
       const savedSession = loadSessionMeta();
@@ -3115,6 +3710,7 @@
       const isKnownDemo = (id) => Boolean(id && knownStarterIds.has(id));
 
       const hasAutoHydrationTarget = Boolean(
+        embedConfig.embed ||
         hasUrlSnapshotHash ||
         githubRoute.isGitHubRoute ||
         urlBlank ||
@@ -3128,6 +3724,10 @@
         (savedSession && savedSession.mode === 'blank' && (savedSession.labId || hasSavedFilesForLab(savedSession.labId || 'blank-workspace')))
       );
 
+      if (embedConfig.theme && embedConfig.theme !== 'auto') {
+        applyHostTheme(embedConfig.theme, false);
+      }
+
       function runInitialHydration() {
         if (hasUrlSnapshotHash) {
           const snapshotLabId =
@@ -3138,6 +3738,8 @@
             title: 'Shared Snapshot',
             files: {}
           });
+          activeSharedSnapshotLabId = snapshotLabId;
+          snapshotForkPromise = null;
           hideLandingOverlay({ restoreFocus: false });
           if (ide) {
             setTimeout(() => {
@@ -3146,9 +3748,25 @@
             }, 50);
           }
         } else if (githubRoute.isGitHubRoute) {
-          if (githubRoute.valid) {
-            repoInput.value = githubRoute.targetRepo;
-            executeClone(githubRoute.targetRepo, { forceClone: false });
+          const hydrationPlan = githubRouting.resolveGitHubRouteHydration({
+            githubRoute,
+            urlWorkspace,
+            urlRepo,
+            hasSavedWorkspace: Boolean(urlWorkspace && hasSavedFilesForLab(urlWorkspace))
+          });
+          if (hydrationPlan.action === 'hydrate-workspace') {
+            repoInput.value = hydrationPlan.targetRepo;
+            hydrateWorkspaceById(hydrationPlan.workspaceId, {
+              repo: hydrationPlan.targetRepo,
+              title: hydrationPlan.targetRepo
+            });
+            replaceUrlParams({
+              repo: hydrationPlan.targetRepo,
+              workspace: hydrationPlan.workspaceId
+            });
+          } else if (hydrationPlan.action === 'clone-repo') {
+            repoInput.value = hydrationPlan.targetRepo;
+            executeClone(hydrationPlan.targetRepo, { forceClone: false });
           } else {
             showLandingOverlay();
             if (githubRoute.rawTail) repoInput.value = githubRoute.rawTail;
@@ -3165,7 +3783,23 @@
           updateCopyBadgeButton(null);
           openBlankWorkspace({ force: true });
         } else if (urlWorkspace) {
-          hydrateWorkspaceById(urlWorkspace);
+          const hydrationPlan = githubRouting.resolveGitHubRouteHydration({
+            githubRoute: null,
+            urlWorkspace,
+            urlRepo,
+            hasSavedWorkspace: hasSavedFilesForLab(urlWorkspace)
+          });
+          if (hydrationPlan.action === 'clone-repo') {
+            repoInput.value = hydrationPlan.targetRepo;
+            executeClone(hydrationPlan.targetRepo, { forceClone: false });
+          } else {
+            hydrateWorkspaceById(
+              hydrationPlan.workspaceId,
+              hydrationPlan.targetRepo
+                ? { repo: hydrationPlan.targetRepo, title: hydrationPlan.targetRepo }
+                : undefined
+            );
+          }
         } else if (isKnownDemo(urlDemo)) {
           openStarterById(urlDemo, { forceReset: false });
         } else if (urlRepo) {
@@ -3203,12 +3837,22 @@
               if (ed && typeof ed.layout === 'function') ed.layout();
             }, 50);
           }
+        } else if (embedConfig.embed) {
+          const ide = ensureIde({ labId: 'embed-workspace', title: 'CodeLab Sandbox' });
+          hideLandingOverlay({ restoreFocus: false });
+          if (ide) {
+            setTimeout(() => {
+              const ed = ide._editor || ide.editor;
+              if (ed && typeof ed.layout === 'function') ed.layout();
+              if (typeof ide._applyEmbedState === 'function') ide._applyEmbedState();
+            }, 60);
+          }
         } else {
           showLandingOverlay();
         }
       }
 
-      if (hasAutoHydrationTarget) {
+      function startHydrationFlow() {
         if (window.CodeLab) {
           runInitialHydration();
         } else {
@@ -3218,9 +3862,37 @@
             })
             .catch((err) => {
               console.error('[code-lab] Auto-hydration failed:', err);
-              showLandingOverlay();
+              if (!embedConfig.embed) showLandingOverlay();
             });
         }
+      }
+
+      if (embedConfig.ctl && embedCtlOverlay) {
+        hideLandingOverlay({ restoreFocus: false });
+        const targetLabel =
+          (githubRoute.isGitHubRoute && githubRoute.valid && githubRoute.targetRepo) ||
+          urlRepo ||
+          (urlDemo ? `Starter: ${urlDemo}` : '') ||
+          (hasUrlSnapshotHash ? 'Shared CodeLab Snapshot' : 'CodeLab Sandbox');
+        if (embedCtlTitle) embedCtlTitle.textContent = targetLabel;
+        if (embedCtlDesc) {
+          const details = [];
+          if (embedConfig.file) details.push(`File: ${embedConfig.file}`);
+          if (embedConfig.view) details.push(`View: ${embedConfig.view}`);
+          if (embedConfig.theme) details.push(`Theme: ${embedConfig.theme}`);
+          embedCtlDesc.textContent = details.length > 0
+            ? `Click to load this interactive sandbox (${details.join(' · ')}).`
+            : 'Click below to boot the browser IDE and hydrate this workspace.';
+        }
+        embedCtlOverlay.hidden = false;
+        if (embedCtlLaunchBtn) {
+          embedCtlLaunchBtn.addEventListener('click', () => {
+            embedCtlOverlay.hidden = true;
+            startHydrationFlow();
+          }, { once: true });
+        }
+      } else if (hasAutoHydrationTarget) {
+        startHydrationFlow();
       } else {
         showLandingOverlay();
       }

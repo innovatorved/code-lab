@@ -364,7 +364,7 @@ async function run() {
     assert.ok(dt < 50, `Expected <50ms, took ${dt.toFixed(2)}ms`);
   });
 
-  await test('T5.4: workbench _isPathExcluded and _globToRegExp handle pathological globs in <50ms', async () => {
+  await test('T5.4: workbench _isPathExcluded handles pathological globs in <50ms', async () => {
     const wb = makeFakeWorkbench([
       repeatedGlobstar,
       nonAdjacentGlobstar,
@@ -374,18 +374,6 @@ async function run() {
     const t0 = performance.now();
     assert.equal(wb._isPathExcluded(deepPath), false);
     assert.equal(wb._isPathExcluded(longA), false);
-
-    const reCollapsed = wb._globToRegExp(repeatedGlobstar);
-    assert.ok(reCollapsed instanceof RegExp);
-    assert.equal(reCollapsed.test(deepPath), false);
-
-    const reCapped = wb._globToRegExp(nonAdjacentGlobstar);
-    assert.ok(reCapped instanceof RegExp);
-    assert.equal(reCapped.test(deepPath), false);
-
-    const reOversized = wb._globToRegExp(oversizedPattern);
-    assert.ok(reOversized instanceof RegExp);
-    assert.equal(reOversized.test(deepPath), false);
 
     const dt = performance.now() - t0;
     assert.ok(dt < 50, `Expected <50ms, took ${dt.toFixed(2)}ms`);
@@ -1094,6 +1082,370 @@ async function run() {
       globalThis.Blob = origBlob;
       URL.createObjectURL = origCreateObjectURL;
       URL.revokeObjectURL = origRevokeObjectURL;
+    }
+  });
+
+  await test('T7.4: Regex lookahead and lookbehind replacements evaluate in line context across replaceInFiles and sidebar previews', async () => {
+    // 1. Positive lookahead: foo(?=bar)
+    const lookaheadFiles = {
+      'a.js': 'const a = foobar;\nconst b = foo;\n'
+    };
+    const lookaheadRes = replaceInFiles(
+      lookaheadFiles,
+      { query: 'foo(?=bar)', regex: true, caseSensitive: true },
+      'baz'
+    );
+    assert.equal(lookaheadRes.updatedFiles['a.js'], 'const a = bazbar;\nconst b = foo;\n');
+    assert.equal(lookaheadRes.replacedCount, 1);
+    assert.equal(lookaheadRes.filesModified, 1);
+    assert.deepEqual(lookaheadRes.filesAffected, ['a.js']);
+
+    // 2. Positive lookbehind: (?<=const )\w+
+    const lookbehindFiles = {
+      'b.js': 'const alpha = 1;\nlet beta = 2;\nconst gamma = 3;\n'
+    };
+    const lookbehindRes = replaceInFiles(
+      lookbehindFiles,
+      { query: '(?<=const )\\w+', regex: true, caseSensitive: true },
+      'renamed_$&'
+    );
+    assert.equal(
+      lookbehindRes.updatedFiles['b.js'],
+      'const renamed_alpha = 1;\nlet beta = 2;\nconst renamed_gamma = 3;\n'
+    );
+    assert.equal(lookbehindRes.replacedCount, 2);
+    assert.equal(lookbehindRes.filesModified, 1);
+
+    // 3. Capture groups, named groups, $$, and preserveCase with line context
+    const ctxLine = 'const UserName = 1;';
+    assert.equal(
+      computeMatchReplacement(
+        'UserName',
+        '(?<=const )(?<prefix>user)(name)',
+        '$<prefix>Id_$$',
+        { regex: true, caseSensitive: false, preserveCase: true },
+        { lineText: ctxLine, matchIndex: 6 }
+      ),
+      'UserId_$'
+    );
+    // Fallback without context preserves existing isolated behavior
+    assert.equal(
+      computeMatchReplacement('UserName', '(user)(name)', '$1Id', {
+        regex: true,
+        caseSensitive: false,
+        preserveCase: true
+      }),
+      'UserId'
+    );
+    // Failed sticky match at wrong index safely returns matchText unchanged
+    assert.equal(
+      computeMatchReplacement(
+        'alpha',
+        '(?<=const )\\w+',
+        'beta',
+        { regex: true, caseSensitive: true },
+        { lineText: 'let alpha = 1;', matchIndex: 4 }
+      ),
+      'alpha'
+    );
+
+    // 4. Zero-length lookaround match inserts without infinite loop
+    const zeroLenRes = replaceInFiles(
+      { 'z.js': 'foobar foo\n' },
+      { query: '(?=bar)', regex: true },
+      '_'
+    );
+    assert.equal(zeroLenRes.updatedFiles['z.js'], 'foo_bar foo\n');
+    assert.equal(zeroLenRes.replacedCount, 1);
+    assert.equal(zeroLenRes.filesModified, 1);
+
+    // 5. Sidebar inline preview and single-match replace use full line context
+    const { host, wb, cleanup } = mountSearchWorkbench({
+      'a.js': 'const alpha = foobar;\nconst beta = foo;\n'
+    });
+    try {
+      const searchInput = host.querySelector('#cl-search-input');
+      const replaceInput = host.querySelector('#cl-search-replace-input');
+      const regexBtn = host.querySelector('[data-cl-search-opt="regex"]');
+      assert.ok(searchInput && replaceInput && regexBtn);
+
+      regexBtn.click();
+      searchInput.value = 'foo(?=bar)';
+      searchInput.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+      replaceInput.value = 'baz';
+      replaceInput.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+
+      const olds = host.querySelectorAll('.codelab-search-replace-old');
+      const news = host.querySelectorAll('.codelab-search-replace-new');
+      assert.equal(olds.length, 1);
+      assert.equal(olds[0].textContent, 'foo');
+      assert.equal(news[0].textContent, 'baz');
+
+      host.querySelector('[data-cl-action="search-replace-one"]').click();
+      assert.equal(wb.getFile('a.js'), 'const alpha = bazbar;\nconst beta = foo;\n');
+
+      // Lookbehind in sidebar preview and single-match replace
+      searchInput.value = '(?<=const )\\w+';
+      searchInput.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+      replaceInput.value = '$&_v2';
+      replaceInput.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+
+      const lbNews = host.querySelectorAll('.codelab-search-replace-new');
+      assert.equal(lbNews.length, 2);
+      assert.equal(lbNews[0].textContent, 'alpha_v2');
+      assert.equal(lbNews[1].textContent, 'beta_v2');
+
+      host.querySelector('[data-cl-action="search-replace-one"]').click();
+      assert.equal(wb.getFile('a.js'), 'const alpha_v2 = bazbar;\nconst beta = foo;\n');
+    } finally {
+      cleanup();
+    }
+  });
+
+  await test('T7.4b: replaceInFiles whole-file pre-checks skip splitting non-matching files and preserve lookbehind/anchor/zero-length/excludeMatches parity', () => {
+    const files = {
+      'src/match.ts': 'header\nconst alpha = 1;\nconst alpha = 2;\nfooter\n',
+      'src/miss1.ts': 'export const beta = 10;\nexport const gamma = 20;\n',
+      'src/miss2.ts': 'export const delta = 30;\nexport const epsilon = 40;\n'
+    };
+
+    // 1. Verify String.prototype.split('\n') is skipped for non-matching files
+    const origSplit = String.prototype.split;
+    let newlineSplits = 0;
+    String.prototype.split = function (sep, limit) {
+      if (sep === '\n') newlineSplits++;
+      return origSplit.call(this, sep, limit);
+    };
+    try {
+      // Case-sensitive literal non-whole-word -> indexOf pre-check
+      newlineSplits = 0;
+      const litRes = replaceInFiles(files, { query: 'alpha', caseSensitive: true }, 'omega');
+      assert.equal(litRes.replacedCount, 2);
+      assert.deepEqual(litRes.filesAffected, ['src/match.ts']);
+      assert.equal(newlineSplits, 1, 'indexOf pre-check must skip splitting non-matching files');
+
+      // Case-insensitive literal -> preCheckRegex (im)
+      newlineSplits = 0;
+      const ciRes = replaceInFiles(files, { query: 'ALPHA', caseSensitive: false }, 'omega');
+      assert.equal(ciRes.replacedCount, 2);
+      assert.deepEqual(ciRes.filesAffected, ['src/match.ts']);
+      assert.equal(newlineSplits, 1, 'preCheckRegex (im) must skip splitting non-matching files');
+
+      // Whole-word case-sensitive -> preCheckRegex (m)
+      newlineSplits = 0;
+      const wwRes = replaceInFiles(
+        files,
+        { query: 'alpha', caseSensitive: true, wholeWord: true },
+        'omega'
+      );
+      assert.equal(wwRes.replacedCount, 2);
+      assert.equal(
+        newlineSplits,
+        1,
+        'wholeWord preCheckRegex (m) must skip splitting non-matching files'
+      );
+
+      // Anchored regex -> preCheckRegex (m)
+      newlineSplits = 0;
+      const anchoredRes = replaceInFiles(
+        files,
+        { query: '^const (alpha)', regex: true, caseSensitive: true },
+        'let $1'
+      );
+      assert.equal(anchoredRes.replacedCount, 2);
+      assert.equal(
+        anchoredRes.updatedFiles['src/match.ts'],
+        'header\nlet alpha = 1;\nlet alpha = 2;\nfooter\n'
+      );
+      assert.equal(
+        newlineSplits,
+        1,
+        'anchored regex preCheckRegex must skip splitting non-matching files'
+      );
+    } finally {
+      String.prototype.split = origSplit;
+    }
+
+    // 2. Lookbehind patterns (?<) must bypass preCheckRegex and preserve exact per-line matching
+    // Whole-file /(?<!\n)const/m.test('header\nconst alpha = 1;\nfooter') is false, so bypassing
+    // preCheckRegex is required to match line 2 per-line.
+    const lbFiles = {
+      'src/a.ts': 'header\nconst alpha = 1;\nfooter',
+      'src/b.ts': 'const beta = 2;\n'
+    };
+    const negLb = replaceInFiles(lbFiles, { query: '(?<!\\n)const', regex: true }, 'let');
+    assert.equal(negLb.replacedCount, 2, 'negative lookbehind must match on every line start');
+    assert.equal(negLb.updatedFiles['src/a.ts'], 'header\nlet alpha = 1;\nfooter');
+    assert.equal(negLb.updatedFiles['src/b.ts'], 'let beta = 2;\n');
+
+    // 3. Zero-length regex, excludeMatches, and invalid regex parity
+    const zeroLen = replaceInFiles({ 'z.ts': 'a\nb' }, { query: '^', regex: true }, '> ');
+    assert.equal(zeroLen.replacedCount, 2);
+    assert.equal(zeroLen.updatedFiles['z.ts'], '> a\n> b');
+
+    const excluded = replaceInFiles(
+      { 'e.ts': 'const alpha = 1;\nconst alpha = 2;\n' },
+      {
+        query: '(alpha)',
+        regex: true,
+        caseSensitive: true,
+        excludeMatches: [{ file: 'e.ts', line: 1, col: 7 }]
+      },
+      'my_$1'
+    );
+    assert.equal(excluded.replacedCount, 1);
+    assert.equal(excluded.updatedFiles['e.ts'], 'const alpha = 1;\nconst my_alpha = 2;\n');
+
+    const invalid = replaceInFiles(files, { query: '[unclosed(', regex: true }, 'x');
+    assert.equal(invalid.replacedCount, 0);
+    assert.equal(invalid.filesModified, 0);
+  });
+
+  await test('T7.5: replaceInFiles and _renderSearchSidebarFromRawResult hoist non-global RegExp compilation and preserve replacement parity', () => {
+    const manyLines = Array.from({ length: 50 }, (_, i) => `const user_${i} = 1;`).join('\n');
+    const denseFiles = { 'src/users.ts': manyLines };
+
+    // Verify computeMatchReplacement optional compiledRegex parameter parity
+    const directRep = computeMatchReplacement('UserName', '(user)(name)', '$1Id', {
+      regex: true,
+      caseSensitive: false,
+      wholeWord: true,
+      preserveCase: true
+    });
+    const hoistedRx = new RegExp('\\b(user)(name)\\b', 'i');
+    const hoistedRep = computeMatchReplacement(
+      'UserName',
+      '(user)(name)',
+      '$1Id',
+      { regex: true, caseSensitive: false, wholeWord: true, preserveCase: true },
+      hoistedRx
+    );
+    assert.equal(hoistedRep, directRep);
+    assert.equal(hoistedRep, 'UserId');
+
+    // Spy on RegExp constructor to count non-global RegExp compilations
+    const OrigRegExp = globalThis.RegExp;
+    let nonGlobalCompiles = 0;
+    const SpyRegExp = new Proxy(OrigRegExp, {
+      construct(target, args, newTarget) {
+        const flags = typeof args[1] === 'string' ? args[1] : '';
+        if (!flags.includes('g') && !flags.includes('m')) {
+          nonGlobalCompiles++;
+        }
+        return Reflect.construct(target, args, newTarget);
+      }
+    });
+
+    const { host, wb, cleanup } = mountSearchWorkbench(denseFiles);
+    try {
+      globalThis.RegExp = SpyRegExp;
+
+      // 1. replaceInFiles across 50 regex matches compiles at most 1 non-global RegExp
+      nonGlobalCompiles = 0;
+      const repRes = replaceInFiles(
+        denseFiles,
+        { query: '(user)_(\\d+)', regex: true, caseSensitive: true, preserveCase: true },
+        'account_$2_$1'
+      );
+      assert.equal(repRes.replacedCount, 50);
+      assert.ok(repRes.updatedFiles['src/users.ts'].includes('const account_0_user = 1;'));
+      assert.ok(repRes.updatedFiles['src/users.ts'].includes('const account_49_user = 1;'));
+      assert.equal(
+        nonGlobalCompiles,
+        1,
+        `replaceInFiles must compile at most 1 non-global RegExp (got ${nonGlobalCompiles})`
+      );
+
+      // 2. _renderSearchSidebarFromRawResult across 50 regex matches compiles at most 1 non-global RegExp
+      globalThis.RegExp = OrigRegExp;
+      const rawSearch = searchInFiles(denseFiles, {
+        query: '(user)_(\\d+)',
+        regex: true,
+        caseSensitive: true
+      });
+      const resultsEl = host.querySelector('#cl-search-results');
+      const state = wb._ensureSearchState();
+      state.query = '(user)_(\\d+)';
+      state.replaceText = 'account_$2_$1';
+      state.regex = true;
+      state.caseSensitive = true;
+      state.preserveCase = true;
+
+      globalThis.RegExp = SpyRegExp;
+      nonGlobalCompiles = 0;
+      wb._renderSearchSidebarFromRawResult(resultsEl, state, rawSearch);
+      assert.equal(
+        nonGlobalCompiles,
+        1,
+        `_renderSearchSidebarFromRawResult must compile at most 1 non-global RegExp (got ${nonGlobalCompiles})`
+      );
+
+      const news = resultsEl.querySelectorAll('.codelab-search-replace-new');
+      assert.equal(news.length, 50);
+      assert.equal(news[0].textContent, 'account_0_user');
+      assert.equal(news[49].textContent, 'account_49_user');
+    } finally {
+      globalThis.RegExp = OrigRegExp;
+      cleanup();
+    }
+  });
+
+  await test('T7.5: Identity no-op replacements report zero replacedCount and filesModified, and whole-word alternations stay word-bound', async () => {
+    // 1. Identity no-op replacement (regex and literal) must report 0 modified
+    const noopFiles = { 'a.js': 'const foo = 1;\nconst bar = 2;\n' };
+    const noopRegex = replaceInFiles(noopFiles, { query: 'foo', regex: true }, '$&');
+    assert.equal(noopRegex.replacedCount, 0);
+    assert.equal(noopRegex.filesModified, 0);
+    assert.deepEqual(noopRegex.filesAffected, []);
+    assert.equal(noopRegex.updatedFiles['a.js'], noopFiles['a.js']);
+
+    const noopLiteral = replaceInFiles(noopFiles, { query: 'foo' }, 'foo');
+    assert.equal(noopLiteral.replacedCount, 0);
+    assert.equal(noopLiteral.filesModified, 0);
+    assert.deepEqual(noopLiteral.filesAffected, []);
+
+    // Mixed line: first match is a no-op (FOO -> FOO), second match changes (foo -> FOO)
+    const mixedFiles = { 'm.js': 'const FOO = foo;\n' };
+    const mixedRes = replaceInFiles(mixedFiles, { query: 'foo', caseSensitive: false }, 'FOO');
+    assert.equal(mixedRes.updatedFiles['m.js'], 'const FOO = FOO;\n');
+    assert.equal(mixedRes.replacedCount, 1);
+    assert.equal(mixedRes.filesModified, 1);
+
+    // 2. Whole-word regex alternation foo|bar must NOT match inside foobar
+    const altFiles = {
+      'w.js': 'const foobar = foo + bar + barfoo;\n'
+    };
+    const altSearch = searchInFiles(altFiles, {
+      query: 'foo|bar',
+      regex: true,
+      wholeWord: true
+    });
+    assert.equal(
+      altSearch.totalMatches,
+      2,
+      'whole-word foo|bar must only match standalone foo and bar'
+    );
+    assert.deepEqual(
+      altSearch.matches[0].matches.map((m) => m.matchText),
+      ['foo', 'bar']
+    );
+
+    const altReplace = replaceInFiles(
+      altFiles,
+      { query: 'foo|bar', regex: true, wholeWord: true },
+      'baz'
+    );
+    assert.equal(altReplace.updatedFiles['w.js'], 'const foobar = baz + baz + barfoo;\n');
+    assert.equal(altReplace.replacedCount, 2);
+    assert.equal(altReplace.filesModified, 1);
+
+    // Whole-word alternation inside serialized worker source
+    if (typeof engine.createSearchWorkerSource === 'function') {
+      const workerSrc = engine.createSearchWorkerSource();
+      assert.ok(
+        workerSrc.includes('(?:'),
+        'serialized search worker source must wrap wholeWord patterns in a non-capturing group'
+      );
     }
   });
 

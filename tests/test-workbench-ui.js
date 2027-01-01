@@ -3766,6 +3766,87 @@ async function runTier4() {
 
   await registerTest(
     'tier4',
+    'T4.SCM.2b',
+    'SCM Merge State & Stash Conflict UI: Opens conflicted stash file, persists mergeHead, and aborts in-progress merge',
+    () => {
+      const { container, workbench } = createTestLab({
+        files: { 'app.js': 'const x = "base";\n' },
+        entry: 'app.js'
+      });
+
+      workbench._initGitRepoInScm();
+      workbench.stageAllGitFiles();
+      assert.ok(workbench.commitGitChanges('init'));
+      workbench.setSidebarView('scm', { ensureOpen: true });
+
+      // 1. Stash conflict opens conflicted file and keeps stash entry
+      workbench.files['app.js'] = 'const x = "stashed";\n';
+      workbench._syncFilesToShellVfs({ keepGitDir: true });
+      const stashed = workbench.stashGitChanges('wip', false);
+      assert.equal(stashed.ok, true);
+      assert.equal(stashed.created, true);
+
+      workbench.files['app.js'] = 'const x = "pulled";\n';
+      workbench._syncFilesToShellVfs({ keepGitDir: true });
+      workbench.stageAllGitFiles();
+      assert.ok(workbench.commitGitChanges('remote update'));
+
+      const popRes = workbench.applyGitStash(0, true);
+      assert.equal(popRes.ok, false);
+      assert.deepEqual(popRes.conflicts, ['app.js']);
+      assert.equal(workbench.activeFile, 'app.js');
+      assert.equal(workbench.listGitStashes().length, 1);
+
+      // Clean up stash conflict before testing branch merge state
+      workbench.files['app.js'] = 'const x = "pulled";\n';
+      workbench._syncFilesToShellVfs({ keepGitDir: true });
+      workbench.dropGitStash(0);
+
+      // 2. Conflicted branch merge sets mergeHead, serializes/restores it, renders Abort Merge button, and aborts cleanly
+      assert.equal(workbench.createGitBranch('feature', true), true);
+      workbench.files['app.js'] = 'const x = "feature";\n';
+      workbench._syncFilesToShellVfs({ keepGitDir: true });
+      workbench.stageAllGitFiles();
+      assert.ok(workbench.commitGitChanges('feature edit'));
+
+      assert.equal(workbench.checkoutGitBranch('main'), true);
+      workbench.files['app.js'] = 'const x = "main";\n';
+      workbench._syncFilesToShellVfs({ keepGitDir: true });
+      workbench.stageAllGitFiles();
+      assert.ok(workbench.commitGitChanges('main edit'));
+
+      const mergeRes = workbench.mergeGitBranch('feature');
+      assert.equal(mergeRes.ok, false);
+      assert.deepEqual(mergeRes.conflicts, ['app.js']);
+
+      const serialized = workbench._serializeGitState();
+      assert.ok(serialized.mergeHead, 'Serialized git state must include mergeHead');
+      assert.equal(serialized.mergeSource, 'feature');
+      assert.ok(serialized.mergePreState, 'Serialized git state must include mergePreState');
+
+      // Round-trip restore preserves merge state
+      workbench._restoreSavedGitState(serialized);
+      const gs = workbench._getGitState();
+      assert.equal(gs.mergeHead, serialized.mergeHead);
+      assert.equal(gs.mergeSource, 'feature');
+
+      workbench._renderScmSidebar();
+      const abortBtn = container.querySelector('#cl-scm-abort-merge-btn');
+      assert.ok(abortBtn, 'Abort Merge button must render while merge is in progress');
+      abortBtn.click();
+
+      assert.equal(gs.mergeHead, null);
+      assert.equal(workbench.files['app.js'], 'const x = "main";\n');
+      assert.equal(
+        container.querySelector('#cl-scm-merge-in-progress'),
+        null,
+        'Merge-in-progress banner should disappear after aborting'
+      );
+    }
+  );
+
+  await registerTest(
+    'tier4',
     'T4.SCM.3',
     'SCM Validation: Invalid branch name shows inline error and error toast',
     () => {
@@ -4005,12 +4086,14 @@ async function runTier4() {
       const fileRow = rows.find((r) => r.getAttribute('data-cl-problem-file') === 'app.js');
       const wsRow = rows.find((r) => r.classList.contains('codelab-problem-item--static'));
       assert.ok(fileRow, 'File diagnostic row should be interactive');
-      assert.equal(fileRow.getAttribute('role'), 'button');
-      assert.equal(fileRow.getAttribute('tabindex'), '0');
+      assert.equal(fileRow.getAttribute('role'), 'treeitem');
+      assert.equal(fileRow.getAttribute('tabindex'), '-1');
+      assert.equal(fileRow.getAttribute('aria-disabled'), null);
 
       assert.ok(wsRow, 'Workspace diagnostic row should have codelab-problem-item--static class');
-      assert.equal(wsRow.getAttribute('role'), null, 'Workspace row must not have role="button"');
-      assert.equal(wsRow.getAttribute('tabindex'), null, 'Workspace row must not have tabindex');
+      assert.equal(wsRow.getAttribute('role'), 'treeitem');
+      assert.equal(wsRow.getAttribute('aria-disabled'), 'true');
+      assert.equal(wsRow.getAttribute('tabindex'), '-1');
       assert.equal(
         wsRow.getAttribute('data-cl-problem-file'),
         null,
@@ -5284,6 +5367,678 @@ async function runTier4() {
         );
       } finally {
         wb.destroy();
+      }
+    }
+  );
+
+  await registerTest(
+    'tier4',
+    'T4.27',
+    'Workbench decorations use createDecorationsCollection with split-editor lifecycle, teardown, and safe mock-editor guards',
+    () => {
+      const makeMockEditor = ({ withCollection = true, fileGetter = () => '' } = {}) => {
+        const createdCollections = [];
+        let deltaCalls = 0;
+        let disposed = false;
+        const model = {
+          getValue: () => fileGetter(),
+          findMatches: (query) => {
+            const lines = String(fileGetter() || '').split('\n');
+            for (let i = 0; i < lines.length; i++) {
+              const col = lines[i].indexOf(query);
+              if (col !== -1) {
+                return [
+                  {
+                    range: {
+                      startLineNumber: i + 1,
+                      startColumn: col + 1,
+                      endLineNumber: i + 1,
+                      endColumn: col + query.length + 1
+                    }
+                  }
+                ];
+              }
+            }
+            return [];
+          }
+        };
+        const editor = {
+          _createdCollections: createdCollections,
+          _getDeltaCalls: () => deltaCalls,
+          _isDisposed: () => disposed,
+          getModel: () => model,
+          setModel() {},
+          getValue: () => fileGetter(),
+          setValue() {},
+          revealLineInCenter() {},
+          setPosition() {},
+          focus() {},
+          layout() {},
+          updateOptions() {},
+          saveViewState: () => null,
+          restoreViewState() {},
+          dispose() {
+            disposed = true;
+          },
+          deltaDecorations() {
+            deltaCalls++;
+            throw new Error('Deprecated deltaDecorations must not be called');
+          }
+        };
+        if (withCollection) {
+          editor.createDecorationsCollection = (initial = []) => {
+            const col = {
+              items: Array.isArray(initial) ? initial.slice() : [],
+              setCalls: 0,
+              clearCalls: 0,
+              set(next = []) {
+                col.setCalls++;
+                col.items = Array.isArray(next) ? next.slice() : [];
+              },
+              clear() {
+                col.clearCalls++;
+                col.items = [];
+              }
+            };
+            createdCollections.push(col);
+            return col;
+          };
+        }
+        return editor;
+      };
+
+      const MockRange = class MockRange {
+        constructor(startLineNumber, startColumn, endLineNumber, endColumn) {
+          this.startLineNumber = startLineNumber;
+          this.startColumn = startColumn;
+          this.endLineNumber = endLineNumber;
+          this.endColumn = endColumn;
+        }
+      };
+
+      const { workbench: wb } = createTestLab({
+        persistState: false,
+        files: {
+          'a.js': 'const a = 1;\n// TODO (Step 1)\nfunction alpha() {}\n',
+          'b.js': 'const b = 2;\n// TODO (Step 2)\nfunction beta() {}\n'
+        },
+        activeFile: 'a.js'
+      });
+
+      const { workbench: wbNoCol } = createTestLab({
+        persistState: false,
+        files: {
+          'a.js':
+            '<<<<<<< HEAD\nconst a = 1;\n=======\nconst a = 2;\n>>>>>>> branch\nfunction alpha() {}\n'
+        },
+        activeFile: 'a.js'
+      });
+
+      try {
+        assert.equal(wb._stepDecorations, null, '_stepDecorations should initialize to null');
+        assert.equal(
+          wb._stepDecorationsEditor,
+          null,
+          '_stepDecorationsEditor should initialize to null'
+        );
+        assert.equal(
+          wb._conflictDecorationIds,
+          undefined,
+          '_conflictDecorationIds should be removed'
+        );
+
+        const primaryEditor = makeMockEditor({
+          withCollection: true,
+          fileGetter: () => wb.files[wb.activeFile] || ''
+        });
+        wb.monaco = { Range: MockRange };
+        wb.editor = primaryEditor;
+        wb.editorGroups[0].editor = primaryEditor;
+
+        // 1. openFile creates step decoration collection on primary editor and reuses via .set()
+        wb.openFile('a.js', 'alpha');
+        assert.equal(primaryEditor._getDeltaCalls(), 0, 'openFile must not call deltaDecorations');
+        assert.equal(
+          primaryEditor._createdCollections.length,
+          1,
+          'openFile should create a decorations collection'
+        );
+        const primaryStepCol = primaryEditor._createdCollections[0];
+        assert.equal(wb._stepDecorations, primaryStepCol);
+        assert.equal(wb._stepDecorationsEditor, primaryEditor);
+        assert.equal(primaryStepCol.items.length, 1);
+        assert.equal(primaryStepCol.items[0].options.className, 'codelab-target-line-highlight');
+
+        wb.openFile('a.js', 'alpha');
+        assert.equal(
+          primaryEditor._createdCollections.length,
+          1,
+          'Repeat openFile on same editor should reuse existing collection'
+        );
+        assert.equal(primaryStepCol.setCalls, 1, 'Repeat openFile should call .set()');
+        assert.equal(primaryStepCol.clearCalls, 0);
+
+        // 2. Switching openFile to secondary split editor clears prior collection and binds new one
+        wb.splitEditor('b.js');
+        const secGroup = wb._getSecondaryGroup();
+        assert.ok(secGroup, 'Secondary editor group should exist after splitEditor');
+        const secondaryEditor = makeMockEditor({
+          withCollection: true,
+          fileGetter: () => wb.files['b.js'] || ''
+        });
+        secGroup.editor = secondaryEditor;
+        wb.activeGroupId = secGroup.id;
+
+        wb.openFile('b.js', 'beta');
+        assert.equal(
+          primaryStepCol.clearCalls,
+          1,
+          'Switching step highlights to secondary editor must clear primary collection'
+        );
+        assert.equal(secondaryEditor._getDeltaCalls(), 0);
+        assert.equal(secondaryEditor._createdCollections.length, 1);
+        const secondaryStepCol = secondaryEditor._createdCollections[0];
+        assert.equal(wb._stepDecorations, secondaryStepCol);
+        assert.equal(wb._stepDecorationsEditor, secondaryEditor);
+
+        // 3. _disposeSecondaryMonacoEditor clears and nulls step decorations bound to secondary editor
+        wb._disposeSecondaryMonacoEditor();
+        assert.equal(
+          secondaryStepCol.clearCalls,
+          1,
+          '_disposeSecondaryMonacoEditor must clear secondary step decorations'
+        );
+        assert.equal(secondaryEditor._isDisposed(), true);
+        assert.equal(wb._stepDecorations, null);
+        assert.equal(wb._stepDecorationsEditor, null);
+
+        // Re-bind step decorations to primary and verify disposing another secondary editor does not clear primary
+        wb.activeGroupId = wb.editorGroups[0].id;
+        wb.openFile('a.js', 'alpha');
+        const reboundPrimaryStepCol = wb._stepDecorations;
+        assert.equal(wb._stepDecorationsEditor, primaryEditor);
+        const spareSecondaryEditor = makeMockEditor({ withCollection: true });
+        secGroup.editor = spareSecondaryEditor;
+        wb._disposeSecondaryMonacoEditor();
+        assert.equal(
+          reboundPrimaryStepCol.clearCalls,
+          0,
+          'Disposing secondary editor must not clear primary step decorations'
+        );
+        assert.equal(wb._stepDecorationsEditor, primaryEditor);
+
+        // 4. _updateEditorGitGutter uses createDecorationsCollection (.set() on updates)
+        const gs = wb._getGitState();
+        assert.ok(gs, '_getGitState() should return git state object');
+        gs.initialized = true;
+        gs.headFiles = { 'a.js': 'const a = 0;\n' };
+        wb._updateEditorGitGutter();
+        assert.equal(primaryEditor._getDeltaCalls(), 0);
+        assert.ok(wb._gitGutterDecorations, '_gitGutterDecorations should be created');
+        assert.equal(
+          wb._gitGutterDecorationIds,
+          undefined,
+          '_gitGutterDecorationIds should not be set'
+        );
+        const gutterCol = wb._gitGutterDecorations;
+        assert.ok(gutterCol.items.length > 0, 'Git gutter should produce decorations');
+
+        wb._updateEditorGitGutter();
+        assert.equal(gutterCol.setCalls, 1, 'Subsequent git gutter update should call .set()');
+
+        // 5. _updateEditorConflictDecorations uses createDecorationsCollection (.set() and .clear())
+        wb.files['a.js'] = '<<<<<<< HEAD\nconst a = 1;\n=======\nconst a = 2;\n>>>>>>> branch\n';
+        wb._updateEditorConflictDecorations();
+        assert.equal(primaryEditor._getDeltaCalls(), 0);
+        assert.ok(wb._conflictDecorations, '_conflictDecorations should be created');
+        assert.equal(
+          wb._conflictDecorationIds,
+          undefined,
+          '_conflictDecorationIds should not be set'
+        );
+        const conflictCol = wb._conflictDecorations;
+        assert.equal(
+          conflictCol.items.length,
+          5,
+          'Conflict block should produce 5 whole-line decorations'
+        );
+
+        wb._updateEditorConflictDecorations();
+        assert.equal(conflictCol.setCalls, 1, 'Subsequent conflict update should call .set()');
+
+        wb.files['a.js'] = 'const a = 2;\n';
+        wb._updateEditorConflictDecorations();
+        assert.equal(
+          conflictCol.clearCalls,
+          1,
+          'Resolving conflicts should clear _conflictDecorations'
+        );
+
+        // 6. destroy() clears and nulls all decoration collections
+        wb.files['a.js'] = '<<<<<<< HEAD\nconst a = 1;\n=======\nconst a = 2;\n>>>>>>> branch\n';
+        wb._updateEditorConflictDecorations();
+        const prevStepClears = reboundPrimaryStepCol.clearCalls;
+        const prevGutterClears = gutterCol.clearCalls;
+        const prevConflictClears = conflictCol.clearCalls;
+
+        wb.destroy();
+        assert.equal(
+          reboundPrimaryStepCol.clearCalls,
+          prevStepClears + 1,
+          'destroy() must clear _stepDecorations'
+        );
+        assert.equal(
+          gutterCol.clearCalls,
+          prevGutterClears + 1,
+          'destroy() must clear _gitGutterDecorations'
+        );
+        assert.equal(
+          conflictCol.clearCalls,
+          prevConflictClears + 1,
+          'destroy() must clear _conflictDecorations'
+        );
+        assert.equal(wb._stepDecorations, null);
+        assert.equal(wb._stepDecorationsEditor, null);
+        assert.equal(wb._gitGutterDecorations, null);
+        assert.equal(wb._conflictDecorations, null);
+
+        // 7. Mock editor without createDecorationsCollection skips safely and never calls deltaDecorations
+        const mockWithoutCol = makeMockEditor({
+          withCollection: false,
+          fileGetter: () => wbNoCol.files[wbNoCol.activeFile] || ''
+        });
+        wbNoCol.monaco = { Range: MockRange };
+        wbNoCol.editor = mockWithoutCol;
+        wbNoCol.editorGroups[0].editor = mockWithoutCol;
+        const gsNoCol = wbNoCol._getGitState();
+        assert.ok(gsNoCol, '_getGitState() should return git state object for wbNoCol');
+        gsNoCol.initialized = true;
+        gsNoCol.headFiles = { 'a.js': 'const a = 0;\n' };
+
+        assert.doesNotThrow(() => {
+          wbNoCol.openFile('a.js', 'alpha');
+          wbNoCol._updateEditorGitGutter();
+          wbNoCol._updateEditorConflictDecorations();
+        }, 'Decoration helpers must skip safely when createDecorationsCollection is absent');
+        assert.equal(mockWithoutCol._getDeltaCalls(), 0);
+        assert.equal(wbNoCol._stepDecorations, null);
+        assert.equal(wbNoCol._stepDecorationsEditor, null);
+        assert.equal(wbNoCol._gitGutterDecorations || null, null);
+        assert.equal(wbNoCol._conflictDecorations, null);
+      } finally {
+        try {
+          wb.destroy();
+        } catch (_err) {
+          void _err;
+        }
+        try {
+          wbNoCol.destroy();
+        } catch (_err) {
+          void _err;
+        }
+      }
+    }
+  );
+
+  await registerTest(
+    'tier4',
+    'T4.28',
+    'Terminal history sanitizer enforces caps, deduplicates consecutive entries, scrubs secrets, and handles corrupt input',
+    () => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const wb = new CodeLabWorkbench(container, {
+        labId: 'repl-history-sanitize-test',
+        blank: true,
+        persistState: false
+      });
+      try {
+        // Corrupt / non-array inputs return empty array
+        assert.deepEqual(wb._sanitizeReplHistory(null), []);
+        assert.deepEqual(wb._sanitizeReplHistory(undefined), []);
+        assert.deepEqual(wb._sanitizeReplHistory('ls -la'), []);
+        assert.deepEqual(wb._sanitizeReplHistory({ a: 'ls' }), []);
+        assert.deepEqual(wb._sanitizeReplHistory(42), []);
+
+        // Filtering non-strings, blanks, consecutive duplicates, and secret patterns
+        const mixed = [
+          null,
+          123,
+          '   ',
+          '',
+          '  ls -la  ',
+          'ls -la',
+          'echo hello',
+          'curl -H "Authorization: Bearer super_secret_token_12345" https://api.example.com',
+          'export API_KEY=my_secret_key_value',
+          'PASSWORD=hunter2 ./deploy.sh',
+          'mycli --token=abcdef123456',
+          'mycli --password secretpass',
+          'curl https://alice:s3cr3t@api.example.com/v1',
+          'echo ghp_1234567890abcdef1234567890abcdef1234',
+          'echo sk-live-1234567890abcdef123456',
+          'echo AKIA1234567890ABCDEF',
+          'export NODE_ENV=production',
+          'mkdir -p src/components',
+          'echo hello'
+        ];
+        assert.deepEqual(
+          wb._sanitizeReplHistory(mixed),
+          [
+            'ls -la',
+            'echo hello',
+            'export NODE_ENV=production',
+            'mkdir -p src/components',
+            'echo hello'
+          ],
+          'Sanitizer must drop blanks, non-strings, consecutive duplicates, and secrets while keeping safe commands'
+        );
+
+        // 4096-character cap per command
+        const longCmd = 'echo ' + 'a'.repeat(5000);
+        const sanitizedLong = wb._sanitizeReplHistory([longCmd]);
+        assert.equal(sanitizedLong.length, 1);
+        assert.equal(
+          sanitizedLong[0].length,
+          4096,
+          'Each persisted command must be capped at 4096 characters'
+        );
+
+        // 200-entry cap keeps latest 200 entries
+        const many = [];
+        for (let i = 1; i <= 240; i++) {
+          many.push(`echo cmd-${i}`);
+        }
+        const bounded = wb._sanitizeReplHistory(many);
+        assert.equal(bounded.length, 200, 'Sanitizer must cap history at 200 entries');
+        assert.equal(bounded[0], 'echo cmd-41', 'Sanitizer must retain the latest 200 entries');
+        assert.equal(bounded[199], 'echo cmd-240');
+      } finally {
+        wb.destroy();
+      }
+    }
+  );
+
+  await registerTest(
+    'tier4',
+    'T4.29',
+    'Workspace fork & rename: File menu, Command Palette, Recent modal, Welcome tab, events, dirty flush & quota guard',
+    async () => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const wb = new CodeLabWorkbench(container, {
+        labId: 'ws-fork-rename-src',
+        title: 'Starter Project',
+        blank: true,
+        persistState: true,
+        files: {
+          'index.js': 'console.log("v1");\n',
+          'notes.md': '# Notes\n'
+        }
+      });
+
+      const forkedEvents = [];
+      const renamedEvents = [];
+      wb.on('workspace:forked', (d) => forkedEvents.push(d));
+      wb.on('workspace:renamed', (d) => renamedEvents.push(d));
+
+      try {
+        // 1. File menu includes Fork Workspace & Rename Workspace
+        const menus = wb._getTopbarMenuDefinitions();
+        const fileCmds = (menus.file || []).map((item) => item.cmd);
+        assert.ok(
+          fileCmds.includes('file:fork-workspace'),
+          'File menu must include Fork Workspace'
+        );
+        assert.ok(
+          fileCmds.includes('file:rename-workspace'),
+          'File menu must include Rename Workspace'
+        );
+
+        // 2. Command Palette exposes Fork Workspace & Rename Workspace without duplicates
+        const paletteCmds = wb._getPaletteCommands();
+        const forkPalette = paletteCmds.filter((c) => c.id === 'workbench.action.forkWorkspace');
+        const renamePalette = paletteCmds.filter(
+          (c) => c.id === 'workbench.action.renameWorkspace'
+        );
+        assert.equal(forkPalette.length, 1, 'Command Palette must include Fork Workspace once');
+        assert.equal(renamePalette.length, 1, 'Command Palette must include Rename Workspace once');
+
+        // 3. Rename preserves open tabs and active file, emits workspace:renamed, trims & caps at 80 chars
+        wb.openFile('index.js');
+        wb.openFile('notes.md');
+        const tabsBefore = [...wb.openTabs];
+        const activeBefore = wb.activeFile;
+
+        const emptyRename = await wb.renameWorkspace('   ');
+        assert.equal(emptyRename.ok, false, 'Empty rename must be rejected');
+        assert.equal(wb.title, 'Starter Project');
+
+        const renameRes = await wb.renameWorkspace('  Renamed Workspace  ');
+        assert.equal(renameRes.ok, true);
+        assert.equal(wb.title, 'Renamed Workspace');
+        assert.deepEqual(wb.openTabs, tabsBefore, 'Renaming must not reset open tabs');
+        assert.equal(wb.activeFile, activeBefore, 'Renaming must not reset activeFile');
+        assert.equal(renamedEvents.length, 1);
+        assert.equal(renamedEvents[0].title, 'Renamed Workspace');
+        assert.equal(renamedEvents[0].isActive, true);
+
+        // 4. Fork flushes dirty edits, clones into a new isolated workspace, emits workspace:forked
+        wb.files['index.js'] = 'console.log("dirty-before-fork");\n';
+        wb._dirtyFiles.add('index.js');
+        const forkRes = await wb.forkWorkspace();
+        assert.equal(forkRes.ok, true, 'forkWorkspace should succeed');
+        assert.notEqual(forkRes.labId, 'ws-fork-rename-src');
+        assert.equal(forkRes.title, 'Renamed Workspace (Copy)');
+        assert.equal(wb.labId, forkRes.labId, 'forkWorkspace should switch to forked workspace');
+        assert.equal(
+          wb.files['index.js'],
+          'console.log("dirty-before-fork");\n',
+          'Dirty edits must be flushed into forked workspace'
+        );
+        assert.equal(forkedEvents.length, 1);
+        assert.equal(forkedEvents[0].sourceLabId, 'ws-fork-rename-src');
+        assert.equal(forkedEvents[0].labId, forkRes.labId);
+
+        // 5. Recent Workspaces modal renders Fork & Rename row buttons with accessible aria-labels
+        wb.showOpenRecentWorkspaceModal();
+        const modalSlot = container.querySelector('#cl-modal-slot');
+        const forkBtns = modalSlot.querySelectorAll('[data-cl-fork-workspace]');
+        const renameBtns = modalSlot.querySelectorAll('[data-cl-rename-workspace]');
+        assert.ok(
+          forkBtns.length >= 2,
+          'Recent modal must render Fork buttons for saved workspaces'
+        );
+        assert.ok(
+          renameBtns.length >= 2,
+          'Recent modal must render Rename buttons for saved workspaces'
+        );
+        assert.ok(
+          forkBtns[0].getAttribute('aria-label').includes('Fork workspace'),
+          'Recent modal Fork button must have accessible aria-label'
+        );
+        assert.ok(
+          renameBtns[0].getAttribute('aria-label').includes('Rename workspace'),
+          'Recent modal Rename button must have accessible aria-label'
+        );
+        wb.closeModal({ restoreFocus: false });
+
+        // 6. Welcome tab Recent list renders Fork & Rename row buttons with accessible aria-labels
+        wb.openWelcomeTab();
+        const welcomeHost = container.querySelector('#cl-welcome-host');
+        const welcomeForkBtns = welcomeHost.querySelectorAll(
+          '[data-cl-action="welcome-fork-recent"]'
+        );
+        const welcomeRenameBtns = welcomeHost.querySelectorAll(
+          '[data-cl-action="welcome-rename-recent"]'
+        );
+        assert.ok(welcomeForkBtns.length >= 2, 'Welcome tab Recent list must render Fork buttons');
+        assert.ok(
+          welcomeRenameBtns.length >= 2,
+          'Welcome tab Recent list must render Rename buttons'
+        );
+        assert.ok(
+          welcomeForkBtns[0].getAttribute('aria-label').includes('Fork workspace'),
+          'Welcome tab Fork button must have accessible aria-label'
+        );
+        assert.ok(
+          welcomeRenameBtns[0].getAttribute('aria-label').includes('Rename workspace'),
+          'Welcome tab Rename button must have accessible aria-label'
+        );
+
+        // 7. Public CodeLabWorkbench wrapper exposes forkWorkspace and renameWorkspace
+        const wrapper = new CodeLabWorkbench(document.createElement('div'), {
+          labId: 'wrapper-fork-test',
+          blank: true,
+          persistState: false
+        });
+        assert.equal(typeof wrapper.forkWorkspace, 'function');
+        assert.equal(typeof wrapper.renameWorkspace, 'function');
+        wrapper.destroy();
+      } finally {
+        wb.destroy();
+      }
+    }
+  );
+
+  await registerTest(
+    'tier4',
+    'T4.28',
+    'Terminal command history persists across reloads, hydrates PTY/sessions without double-push, and falls back on corrupt state',
+    async () => {
+      const labId = 'repl-persist-1';
+      let storageKey = '';
+
+      // 1. Run commands in first workbench instance and persist snapshot
+      const c1 = document.createElement('div');
+      document.body.appendChild(c1);
+      const wb1 = new CodeLabWorkbench(c1, {
+        labId,
+        blank: true,
+        persistState: true
+      });
+      storageKey = wb1._storageKey();
+      localStorage.removeItem(storageKey);
+      try {
+        let scheduledCount = 0;
+        const origSchedule = wb1._scheduleSaveState.bind(wb1);
+        wb1._scheduleSaveState = (...args) => {
+          scheduledCount++;
+          return origSchedule(...args);
+        };
+
+        await wb1._handleReplCommand('echo alpha');
+        await wb1._handleReplCommand('echo beta');
+        await wb1._handleReplCommand('echo beta'); // consecutive dup should not re-push
+        await wb1._handleReplCommand('export API_KEY=topsecret123');
+        await wb1._handleReplCommand('echo gamma');
+
+        assert.ok(
+          scheduledCount >= 3,
+          '_handleReplCommand must call _scheduleSaveState when appending commands'
+        );
+        // Secret remains usable in memory for current session, but is scrubbed on save
+        assert.ok(
+          wb1.replHistory.includes('export API_KEY=topsecret123'),
+          'In-memory replHistory may retain current session command'
+        );
+
+        wb1._saveState({ flushFiles: true });
+        const rawSaved = JSON.parse(localStorage.getItem(storageKey) || '{}');
+        assert.deepEqual(
+          rawSaved.replHistory,
+          ['echo alpha', 'echo beta', 'echo gamma'],
+          'Persisted snapshot must include sanitized replHistory without secrets'
+        );
+      } finally {
+        wb1.destroy();
+      }
+
+      // 2. Reload into second workbench instance with same labId
+      const c2 = document.createElement('div');
+      document.body.appendChild(c2);
+      const wb2 = new CodeLabWorkbench(c2, {
+        labId,
+        blank: true,
+        persistState: true
+      });
+      try {
+        assert.deepEqual(
+          wb2.replHistory,
+          ['echo alpha', 'echo beta', 'echo gamma'],
+          'Reloaded workbench must hydrate persisted replHistory'
+        );
+        if (wb2.ptyEngine) {
+          assert.deepEqual(
+            wb2.ptyEngine.history,
+            ['echo alpha', 'echo beta', 'echo gamma'],
+            'PTYTerminalEngine must be seeded with persisted history'
+          );
+          assert.notEqual(
+            wb2.ptyEngine.history,
+            wb2.replHistory,
+            'PTYTerminalEngine must receive a shallow copy to prevent shared-reference double pushes'
+          );
+          // Submitting via ptyEngine must not double-push into either array
+          wb2.ptyEngine.buffer = 'echo delta';
+          wb2.ptyEngine.cursor = wb2.ptyEngine.buffer.length;
+          wb2.ptyEngine.submitLine();
+          await new Promise((r) => setTimeout(r, 20));
+          assert.equal(
+            wb2.ptyEngine.history.filter((c) => c === 'echo delta').length,
+            1,
+            'ptyEngine.history must contain submitted command exactly once'
+          );
+          assert.equal(
+            wb2.replHistory.filter((c) => c === 'echo delta').length,
+            1,
+            'wb.replHistory must contain submitted command exactly once'
+          );
+        }
+
+        // New terminal session inherits workspace history without sharing reference
+        const sess1Id = wb2._activeTerminalSessionId || 'session-1';
+        const sess2Id = wb2.createTerminalSession('bash-2');
+        assert.deepEqual(
+          wb2.replHistory.slice(0, 3),
+          ['echo alpha', 'echo beta', 'echo gamma'],
+          'New terminal tab must inherit workspace replHistory'
+        );
+        await wb2._handleReplCommand('echo only-in-tab-2', { sessionId: sess2Id });
+        wb2.switchTerminalSession(sess1Id);
+        assert.equal(
+          wb2.replHistory.includes('echo only-in-tab-2'),
+          false,
+          'Switching back to session 1 must preserve per-session history isolation'
+        );
+      } finally {
+        wb2.destroy();
+      }
+
+      // 3. Corrupt savedState.replHistory falls back cleanly
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify({
+          replHistory: { corrupt: true },
+          updatedAt: Date.now()
+        })
+      );
+      const c3 = document.createElement('div');
+      document.body.appendChild(c3);
+      const wb3 = new CodeLabWorkbench(c3, {
+        labId,
+        blank: true,
+        persistState: true
+      });
+      try {
+        assert.deepEqual(
+          wb3.replHistory,
+          [],
+          'Corrupt savedState.replHistory must fall back to an empty array'
+        );
+      } finally {
+        wb3.destroy();
+        localStorage.removeItem(storageKey);
       }
     }
   );

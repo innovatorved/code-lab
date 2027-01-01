@@ -82,11 +82,33 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 5. **Single Source of Truth for Version & Counts**:
    - `package.json.version` is injected into `dist/*` by `tools/bundle.js`. Do not hardcode stale version strings in `src/` or documentation (`tests/test-version-sync.js` verifies version and capability count sync).
 
+## Branch Protection (`main` Ruleset)
+
+The `main` branch is protected by an active GitHub Repository Ruleset versioned in `.github/rulesets/main-protection.json`:
+
+- **Pull requests required**: Direct pushes to `main` are blocked, with no bypass actors enabled for routine pushes. All changes — including documentation updates and release version bumps — must be merged via a pull request.
+- **Solo-maintainer self-merge**: `required_approving_review_count` is set to `0` so a solo maintainer can merge as soon as all required CI checks pass without waiting for an external reviewer.
+- **All 5 CI checks required (strict)**: Pull requests must be up to date with `main` and pass all 5 unconditional status checks from `.github/workflows/ci.yml`:
+  - `Build and test`
+  - `Unit tests (Node 20)`
+  - `Unit tests (Node 22)`
+  - `Unit tests (Node 24)`
+  - `Browser tests`
+- **No deletion or force pushes**: Branch deletion and non-fast-forward force pushes on `main` are blocked.
+- **Keep CI jobs unconditional**: Do not add `paths` or `paths-ignore` filters to `.github/workflows/ci.yml`, so required status checks never hang in a pending state on docs-only or workflow-only pull requests.
+
+> **Repository administrator setup**: To activate or re-sync the ruleset on GitHub, import `.github/rulesets/main-protection.json` under **Settings → Rules → Rulesets → New ruleset → Import a ruleset**, or apply it via the GitHub REST API:
+>
+> ```bash
+> gh api --method POST repos/innovatorved/code-lab/rulesets \
+>   --input .github/rulesets/main-protection.json
+> ```
+
 ## Pull Request Checklist
 
 - [ ] `bun run typecheck`, `bun run typecheck:strict`, `bun run lint`, `bun run format:check`, `bun run check:boundaries`, and `bun audit` pass with zero errors.
-- [ ] `bun run build` succeeds, `examples/cloud-ide` builds cleanly, `bun run check:size` passes, and `bun run pack:check` passes.
-- [ ] `bun run tests/run-all.js` and `node tests/run-all.js` pass all suites.
+- [ ] `bun run build` succeeds, `examples/cloud-ide` builds cleanly, `bun run check:size` passes, `node tests/test-theme-contrast.js` passes, and `bun run pack:check` passes.
+- [ ] `bun run tests/run-all.js` and `node tests/run-all.js` pass all suites (including `tests/test-version-sync.js`).
 - [ ] `bun run test:browser` passes all Playwright Chromium specs.
 - [ ] New features or bug fixes include regression tests in `tests/`.
 
@@ -96,11 +118,26 @@ Releases of `@innovatorved/code-lab` are published through the protected GitHub 
 
 ### One-Time Repository & npm Setup
 
-1. **GitHub Environment (`npm-release`)**:
+1. **GitHub Branch Ruleset (`main`)**:
+   - Import `.github/rulesets/main-protection.json` under **Settings → Rules → Rulesets** (or apply it via `gh api`) so `main` stays green and release runs on `refs/heads/main` never fail `verify`.
+2. **GitHub Environment (`npm-release`)**:
    - In GitHub repository **Settings → Environments**, create an environment named `npm-release`.
    - Enable **Required reviewers** and add the repository maintainer(s) so every publish requires explicit manual approval.
-   - Restrict deployment branches to `main`.
-2. **npm Trusted Publishing**:
+   - Disable admin bypass (`can_admins_bypass: false`, i.e., uncheck **Allow administrators to bypass configured protection rules**) so even repository administrators cannot bypass the reviewer or branch policy.
+   - Set **Deployment branches and tags** to **Selected branches and tags** (`deployment_branch_policy: { "protected_branches": false, "custom_branch_policies": true }`) and add a custom branch rule allowing only `main` (`{ "name": "main", "type": "branch" }`).
+   - Note: When updating the environment via `PUT /repos/innovatorved/code-lab/environments/npm-release`, always include the existing `reviewers` payload so required reviewer rules are not overwritten.
+   - Before triggering a production release, audit the live environment policy with `gh api`:
+
+     ```bash
+     # Verify deployment_branch_policy, can_admins_bypass, and required_reviewers
+     gh api repos/innovatorved/code-lab/environments/npm-release \
+       --jq '{can_admins_bypass, deployment_branch_policy, protection_rules}'
+
+     # Verify that only the `main` branch is allowed to deploy to `npm-release`
+     gh api repos/innovatorved/code-lab/environments/npm-release/deployment-branch-policies \
+       --jq '.branch_policies'
+     ```
+3. **npm Trusted Publishing**:
    - On npmjs.com, open `@innovatorved/code-lab` → **Settings → Trusted Publisher** and link the GitHub Actions publisher:
      - **Organization / user**: `innovatorved`
      - **Repository**: `code-lab`
@@ -108,30 +145,37 @@ Releases of `@innovatorved/code-lab` are published through the protected GitHub 
      - **Environment name**: `npm-release`
    - Do **not** configure an `NPM_TOKEN` repository secret; the publish job exchanges a short-lived OIDC token (`id-token: write`) directly with npm (`npm publish --provenance --access public`).
 
-### Preparing a Release Commit on `main`
+### Preparing a Release Pull Request for `main`
 
-Before triggering the release workflow, update the version consistently across all synced surfaces and add a `## [<version>] - YYYY-MM-DD` section to `CHANGELOG.md`:
+Because `main` requires pull requests and passing CI checks, prepare every release bump on a release branch (for example `chore/release-0.12.0`) and merge it via a pull request. Update the version consistently across all synced surfaces and add a `## [<version>] - YYYY-MM-DD` section to `CHANGELOG.md`:
 
 - `package.json` (`version`)
 - All six private workspace manifests under `packages/*/package.json` (`@code-lab/commands`, `@code-lab/core`, `@code-lab/fs`, `@code-lab/settings`, `@code-lab/sql`, `@code-lab/ui`)
 - `src/index.ts` (line 2 banner comment) and `src/workbench.ts` (`CODELAB_VERSION`)
 - `examples/cloud-ide/package.json`, `examples/cloud-ide/src/pages/index.astro`, `examples/index.html`, `README.md`, and `ARCHITECTURE.md`
 
-Run the full local pre-release verification suite before pushing to `main`:
+Run the full local pre-release verification suite on your release branch before opening a pull request targeting `main`:
 
 ```bash
 bun install --frozen-lockfile
 bun run typecheck
 bun run typecheck:strict
 bun run lint
+bun run format:check
 bun run check:boundaries
 bun audit
 bun run build
+(cd examples/cloud-ide && bun install --frozen-lockfile && bun run build)
 bun run check:size
+node tests/test-theme-contrast.js
 bun run tests/run-all.js
 node tests/run-all.js
 bun run pack:check
 ```
+
+Open a pull request into `main`, wait for all 5 required CI checks (including `tests/test-version-sync.js`) to pass, and merge the pull request before triggering `.github/workflows/release.yml`.
+
+The release workflow also verifies that a clean rebuild of `dist/` and `examples/cloud-ide/public/dist/` is byte-for-byte reproducible via `sha256sum` before packing the release tarball.
 
 ### Triggering `.github/workflows/release.yml`
 

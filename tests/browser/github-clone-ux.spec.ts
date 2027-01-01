@@ -557,4 +557,111 @@ test.describe('Cloud IDE GitHub Clone Ergonomics (errors, token retry, truncatio
     expect(afterRetry.retriedFile).toContain('retried into isolated workspace');
     expect(afterRetry.prevSavedFile).toBe('export const safe = true;\n');
   });
+
+  test('splits static alert summary from rate-limit countdown and links repo input error attributes', async ({
+    page
+  }) => {
+    await page.route('https://api.github.com/**', async (route) => {
+      if (route.request().method() === 'OPTIONS') {
+        await route.fulfill({
+          status: 204,
+          headers: {
+            'access-control-allow-origin': '*',
+            'access-control-allow-methods': 'GET, OPTIONS',
+            'access-control-allow-headers': 'authorization, accept, content-type',
+            'access-control-expose-headers': 'X-RateLimit-Remaining, X-RateLimit-Reset'
+          }
+        });
+        return;
+      }
+      const resetEpochSec = Math.ceil((Date.now() + 4500) / 1000);
+      await route.fulfill({
+        status: 403,
+        headers: {
+          'content-type': 'application/json',
+          'access-control-allow-origin': '*',
+          'access-control-expose-headers': 'X-RateLimit-Remaining, X-RateLimit-Reset',
+          'x-ratelimit-remaining': '0',
+          'x-ratelimit-reset': String(resetEpochSec)
+        },
+        body: JSON.stringify({ message: 'API rate limit exceeded for 203.0.113.10' })
+      });
+    });
+
+    await page.route('https://data.jsdelivr.com/**', async (route) => {
+      await route.fulfill({ status: 404, body: 'Not Found' });
+    });
+
+    await page.goto('/cloud-ide?_source=astro');
+    await page.fill('#landing-repo-input', 'acme/a11y-quota-repo');
+    await page.click('#landing-clone-btn');
+
+    const errorPanel = page.locator('#clone-error-panel');
+    const errorSummary = page.locator('#clone-error-summary');
+    const countdown = page.locator('#clone-rate-limit-countdown');
+    const rateLimitStatus = page.locator('#clone-rate-limit-status');
+    const repoInput = page.locator('#landing-repo-input');
+
+    await expect(errorPanel).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('#clone-error-code')).toHaveText('RATE_LIMITED');
+    await expect(countdown).toContainText(/Resets in \d+s/);
+
+    // Outer panel has no role="alert" or aria-live; static summary owns role="alert" aria-atomic="true"
+    await expect(errorPanel).not.toHaveAttribute('role', 'alert');
+    await expect(errorPanel).not.toHaveAttribute('aria-live', /.+/);
+    await expect(errorSummary).toHaveAttribute('role', 'alert');
+    await expect(errorSummary).toHaveAttribute('aria-atomic', 'true');
+    await expect(errorSummary.locator('#clone-error-code')).toBeVisible();
+    await expect(errorSummary.locator('#clone-error-message')).toBeVisible();
+    await expect(errorSummary.locator('#clone-error-hint')).toBeVisible();
+
+    // Countdown is outside the alert region and marked aria-live="off"
+    await expect(errorSummary.locator('#clone-rate-limit-countdown')).toHaveCount(0);
+    await expect(countdown).toHaveAttribute('aria-live', 'off');
+    await expect(rateLimitStatus).toHaveAttribute('role', 'status');
+    await expect(rateLimitStatus).toHaveText('');
+
+    // Repo input exposes aria-invalid and aria-describedby linking message + hint
+    await expect(repoInput).toHaveAttribute('aria-invalid', 'true');
+    await expect(repoInput).toHaveAttribute(
+      'aria-describedby',
+      'clone-error-message clone-error-hint'
+    );
+
+    // Move focus to token input and observe live-region mutations while countdown ticks to zero
+    await page.locator('#landing-token-input').focus();
+    await page.evaluate(() => {
+      const summary = document.getElementById('clone-error-summary');
+      const status = document.getElementById('clone-rate-limit-status');
+      (window as any).__a11yLog = { alertMutations: 0, statusUpdates: [] as string[] };
+      if (summary) {
+        new MutationObserver(() => {
+          (window as any).__a11yLog.alertMutations++;
+        }).observe(summary, { childList: true, subtree: true, characterData: true });
+      }
+      if (status) {
+        new MutationObserver(() => {
+          const text = (status.textContent || '').trim();
+          if (text) (window as any).__a11yLog.statusUpdates.push(text);
+        }).observe(status, { childList: true, subtree: true, characterData: true });
+      }
+    });
+
+    await expect(countdown).toContainText('Quota reset', { timeout: 10_000 });
+    await expect(rateLimitStatus).toContainText('Quota reset');
+
+    const a11yAfterReset = await page.evaluate(() => ({
+      log: (window as any).__a11yLog,
+      activeId: document.activeElement ? document.activeElement.id : ''
+    }));
+    expect(a11yAfterReset.log.alertMutations).toBe(0);
+    expect(a11yAfterReset.log.statusUpdates).toHaveLength(1);
+    expect(a11yAfterReset.log.statusUpdates[0]).toContain('Quota reset');
+    expect(a11yAfterReset.activeId).toBe('landing-token-input');
+
+    // Editing #landing-repo-input clears aria-invalid and aria-describedby
+    await repoInput.type('x');
+    await expect(repoInput).not.toHaveAttribute('aria-invalid', /.+/);
+    await expect(repoInput).not.toHaveAttribute('aria-describedby', /.+/);
+  });
 });

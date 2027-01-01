@@ -1,4 +1,5 @@
 ---
+import githubRoutingScript from '../lib/github-routing.js?raw';
 // Static 404 fallback for GitHub Pages and static hosts without _redirects support.
 // Rewrites /github/* and /github.com/* paths back into Cloud IDE without server rendering.
 ---
@@ -10,31 +11,84 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>code-lab — Opening Repository...</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <script is:inline set:html={githubRoutingScript}></script>
   <script is:inline>
     (function () {
-      var pathname = window.location.pathname || '/';
-      var ghMatch = pathname.match(/^(.*?)\/(?:github|github\.com)(?:\/(.*))?$/i);
-      if (ghMatch) {
-        var basePrefix = ghMatch[1] || '';
-        var rootUrl = (basePrefix ? basePrefix + '/' : '/');
-        var stored = false;
+      function resolveSameOriginUrl(candidate) {
         try {
-          sessionStorage.setItem('codelab:gh-route-fallback', pathname);
-          stored = true;
+          var resolved = new URL(candidate, window.location.origin);
+          if (resolved.origin !== window.location.origin) {
+            return null;
+          }
+          return resolved.href;
         } catch (err) {
           void err;
+          return null;
         }
-        if (stored) {
-          window.location.replace(rootUrl);
+      }
+
+      var routing = window.__codelabGitHubRouting;
+      // Shared matcher handles arbitrary subpath prefixes before /github/ and /github\.com/
+      var plan = routing && typeof routing.build404FallbackPlan === 'function'
+        ? routing.build404FallbackPlan(window.location)
+        : null;
+      if (plan && plan.matched) {
+        var safeRootUrl = resolveSameOriginUrl(plan.rootUrl);
+        var safeNoStorageUrl = resolveSameOriginUrl(plan.noStorageRedirectUrl);
+        if (safeRootUrl) {
+          var stored = false;
+          try {
+            sessionStorage.setItem(
+              (routing && routing.FALLBACK_STORAGE_KEY) || 'codelab:gh-route-fallback',
+              plan.fallbackValue
+            );
+            stored = true;
+          } catch (err) {
+            void err;
+          }
+          if (stored) {
+            window.location.replace(safeRootUrl);
+            return;
+          }
+          window.location.replace(safeNoStorageUrl || safeRootUrl);
           return;
         }
-        var rawTail = (ghMatch[2] || '').replace(/^\/+|\/+$/g, '');
-        if (rawTail) {
-          window.location.replace(rootUrl + '?repo=' + encodeURIComponent('https://github.com/' + rawTail));
-          return;
+      } else if (!routing) {
+        var pathname = window.location.pathname || '/';
+        var hasUnsafePrefix = /^\/[\/\\]/.test(pathname) || pathname.indexOf('\\') !== -1;
+        var ghMatch = !hasUnsafePrefix
+          ? pathname.match(/^(\/cloud-ide)?\/(?:github|github\.com)(?:\/(.*))?$/i)
+          : null;
+        if (ghMatch) {
+          var basePrefix = ghMatch[1] ? '/cloud-ide' : '';
+          var rootCandidate = basePrefix ? basePrefix + '/' : '/';
+          var rootUrl = resolveSameOriginUrl(rootCandidate);
+          if (rootUrl) {
+            var storedFallback = false;
+            try {
+              sessionStorage.setItem('codelab:gh-route-fallback', pathname);
+              storedFallback = true;
+            } catch (err) {
+              void err;
+            }
+            if (storedFallback) {
+              window.location.replace(rootUrl);
+              return;
+            }
+            var rawTail = (ghMatch[2] || '').replace(/^\/+|\/+$/g, '');
+            if (rawTail) {
+              var fallbackUrl = resolveSameOriginUrl(
+                rootCandidate + '?repo=' + encodeURIComponent('https://github.com/' + rawTail)
+              );
+              if (fallbackUrl) {
+                window.location.replace(fallbackUrl);
+                return;
+              }
+            }
+            window.location.replace(rootUrl);
+            return;
+          }
         }
-        window.location.replace(rootUrl);
-        return;
       }
       try {
         var saved = localStorage.getItem('codelab:cloud-ide:theme');

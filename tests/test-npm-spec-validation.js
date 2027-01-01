@@ -418,11 +418,22 @@ async function runSuite() {
     for (const u of requestedUrls) {
       const parsed = new URL(u);
       assert.ok(
-        ['https://cdn.jsdelivr.net', 'https://unpkg.com', 'https://esm.sh'].includes(parsed.origin),
+        [
+          'https://cdn.jsdelivr.net',
+          'https://data.jsdelivr.com',
+          'https://unpkg.com',
+          'https://esm.sh'
+        ].includes(parsed.origin),
         `unexpected CDN origin: ${u}`
       );
       if (parsed.origin === 'https://cdn.jsdelivr.net') {
         assert.ok(parsed.pathname.startsWith('/npm/'), `escaped /npm/ namespace: ${u}`);
+      }
+      if (parsed.origin === 'https://data.jsdelivr.com') {
+        assert.ok(
+          parsed.pathname.startsWith('/v1/packages/npm/'),
+          `escaped /v1/packages/npm/ namespace: ${u}`
+        );
       }
       assert.ok(!parsed.pathname.includes('/gh/'), `escaped into /gh/ path: ${u}`);
     }

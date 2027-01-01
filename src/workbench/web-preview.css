@@ -1,0 +1,1435 @@
+/* Web Preview surface */
+.codelab-preview {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  gap: 8px;
+}
+
+.codelab-preview-chrome {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  padding: 5px 8px;
+  background: var(--cl-bg-panel);
+  border: 1px solid var(--cl-border);
+  border-radius: var(--cl-radius-md);
+  flex-shrink: 0;
+  position: relative;
+}
+
+.codelab-preview-nav {
+  display: flex;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.codelab-preview-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  background: transparent;
+  color: var(--cl-fg-muted);
+  border: 1px solid transparent;
+  border-radius: var(--cl-radius-sm);
+  cursor: pointer;
+}
+
+.codelab-preview-btn:hover:not(:disabled) {
+  background: var(--cl-bg-hover);
+  color: var(--cl-fg);
+}
+.codelab-preview-btn.active {
+  background: var(--cl-bg-active);
+  color: var(--cl-fg);
+  border-color: var(--cl-border-strong);
+}
+.codelab-preview-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.codelab-preview-reload-btn {
+  position: relative;
+}
+
+.codelab-preview-reload-btn.has-pending-changes {
+  color: var(--cl-accent, #4f9cf9);
+  border-color: var(--cl-accent, #4f9cf9);
+  background: color-mix(in srgb, var(--cl-accent, #4f9cf9) 14%, transparent);
+}
+
+.codelab-preview-reload-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cl-amber, #f59e0b);
+  box-shadow: 0 0 0 1.5px var(--cl-bg-panel);
+  pointer-events: none;
+}
+
+.codelab-preview-reload-badge[hidden] {
+  display: none;
+}
+
+.codelab-preview-auto-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cl-fg-faint);
+  flex-shrink: 0;
+}
+
+[data-cl-action='preview-auto-reload-toggle'].active .codelab-preview-auto-dot {
+  background: var(--cl-green, #22c55e);
+}
+
+[data-cl-action='preview-popout']:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.codelab-preview-port-select {
+  width: 100%;
+  height: 28px;
+  background: var(--cl-bg-elevated);
+  color: var(--cl-fg);
+  border: 1px solid var(--cl-border);
+  border-radius: var(--cl-radius-sm);
+  font-size: 12px;
+  padding: 0 8px;
+}
+
+.codelab-preview-url-wrap {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px 0 8px;
+  background: var(--cl-bg);
+  border: 1px solid var(--cl-border);
+  border-radius: var(--cl-radius-sm);
+}
+
+.codelab-preview-url-wrap:focus-within {
+  border-color: var(--cl-border-strong);
+}
+
+.codelab-preview-url-input {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 0;
+  height: 100%;
+  background: transparent;
+  color: var(--cl-fg);
+  border: 0;
+  font-family: var(--cl-font-mono);
+  font-size: 11.5px;
+  padding: 0;
+}
+
+.codelab-preview-url-input:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.codelab-preview-port-badge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: var(--cl-radius-sm);
+  background: var(--cl-bg-elevated);
+  border: 1px solid var(--cl-border);
+  color: var(--cl-accent, #60a5fa);
+  font-family: var(--cl-font-mono);
+  font-size: 10.5px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.codelab-preview-port-badge[hidden] {
+  display: none;
+}
+
+.codelab-preview-modes {
+  display: flex;
+  gap: 4px;
+  width: 100%;
+}
+
+.codelab-preview-viewport-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.codelab-preview-dim-input {
+  width: 56px;
+  height: 28px;
+  padding: 0 6px;
+  background: var(--cl-bg);
+  color: var(--cl-fg);
+  border: 1px solid var(--cl-border);
+  border-radius: var(--cl-radius-sm);
+  font-family: var(--cl-font-mono);
+  font-size: 11px;
+  text-align: center;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.codelab-preview-dim-input::-webkit-outer-spin-button,
+.codelab-preview-dim-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.codelab-preview-dim-input:focus {
+  border-color: var(--cl-border-strong);
+}
+
+.codelab-preview-dim-sep {
+  font-size: 11px;
+  color: var(--cl-fg-muted);
+  user-select: none;
+}
+
+.codelab-preview-zoom-select {
+  height: 28px;
+  padding: 0 6px;
+  background: var(--cl-bg-elevated);
+  color: var(--cl-fg);
+  border: 1px solid var(--cl-border);
+  border-radius: var(--cl-radius-sm);
+  font-size: 11px;
+  flex: 0 0 auto;
+}
+
+.codelab-preview-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* CSP badge: which remote hosts the current preview may reach. */
+.codelab-preview-csp {
+  flex: 0 0 auto;
+  font-size: 11px;
+  line-height: 18px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--cl-border);
+  color: var(--cl-fg-muted);
+  background: var(--cl-bg-elevated);
+}
+
+.codelab-preview-csp--blocked {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--cl-red);
+  border-color: var(--cl-red);
+}
+
+.codelab-preview-csp--blocked[hidden] {
+  display: none;
+}
+
+.codelab-preview-more {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.codelab-preview-more__popover {
+  width: 280px;
+  max-width: calc(100vw - 24px);
+  white-space: normal;
+  z-index: 60;
+}
+
+.codelab-preview-more__popover .codelab-toolbar-overflow__item.active {
+  background: var(--cl-bg-active);
+}
+
+.codelab-preview-more__popover .codelab-toolbar-overflow__item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.codelab-preview-more__csp {
+  display: block;
+  max-width: none;
+  white-space: normal;
+  word-break: break-word;
+  border-radius: var(--cl-radius-sm);
+  padding: 4px 8px;
+  font-family: var(--cl-font-mono);
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--cl-fg);
+  background: var(--cl-bg);
+}
+
+.codelab-preview-more__csp-desc {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--cl-fg-muted);
+}
+
+.codelab-preview-viewport {
+  flex: 1 1 auto;
+  min-height: 120px;
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  background: var(--cl-bg);
+  border: 1px solid var(--cl-border);
+  border-radius: var(--cl-radius-md);
+  overflow: auto;
+}
+
+.codelab-preview-stage {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+@media (min-width: 769px) {
+  .codelab-preview.has-console-open .codelab-preview-viewport {
+    min-height: 220px;
+  }
+}
+
+.codelab-splitter-preview-console {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 8px;
+  margin: -4px 0;
+  cursor: row-resize;
+  background: transparent;
+  position: relative;
+  flex-shrink: 0;
+  z-index: 4;
+}
+
+.codelab-splitter-preview-console::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 5px;
+  transform: translateY(-50%);
+  background: transparent;
+  transition: background 120ms ease;
+  pointer-events: none;
+}
+
+.codelab-splitter-preview-console:hover::before,
+.codelab-splitter-preview-console.is-dragging::before,
+.codelab-splitter-preview-console:focus-visible::before {
+  background: var(--cl-border-strong);
+}
+
+.codelab-splitter-preview-console:focus-visible {
+  outline: 1px solid var(--cl-focus-border, var(--cl-border-strong));
+  outline-offset: -1px;
+  border-radius: var(--cl-radius-sm);
+}
+
+.codelab-splitter-preview-console__grip {
+  width: 36px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--cl-border-strong);
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+  transition:
+    background 120ms ease,
+    width 120ms ease;
+}
+
+.codelab-splitter-preview-console:hover .codelab-splitter-preview-console__grip,
+.codelab-splitter-preview-console.is-dragging .codelab-splitter-preview-console__grip {
+  width: 48px;
+  background: var(--cl-fg-muted);
+}
+
+.codelab-preview-iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #ffffff;
+  transform-origin: top left;
+}
+
+.codelab-preview-viewport--tablet,
+.codelab-preview-viewport--mobile,
+.codelab-preview-viewport--custom {
+  align-items: flex-start;
+  padding: 12px;
+  background: var(--cl-bg-subtle, var(--cl-bg));
+}
+
+.codelab-preview-viewport--tablet .codelab-preview-stage,
+.codelab-preview-viewport--mobile .codelab-preview-stage,
+.codelab-preview-viewport--custom .codelab-preview-stage {
+  flex: 0 0 auto;
+  box-shadow:
+    0 0 0 1px var(--cl-border),
+    0 4px 16px rgba(0, 0, 0, 0.12);
+}
+
+.codelab-preview-viewport--tablet .codelab-preview-iframe {
+  width: 768px;
+  height: 1024px;
+}
+
+.codelab-preview-viewport--mobile .codelab-preview-iframe {
+  width: 375px;
+  height: 667px;
+}
+
+.codelab-preview-hint {
+  font-size: 11px;
+  color: var(--cl-fg-faint);
+}
+
+.codelab-preview-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 28px 20px;
+  text-align: center;
+  border-top: 1px solid var(--cl-border);
+  background: var(--cl-bg-subtle, transparent);
+}
+
+.codelab-preview-empty__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  color: var(--cl-accent, #4f9cf9);
+  background: color-mix(in srgb, var(--cl-accent, #4f9cf9) 14%, transparent);
+}
+
+.codelab-preview-empty__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cl-fg);
+}
+
+.codelab-preview-empty__text {
+  max-width: 440px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--cl-fg-muted);
+}
+
+.codelab-preview-empty__text code,
+.codelab-preview-empty__hint code {
+  font-family: var(--cl-font-mono);
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--cl-fg, #fff) 8%, transparent);
+}
+
+.codelab-preview-empty__hint {
+  font-size: 11px;
+  color: var(--cl-fg-faint);
+}
+
+/* ── Split-Pane Web Preview, Maximize Mode & Inline Console ─────────────── */
+.codelab-workspace.has-preview-split {
+  grid-template-columns: minmax(260px, 1fr) 5px minmax(240px, var(--cl-preview-split-width, 44%));
+}
+
+.codelab.files-collapsed .codelab-workspace.has-preview-split {
+  grid-template-columns: minmax(260px, 1fr) 5px minmax(240px, var(--cl-preview-split-width, 44%));
+}
+
+.codelab-preview-split {
+  display: none;
+  flex-direction: column;
+  width: 100%;
+  /* Width comes from the grid track so the pane can shrink with the viewport. */
+  min-width: 0;
+  height: 100%;
+  background: var(--cl-bg-panel);
+  border-left: 1px solid var(--cl-border);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.codelab-splitter-preview {
+  display: none;
+  width: var(--cl-target-min);
+  justify-self: center;
+  cursor: col-resize;
+  background: transparent;
+  position: relative;
+  flex-shrink: 0;
+  z-index: 5;
+}
+
+.codelab-splitter-preview::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 5px;
+  transform: translateX(-50%);
+  background: transparent;
+  transition: background 120ms ease;
+  pointer-events: none;
+}
+
+.codelab-splitter-preview:hover::before,
+.codelab-splitter-preview.is-dragging::before {
+  background: var(--cl-border-strong);
+}
+
+.codelab-preview-split .codelab-preview {
+  padding: 8px;
+  height: 100%;
+  box-sizing: border-box;
+}
+
+.codelab-preview.is-maximized {
+  position: fixed !important;
+  inset: 12px !important;
+  z-index: 9999 !important;
+  height: calc(100vh - 24px) !important;
+  width: calc(100vw - 24px) !important;
+  padding: 10px !important;
+  background: var(--cl-bg-elevated, #0f1117) !important;
+  border: 1px solid var(--cl-border-strong) !important;
+  border-radius: var(--cl-radius-lg, 10px) !important;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72) !important;
+  box-sizing: border-box !important;
+}
+
+.codelab-preview-btn[data-cl-action='preview-console-toggle'] {
+  width: auto;
+  min-width: 26px;
+  padding: 0 6px;
+  gap: 4px;
+}
+
+.codelab-preview-console-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--cl-bg-hover);
+  color: var(--cl-fg-muted);
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.codelab-preview-console-pill.has-errors {
+  background: var(--cl-red-muted, rgba(239, 68, 68, 0.16));
+  color: var(--cl-red, #ef4444);
+}
+
+.codelab-preview-console-pill.has-warnings {
+  background: var(--cl-callout-warning-bg, rgba(245, 158, 11, 0.16));
+  color: var(--cl-amber, #f59e0b);
+}
+
+.codelab-preview-console-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.codelab-preview-console-badge--error {
+  color: var(--cl-red, #ef4444);
+}
+
+.codelab-preview-console-badge--warn {
+  color: var(--cl-amber, #f59e0b);
+}
+
+.codelab-preview-console {
+  display: flex;
+  flex-direction: column;
+  min-height: 120px;
+  background: var(--cl-bg-panel);
+  border: 1px solid var(--cl-border);
+  border-radius: var(--cl-radius-md);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.codelab-preview-console__body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 6px 10px;
+  font-family: var(--cl-font-mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.codelab-preview-console__empty {
+  color: var(--cl-fg-faint);
+  font-style: italic;
+  padding: 8px 0;
+}
+
+.codelab-preview-console__row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--cl-border) 45%, transparent);
+  word-break: break-word;
+}
+
+.codelab-preview-console__row--warn {
+  color: var(--cl-amber, #f59e0b);
+}
+
+.codelab-preview-console__row--error {
+  color: var(--cl-red, #ef4444);
+}
+
+.codelab-preview-console__row--repl-in {
+  color: var(--cl-fg);
+  background: color-mix(in srgb, var(--cl-bg-hover) 55%, transparent);
+}
+
+.codelab-preview-console__row--repl-out {
+  color: var(--cl-green, #34d399);
+}
+
+.codelab-preview-console__row--repl-error {
+  color: var(--cl-red, #ef4444);
+  background: var(--cl-red-muted, rgba(239, 68, 68, 0.08));
+}
+
+.codelab-preview-console__prefix {
+  flex-shrink: 0;
+  font-weight: 700;
+  user-select: none;
+}
+
+.codelab-preview-console__prefix--in {
+  color: var(--cl-fg-muted);
+}
+
+.codelab-preview-console__prefix--out {
+  color: var(--cl-green, #34d399);
+}
+
+.codelab-preview-console__prefix--err {
+  color: var(--cl-red, #ef4444);
+}
+
+.codelab-preview-console__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: pre-wrap;
+}
+
+.codelab-preview-console__time {
+  color: var(--cl-fg-faint);
+  flex-shrink: 0;
+  font-size: 10.5px;
+}
+
+.codelab-preview-console__source-link {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  color: var(--cl-fg-muted);
+  font-family: var(--cl-font-mono);
+  font-size: 10.5px;
+  text-decoration: underline;
+  cursor: pointer;
+  border-radius: var(--cl-radius-sm);
+}
+
+.codelab-preview-console__source-link:hover,
+.codelab-preview-console__source-link:focus-visible {
+  color: var(--cl-fg);
+  background: var(--cl-bg-hover);
+}
+
+.codelab-preview-console__source-external {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--cl-fg-faint);
+  font-family: var(--cl-font-mono);
+  font-size: 10.5px;
+}
+
+.codelab-preview-console__error-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 10px;
+  background: var(--cl-red-muted, rgba(239, 68, 68, 0.12));
+  border-bottom: 1px solid color-mix(in srgb, var(--cl-red, #ef4444) 35%, transparent);
+  color: var(--cl-red, #ef4444);
+  font-family: var(--cl-font-mono);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.codelab-preview-console__error-strip-msg {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.codelab-preview-console__repl {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-top: 1px solid var(--cl-border);
+  background: var(--cl-input-bg, var(--cl-bg-elevated));
+  flex-shrink: 0;
+}
+
+.codelab-preview-console__repl-prompt {
+  color: var(--cl-fg-muted);
+  font-family: var(--cl-font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  user-select: none;
+}
+
+.codelab-preview-console__repl-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--cl-fg);
+  font-family: var(--cl-font-mono);
+  font-size: 11.5px;
+  padding: 2px 0;
+}
+
+.codelab-preview-console__repl-input:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.codelab-preview-console__repl-input:focus-visible {
+  outline: 1px solid var(--cl-focus-border, var(--cl-border-strong));
+  outline-offset: 1px;
+}
+
+.codelab-preview-console__repl-input::placeholder {
+  color: var(--cl-fg-faint);
+}
+
+/* ── Ports, Mini HTTP Client & Network Inspector Drawer UI ──────────────── */
+.codelab-ports-panel {
+  display: grid;
+  grid-template-columns: minmax(360px, 1.25fr) minmax(320px, 1fr);
+  gap: 12px;
+  padding: 10px 12px;
+  height: 100%;
+  box-sizing: border-box;
+  overflow: auto;
+  align-items: start;
+}
+
+.codelab-ports-panel > .codelab-panel-section:nth-child(3) {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 860px) {
+  .codelab-ports-panel {
+    grid-template-columns: 1fr;
+  }
+}
+
+.codelab-panel-section {
+  background: var(--cl-bg-panel);
+  border: 1px solid var(--cl-border);
+  border-radius: var(--cl-radius-md);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.codelab-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cl-fg);
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--cl-border);
+}
+
+.codelab-section-title > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.codelab-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  font-family: var(--cl-font-mono);
+  background: var(--cl-bg-elevated);
+  color: var(--cl-fg-muted);
+  border: 1px solid var(--cl-border);
+}
+
+.codelab-ports-empty {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 12px;
+  background: var(--cl-bg);
+  border: 1px dashed var(--cl-border);
+  border-radius: var(--cl-radius-sm);
+  color: var(--cl-fg-muted);
+}
+
+.codelab-ports-table-wrap,
+.codelab-net-table-container {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.codelab-ports-table,
+.codelab-net-table,
+.codelab-headers-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  text-align: left;
+}
+
+.codelab-ports-table th,
+.codelab-net-table th,
+.codelab-headers-table thead th {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--cl-fg-muted);
+  padding: 6px 6px;
+  border-bottom: 1px solid var(--cl-border);
+  background: var(--cl-bg-elevated);
+  white-space: nowrap;
+}
+
+.codelab-ports-table td,
+.codelab-net-table td {
+  padding: 6px 6px;
+  border-bottom: 1px solid var(--cl-border);
+  color: var(--cl-fg);
+  vertical-align: middle;
+}
+
+.codelab-ports-table tr:last-child td {
+  border-bottom: none;
+}
+
+.codelab-port-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--cl-radius-sm);
+  font-family: var(--cl-font-mono);
+  font-size: var(--cl-text-2xs, 0.6875rem);
+  font-weight: 600;
+  background: var(--cl-bg-active);
+  color: var(--cl-fg);
+}
+
+.codelab-port-link {
+  color: var(--cl-fg);
+  font-family: var(--cl-font-mono);
+  font-size: var(--cl-text-xs, 0.75rem);
+  text-decoration: none;
+}
+
+.codelab-port-link:hover {
+  text-decoration: underline;
+  color: var(--cl-fg);
+}
+
+.codelab-port-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.codelab-port-status--listening {
+  color: var(--cl-green, #22c55e);
+  background: color-mix(in srgb, var(--cl-green, #22c55e) 12%, transparent);
+}
+
+.codelab-port-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* Mini HTTP Client Controls */
+.codelab-http-client {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.codelab-http-url-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.codelab-http-editors {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .codelab-http-editors {
+    grid-template-columns: 1fr;
+  }
+}
+
+.codelab-http-editor-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.codelab-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--cl-fg-muted);
+}
+
+.codelab-subtabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--cl-bg);
+  padding: 2px;
+  border-radius: var(--cl-radius-sm);
+  border: 1px solid var(--cl-border);
+}
+
+.codelab-subtab {
+  background: transparent;
+  border: none;
+  color: var(--cl-fg-muted);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.codelab-subtab:hover {
+  color: var(--cl-fg);
+}
+
+.codelab-subtab.active {
+  background: var(--cl-bg-elevated);
+  color: var(--cl-fg);
+  font-weight: 600;
+}
+
+.codelab-response-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-family: var(--cl-font-mono);
+}
+
+.codelab-meta-item {
+  color: var(--cl-fg-muted);
+}
+
+.codelab-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-family: var(--cl-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.codelab-status-badge.status-2xx {
+  color: var(--cl-green, #22c55e);
+  background: color-mix(in srgb, var(--cl-green, #22c55e) 14%, transparent);
+}
+
+.codelab-status-badge.status-3xx {
+  color: var(--cl-fg-muted);
+  background: var(--cl-accent-muted);
+}
+
+.codelab-status-badge.status-4xx,
+.codelab-status-badge.status-5xx {
+  color: var(--cl-red, #ef4444);
+  background: color-mix(in srgb, var(--cl-red, #ef4444) 14%, transparent);
+}
+
+.codelab-response-body-wrapper {
+  flex: 1 1 auto;
+  min-height: 110px;
+  max-height: 240px;
+  overflow: auto;
+  background: var(--cl-bg);
+  border: 1px solid var(--cl-border);
+  border-radius: var(--cl-radius-sm);
+  padding: 8px;
+}
+
+.codelab-response-placeholder {
+  color: var(--cl-fg-muted);
+  font-size: 12px;
+  text-align: center;
+  padding: 20px 12px;
+}
+
+.codelab-response-raw {
+  margin: 0;
+  font-family: var(--cl-font-mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--cl-fg);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.codelab-response-iframe {
+  width: 100%;
+  height: 180px;
+  border: 0;
+  background: #ffffff;
+  border-radius: 4px;
+}
+
+.codelab-header-key {
+  font-family: var(--cl-font-mono);
+  font-weight: 600;
+  color: var(--cl-fg-muted);
+  width: 160px;
+  padding: 3px 6px;
+}
+
+.codelab-header-val {
+  font-family: var(--cl-font-mono);
+  color: var(--cl-fg);
+  padding: 3px 6px;
+  word-break: break-all;
+}
+
+/* Network Inspector Drawer */
+.codelab-network-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 8px 12px;
+  gap: 8px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.codelab-net-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.codelab-net-toolbar .codelab-input {
+  max-width: 240px;
+}
+
+.codelab-net-main {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.codelab-network-panel.has-detail .codelab-net-main {
+  grid-template-columns: 1.2fr 1fr;
+}
+
+.codelab-net-table-container {
+  overflow-y: auto;
+  border: 1px solid var(--cl-border);
+  border-radius: var(--cl-radius-sm);
+  background: var(--cl-bg-panel);
+}
+
+.codelab-net-row {
+  cursor: pointer;
+}
+
+.codelab-net-row:hover td {
+  background: var(--cl-bg-hover);
+}
+
+.codelab-net-row.selected td {
+  background: var(--cl-bg-active);
+}
+
+.codelab-method-badge {
+  display: inline-block;
+  font-family: var(--cl-font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--cl-bg-elevated);
+  color: var(--cl-fg);
+}
+
+.codelab-method-get {
+  color: var(--cl-fg);
+}
+.codelab-method-post {
+  color: var(--cl-green);
+}
+.codelab-method-put,
+.codelab-method-patch {
+  color: var(--cl-amber);
+}
+.codelab-method-delete {
+  color: var(--cl-red);
+}
+
+.codelab-waterfall-cell {
+  width: 140px;
+}
+
+.codelab-waterfall-track {
+  width: 100%;
+  height: 6px;
+  background: var(--cl-bg-elevated);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.codelab-waterfall-bar {
+  height: 100%;
+  background: var(--cl-fg-muted);
+  border-radius: 999px;
+}
+
+.codelab-net-detail {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--cl-border);
+  border-radius: var(--cl-radius-sm);
+  background: var(--cl-bg-panel);
+  overflow: hidden;
+  min-height: 0;
+}
+
+.codelab-net-detail__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  background: var(--cl-bg-elevated);
+  border-bottom: 1px solid var(--cl-border);
+  font-size: 12px;
+}
+
+.codelab-net-detail__body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.codelab-detail-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--cl-fg-muted);
+  margin-bottom: 4px;
+}
+
+.codelab-detail-kv {
+  font-size: 12px;
+  color: var(--cl-fg);
+  margin-bottom: 2px;
+}
+
+.codelab-detail-pre {
+  margin: 0;
+  padding: 6px 8px;
+  background: var(--cl-bg);
+  border: 1px solid var(--cl-border);
+  border-radius: 4px;
+  font-family: var(--cl-font-mono);
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ── Split-Pane Web Preview: responsive behaviour ────────────────────────────
+   These must come after the base `.codelab-workspace.has-preview-split` rule
+   above: equal specificity, later wins. */
+@media (max-width: 900px) {
+  /* Hide the allowlist badge in a narrow pane while keeping device emulation
+     controls and the violation chip visible. */
+  .codelab-preview-split #cl-preview-csp-badge {
+    display: none;
+  }
+
+  /* Keep the split, but give the editor a floor and cap the preview share. */
+  .codelab-workspace.has-preview-split {
+    grid-template-columns: minmax(180px, 1fr) 5px minmax(
+        200px,
+        min(42%, var(--cl-preview-split-width, 44%))
+      );
+  }
+  .codelab.files-collapsed .codelab-workspace.has-preview-split {
+    grid-template-columns: minmax(180px, 1fr) 5px minmax(
+        200px,
+        min(42%, var(--cl-preview-split-width, 44%))
+      );
+  }
+}
+
+@media (max-width: 680px) {
+  /* A five-column split cannot fit a phone: stack the preview under the editor
+     instead of letting both shrink to nothing. */
+  .codelab-workspace.has-preview-split,
+  .codelab.files-collapsed .codelab-workspace.has-preview-split,
+  .codelab.sidebar-collapsed .codelab-workspace.has-preview-split {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(140px, 1fr) 5px 45%;
+  }
+  .codelab-preview-split {
+    border-left: 0;
+    border-top: 1px solid var(--cl-border);
+  }
+}
+
+/* ── System Design SLO Telemetry Bar, Topology Map & Chaos Controls ────────── */
+.codelab-slo-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 6px 12px;
+  background: var(--cl-bg-elevated);
+  border: 1px solid var(--cl-border);
+  border-radius: var(--cl-radius-sm, 4px);
+}
+
+.codelab-slo-metric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 11.5px;
+}
+
+.codelab-slo-label {
+  color: var(--cl-fg-muted);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-weight: 600;
+}
+
+.codelab-slo-val {
+  font-family: var(--cl-font-mono);
+  font-weight: 600;
+  color: var(--cl-fg);
+}
+
+.codelab-slo-val.is-ok {
+  color: var(--cl-green, #22c55e);
+}
+
+.codelab-slo-val.is-warn {
+  color: var(--cl-amber, #f59e0b);
+}
+
+.codelab-slo-val.is-err {
+  color: var(--cl-red, #ef4444);
+}
+
+.codelab-topo-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 10px;
+  background: var(--cl-bg-panel);
+  border: 1px solid var(--cl-border);
+  border-radius: var(--cl-radius-sm, 4px);
+  font-size: 11.5px;
+}
+
+.codelab-topo-nodes,
+.codelab-topo-edges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.codelab-topo-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--cl-bg-elevated);
+  border: 1px solid var(--cl-border);
+  font-size: 11px;
+}
+
+.codelab-topo-node.is-healthy .codelab-port-status-dot {
+  background: var(--cl-green, #22c55e);
+}
+
+.codelab-topo-node.is-degraded {
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.codelab-topo-node.is-degraded .codelab-port-status-dot {
+  background: var(--cl-amber, #f59e0b);
+}
+
+.codelab-topo-node.is-crashed {
+  border-color: rgba(239, 68, 68, 0.5);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.codelab-topo-node.is-crashed .codelab-port-status-dot {
+  background: var(--cl-red, #ef4444);
+}
+
+.codelab-topo-edge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--cl-font-mono);
+  font-size: 11px;
+  color: var(--cl-fg);
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--cl-bg-elevated);
+}
+
+.codelab-topo-edge--err {
+  color: var(--cl-red, #ef4444);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+}
+
+.codelab-topo-arrow {
+  color: var(--cl-fg-muted);
+  font-size: 10.5px;
+}
+
+.codelab-chaos-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: var(--cl-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.codelab-chaos-badge--warn {
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--cl-amber, #f59e0b);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.codelab-chaos-badge--danger {
+  background: rgba(239, 68, 68, 0.16);
+  color: var(--cl-red, #ef4444);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+}
+
+.codelab-port-status--crashed {
+  color: var(--cl-red, #ef4444);
+}
+
+.codelab-port-status--crashed .codelab-port-status-dot {
+  background: var(--cl-red, #ef4444);
+  box-shadow: 0 0 6px var(--cl-red, #ef4444);
+}
+
+.codelab-chaos-btn-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 6px;
+  padding-right: 6px;
+  border-right: 1px solid var(--cl-border);
+}
+
+.codelab-btn--chaos-active {
+  background: rgba(245, 158, 11, 0.18) !important;
+  border-color: rgba(245, 158, 11, 0.5) !important;
+  color: var(--cl-amber, #f59e0b) !important;
+}

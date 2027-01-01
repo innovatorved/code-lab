@@ -107,23 +107,13 @@ export function normalizeSqlResultSets(
   ];
 }
 
-function escapeCsvField(
-  rawValue: unknown,
-  delimiter: string,
-  sanitizeFormulas: boolean,
-  isHeader: boolean
-): string {
+function escapeCsvField(rawValue: unknown, delimiter: string, sanitizeFormulas: boolean): string {
   if (rawValue === null || rawValue === undefined) {
     return '';
   }
 
   let text = formatCellAsText(rawValue, '');
-  if (
-    sanitizeFormulas &&
-    !isHeader &&
-    typeof rawValue === 'string' &&
-    FORMULA_LEADING_RE.test(text)
-  ) {
+  if (sanitizeFormulas && typeof rawValue === 'string' && FORMULA_LEADING_RE.test(text)) {
     text = `'${text}`;
   }
 
@@ -152,14 +142,16 @@ export function serializeSqlResultToCsv(
   const lines: string[] = [];
   if (includeHeader) {
     lines.push(
-      normalized.columns.map((col) => escapeCsvField(col, delimiter, false, true)).join(delimiter)
+      normalized.columns
+        .map((col) => escapeCsvField(col, delimiter, sanitizeFormulas))
+        .join(delimiter)
     );
   }
 
   for (const row of normalized.rows) {
     lines.push(
       normalized.columns
-        .map((_, idx) => escapeCsvField(row[idx], delimiter, sanitizeFormulas, false))
+        .map((_, idx) => escapeCsvField(row[idx], delimiter, sanitizeFormulas))
         .join(delimiter)
     );
   }

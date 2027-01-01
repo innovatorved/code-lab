@@ -362,6 +362,243 @@ async function run() {
         else globalThis.localStorage = prevLS;
       }
     });
+
+    await test('forkWorkspace deep-copies files, binaryFiles, gitFiles, gitMeta, settings without copying directory_handles', async () => {
+      const prevLS = globalThis.localStorage;
+      const backing = new Map();
+      globalThis.localStorage = {
+        get length() {
+          return backing.size;
+        },
+        key(i) {
+          return Array.from(backing.keys())[i] ?? null;
+        },
+        getItem(k) {
+          return backing.has(k) ? backing.get(k) : null;
+        },
+        setItem(k, v) {
+          backing.set(k, String(v));
+        },
+        removeItem(k) {
+          backing.delete(k);
+        },
+        clear() {
+          backing.clear();
+        }
+      };
+
+      try {
+        const lsStorage = new storageMod.WorkspaceStorage({ preferredBackend: 'localstorage' });
+        const sourceBin = new Uint8Array([1, 2, 3, 4]);
+        const sourceGit = new Uint8Array([9, 8, 7]);
+        const sourceGitMeta = { branch: 'main', commits: [{ hash: 'abc123', msg: 'init' }] };
+
+        await lsStorage.saveProject({
+          id: 'src-ws',
+          name: 'My App',
+          files: {
+            'index.js': 'console.log("source");',
+            '.codelab/settings.json': '{"editor.tabSize":2}'
+          },
+          binaryFiles: { 'assets/logo.png': sourceBin },
+          gitFiles: { HEAD: sourceGit },
+          gitMeta: sourceGitMeta,
+          updatedAt: 1000
+        });
+        lsStorage.upsertWorkspaceMeta({
+          labId: 'src-ws',
+          title: 'My App',
+          kind: 'custom',
+          updatedAt: 1000,
+          fileCount: 2
+        });
+        globalThis.localStorage.setItem(
+          'sd-codelab-v1:src-ws',
+          JSON.stringify({ openTabs: ['index.js'], activeFile: 'index.js', mode: 'sandbox' })
+        );
+        await lsStorage.saveDirectoryHandle('src-ws', { name: 'local-project-dir' });
+
+        const forkRes = await lsStorage.forkWorkspace('src-ws');
+        assert.equal(forkRes.ok, true, 'forkWorkspace should succeed');
+        assert.ok(forkRes.labId && forkRes.labId !== 'src-ws', 'fork must have a new unique labId');
+        assert.equal(forkRes.title, 'My App (Copy)');
+
+        const forkedProj = await lsStorage.loadProject(forkRes.labId);
+        assert.ok(forkedProj, 'forked project must be persisted');
+        assert.equal(forkedProj.files['index.js'], 'console.log("source");');
+        assert.equal(forkedProj.files['.codelab/settings.json'], '{"editor.tabSize":2}');
+        assert.deepEqual(Array.from(forkedProj.binaryFiles['assets/logo.png']), [1, 2, 3, 4]);
+        assert.deepEqual(Array.from(forkedProj.gitFiles['HEAD']), [9, 8, 7]);
+        assert.equal(forkedProj.gitMeta.branch, 'main');
+        assert.equal(forkedProj.gitMeta.commits[0].hash, 'abc123');
+
+        // Mutating forked bytes & metadata must not affect source
+        forkedProj.binaryFiles['assets/logo.png'][0] = 99;
+        forkedProj.gitMeta.commits[0].hash = 'mutated';
+        const reloadedSource = await lsStorage.loadProject('src-ws');
+        assert.equal(reloadedSource.binaryFiles['assets/logo.png'][0], 1);
+        assert.equal(reloadedSource.gitMeta.commits[0].hash, 'abc123');
+
+        // Workbench state cloned
+        const clonedStateRaw = globalThis.localStorage.getItem(`sd-codelab-v1:${forkRes.labId}`);
+        assert.ok(clonedStateRaw, 'workbench state must be cloned for fork');
+        assert.equal(JSON.parse(clonedStateRaw).activeFile, 'index.js');
+
+        // Directory handle must NOT be copied to fork and source handle remains intact
+        assert.equal(await lsStorage.loadDirectoryHandle(forkRes.labId), null);
+        const srcHandle = await lsStorage.loadDirectoryHandle('src-ws');
+        assert.ok(srcHandle && srcHandle.name === 'local-project-dir');
+
+        // Second fork gets deduplicated suffix "(Copy 2)"
+        const forkRes2 = await lsStorage.forkWorkspace('src-ws');
+        assert.equal(forkRes2.ok, true);
+        assert.equal(forkRes2.title, 'My App (Copy 2)');
+      } finally {
+        if (prevLS === undefined) delete globalThis.localStorage;
+        else globalThis.localStorage = prevLS;
+      }
+    });
+
+    await test('renameWorkspace updates registry and stored project summary with trimming and 80-char cap', async () => {
+      const prevLS = globalThis.localStorage;
+      const backing = new Map();
+      globalThis.localStorage = {
+        get length() {
+          return backing.size;
+        },
+        key(i) {
+          return Array.from(backing.keys())[i] ?? null;
+        },
+        getItem(k) {
+          return backing.has(k) ? backing.get(k) : null;
+        },
+        setItem(k, v) {
+          backing.set(k, String(v));
+        },
+        removeItem(k) {
+          backing.delete(k);
+        },
+        clear() {
+          backing.clear();
+        }
+      };
+
+      try {
+        const lsStorage = new storageMod.WorkspaceStorage({ preferredBackend: 'localstorage' });
+        await lsStorage.saveProject({
+          id: 'ren-ws',
+          name: 'Blank Workspace',
+          files: { 'a.js': '1' },
+          updatedAt: 1000
+        });
+        lsStorage.upsertWorkspaceMeta({
+          labId: 'ren-ws',
+          title: 'Blank Workspace',
+          kind: 'blank',
+          updatedAt: 1000,
+          fileCount: 1
+        });
+
+        // Empty / whitespace titles are rejected without mutating state
+        const emptyRes = await lsStorage.renameWorkspace('ren-ws', '   ');
+        assert.equal(emptyRes.ok, false);
+        assert.equal(lsStorage.getWorkspaceMeta('ren-ws').title, 'Blank Workspace');
+
+        // Valid title is trimmed and capped at 80 chars
+        const longTitle = '   ' + 'A'.repeat(105) + '   ';
+        const okRes = await lsStorage.renameWorkspace('ren-ws', longTitle);
+        assert.equal(okRes.ok, true);
+        assert.equal(okRes.title.length, 80);
+        assert.equal(okRes.previousTitle, 'Blank Workspace');
+        assert.equal(lsStorage.getWorkspaceMeta('ren-ws').title, 'A'.repeat(80));
+        const loaded = await lsStorage.loadProject('ren-ws');
+        assert.equal(loaded.name, 'A'.repeat(80));
+        const summaries = await lsStorage.listProjects();
+        const foundSummary = summaries.find((s) => s.id === 'ren-ws');
+        assert.ok(foundSummary && foundSummary.name === 'A'.repeat(80));
+      } finally {
+        if (prevLS === undefined) delete globalThis.localStorage;
+        else globalThis.localStorage = prevLS;
+      }
+    });
+
+    await test('forkWorkspace rolls back partial storage and registry entries on QuotaExceededError', async () => {
+      const prevLS = globalThis.localStorage;
+      const backing = new Map();
+      let failQuota = false;
+      globalThis.localStorage = {
+        get length() {
+          return backing.size;
+        },
+        key(i) {
+          return Array.from(backing.keys())[i] ?? null;
+        },
+        getItem(k) {
+          return backing.has(k) ? backing.get(k) : null;
+        },
+        setItem(k, v) {
+          if (failQuota && !String(k).endsWith('__probe__')) {
+            const err = new Error('Quota exceeded');
+            err.name = 'QuotaExceededError';
+            throw err;
+          }
+          backing.set(k, String(v));
+        },
+        removeItem(k) {
+          backing.delete(k);
+        },
+        clear() {
+          backing.clear();
+        }
+      };
+
+      try {
+        const lsStorage = new storageMod.WorkspaceStorage({ preferredBackend: 'localstorage' });
+        await lsStorage.saveProject({
+          id: 'quota-fork-src',
+          name: 'Original Project',
+          files: { 'main.js': 'console.log("intact");' },
+          updatedAt: 1000
+        });
+        lsStorage.upsertWorkspaceMeta({
+          labId: 'quota-fork-src',
+          title: 'Original Project',
+          kind: 'custom',
+          updatedAt: 1000,
+          fileCount: 1
+        });
+
+        failQuota = true;
+        const failRes = await lsStorage.forkWorkspace('quota-fork-src', {
+          targetLabId: 'quota-fork-dst'
+        });
+        assert.equal(failRes.ok, false, 'forkWorkspace must fail when storage quota is exceeded');
+        assert.ok(
+          typeof failRes.reason === 'string' && failRes.reason.includes('QuotaExceededError'),
+          `Expected QuotaExceededError reason, got: ${failRes.reason}`
+        );
+
+        // No orphaned registry entry and no partial project stored
+        const registry = lsStorage.listWorkspaces();
+        assert.equal(
+          registry.some((w) => w.labId === 'quota-fork-dst'),
+          false,
+          'Orphaned fork entry must not remain in WORKSPACE_REGISTRY_KEY'
+        );
+        assert.equal(
+          await lsStorage.loadProject('quota-fork-dst'),
+          null,
+          'Partial fork project must be cleaned up'
+        );
+
+        // Original workspace remains intact
+        const srcStillIntact = await lsStorage.loadProject('quota-fork-src');
+        assert.ok(srcStillIntact && srcStillIntact.files['main.js'] === 'console.log("intact");');
+      } finally {
+        if (prevLS === undefined) delete globalThis.localStorage;
+        else globalThis.localStorage = prevLS;
+      }
+    });
   }
 
   console.log('\n────────────────────────────────────────────────────────────────────────────');

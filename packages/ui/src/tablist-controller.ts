@@ -256,7 +256,7 @@ export class TablistController implements IDisposable {
     } else if (event.key === 'Enter' || event.key === ' ') {
       if (this.options.onActivate) {
         event.preventDefault();
-        this.activateTabAt(currentIndex, false);
+        this.activateTabAt(currentIndex, true);
       }
       return;
     } else if (event.key === 'Delete' && this.options.onDelete) {

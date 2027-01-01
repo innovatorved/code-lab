@@ -66,7 +66,12 @@ function getRuntimeModule() {
 }
 
 function getScmModule(): ScmModule | null {
-  if (_shellRoot.CodeLabScm) return _shellRoot.CodeLabScm as ScmModule;
+  if (
+    _shellRoot.CodeLabScm &&
+    typeof (_shellRoot.CodeLabScm as Record<string, unknown>).createGitState === 'function'
+  ) {
+    return _shellRoot.CodeLabScm as ScmModule;
+  }
   try {
     const scmSpec = './scm.js';
     if (typeof require !== 'undefined') return require(scmSpec) as ScmModule;
@@ -2411,15 +2416,6 @@ function createFallbackVfs() {
       const np = norm(p);
       const f = files.get(np);
       return f && f.rawBytes instanceof Uint8Array ? f.rawBytes : null;
-    },
-    _getAllRawFiles() {
-      const out = {};
-      for (const [k, f] of files.entries()) {
-        if (f && f.rawBytes instanceof Uint8Array) {
-          out[k] = f.rawBytes;
-        }
-      }
-      return out;
     },
     writeFileSync(p, data) {
       const np = norm(p);
@@ -5590,6 +5586,197 @@ async function resolvePackageMetadata(fetchImpl, name, range, opts: any = {}) {
   return null;
 }
 
+const ALLOWED_MANIFEST_ORIGINS = ['https://data.jsdelivr.com', 'https://unpkg.com'];
+const CDN_FILE_FETCH_CONCURRENCY = 6;
+const NODE_EXT_SUFFIXES = [
+  '',
+  '.js',
+  '.json',
+  '.mjs',
+  '.cjs',
+  '/index.js',
+  '/index.json',
+  '/index.mjs',
+  '/index.cjs'
+];
+
+function createConcurrencyLimiter(limit) {
+  const max = Math.max(1, Number(limit) || 1);
+  let active = 0;
+  const waiters = [];
+
+  function acquire() {
+    if (active < max) {
+      active++;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      waiters.push(() => {
+        active++;
+        resolve();
+      });
+    });
+  }
+
+  function release() {
+    active--;
+    const next = waiters.shift();
+    if (next) next();
+  }
+
+  async function run(fn) {
+    await acquire();
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
+
+  return { run };
+}
+
+function buildCdnManifestUrl(activeCdnBase, pkgName, version) {
+  if (!isValidNpmPackageName(pkgName) || !isValidResolvedNpmVersion(version)) return null;
+  let baseOrigin = '';
+  try {
+    baseOrigin = new URL(String(activeCdnBase || '')).origin;
+  } catch (_err) {
+    return null;
+  }
+  const pkgSeg = `${pkgName}@${version}`;
+  let candidate = '';
+  let expectedPrefix = '';
+  if (baseOrigin === 'https://cdn.jsdelivr.net') {
+    expectedPrefix = '/v1/packages/npm/';
+    candidate = `https://data.jsdelivr.com${expectedPrefix}${pkgSeg}?structure=flat`;
+  } else if (baseOrigin === 'https://unpkg.com') {
+    expectedPrefix = '/';
+    candidate = `https://unpkg.com/${pkgSeg}/?meta`;
+  } else {
+    return null;
+  }
+  let parsed;
+  try {
+    parsed = new URL(candidate);
+  } catch (_err) {
+    return null;
+  }
+  if (
+    parsed.protocol !== 'https:' ||
+    !ALLOWED_MANIFEST_ORIGINS.includes(parsed.origin) ||
+    !parsed.pathname.startsWith(expectedPrefix) ||
+    parsed.hash ||
+    parsed.pathname.includes('..') ||
+    /%2e|%2f/i.test(parsed.pathname)
+  ) {
+    return null;
+  }
+  let decodedRel = '';
+  try {
+    decodedRel = decodeURIComponent(parsed.pathname.slice(expectedPrefix.length)).replace(
+      /\/+$/,
+      ''
+    );
+  } catch (_err) {
+    return null;
+  }
+  if (decodedRel !== pkgSeg) return null;
+  return candidate;
+}
+
+function collectManifestPaths(entries, out) {
+  if (!Array.isArray(entries)) return;
+  for (const entry of entries) {
+    if (!entry) continue;
+    if (typeof entry === 'string') {
+      const raw = entry.replace(/^\/+/, '');
+      if (raw && !raw.endsWith('/')) {
+        const rel = stripRelPath(raw);
+        if (rel) out.add(rel);
+      }
+      continue;
+    }
+    if (typeof entry !== 'object') continue;
+    if (entry.type === 'directory' || Array.isArray(entry.files)) {
+      collectManifestPaths(entry.files, out);
+      continue;
+    }
+    const rawPath =
+      typeof entry.name === 'string'
+        ? entry.name
+        : typeof entry.path === 'string'
+          ? entry.path
+          : '';
+    if (!rawPath || rawPath.endsWith('/')) continue;
+    const trimmed = rawPath.replace(/^\/+/, '');
+    if (!trimmed || trimmed.endsWith('/')) continue;
+    const rel = stripRelPath(trimmed);
+    if (rel) out.add(rel);
+  }
+}
+
+async function fetchPackageManifest(fetchImpl, activeCdnBase, name, version, limiter) {
+  const manifestUrl = buildCdnManifestUrl(activeCdnBase, name, version);
+  if (!manifestUrl) return null;
+  const doFetch = async () => {
+    try {
+      const res = await fetchImpl(manifestUrl);
+      if (!res) return null;
+      const ok = res.ok === true || res.status === 200 || res.status === undefined;
+      if (!ok || res.status === 404) return null;
+      const contentType =
+        res.headers && typeof res.headers.get === 'function'
+          ? res.headers.get('content-type') || ''
+          : '';
+      if (/text\/html/i.test(contentType)) return null;
+      let data = null;
+      if (typeof res.text === 'function') {
+        const text = await res.text();
+        if (!text || /^\s*(?:<!doctype\s+html|<html[\s>]|<head[\s>])/i.test(text)) return null;
+        data = JSON.parse(text);
+      } else if (typeof res.json === 'function') {
+        data = await res.json();
+      }
+      const list = Array.isArray(data)
+        ? data
+        : data && Array.isArray(data.files)
+          ? data.files
+          : null;
+      if (!list || list.length === 0) return null;
+      const fileSet = new Set();
+      collectManifestPaths(list, fileSet);
+      return fileSet.size > 0 ? fileSet : null;
+    } catch (err) {
+      _shellLogger.debug('Package manifest fetch fell back to probing.', manifestUrl, err);
+      return null;
+    }
+  };
+  return limiter ? limiter.run(doFetch) : doFetch();
+}
+
+function resolveFromManifest(target, manifestSet) {
+  const safe = stripRelPath(target);
+  if (!safe) return null;
+  for (const suffix of NODE_EXT_SUFFIXES) {
+    const cand = stripRelPath(safe + suffix);
+    if (cand && manifestSet.has(cand)) return cand;
+  }
+  return null;
+}
+
+function getProbeCandidates(target) {
+  const safe = stripRelPath(target);
+  if (!safe) return [];
+  if (/\.[a-z0-9]+$/i.test(safe)) return [safe];
+  const cands = [];
+  for (const suffix of NODE_EXT_SUFFIXES) {
+    const cand = stripRelPath(safe + suffix);
+    if (cand && !cands.includes(cand)) cands.push(cand);
+  }
+  return cands;
+}
+
 // Download a package's entry module, its relative submodules and record its
 // declared dependencies so the caller can resolve them transitively.
 async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}) {
@@ -5660,102 +5847,142 @@ async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}
 
   const entry = resolveEntryRelPath(meta);
   const files = [];
-  const visited = new Set();
-  // Seed with the package entry plus any declared `exports` subpaths, so a
-  // later `require('pkg/subpath')` (e.g. `entities/decode`) resolves offline.
-  // A `main` may point at a *directory* (e.g. chalk: `"main": "source"`); Node
-  // resolves that to `<dir>/index.<ext>`, so those candidates must be seeded
-  // too or the package installs with only its manifest.
-  const seed = [
-    entry,
-    `${entry}.js`,
-    `${entry}.json`,
-    `${entry}.mjs`,
-    `${entry}.cjs`,
-    `${entry}/index.js`,
-    `${entry}/index.json`,
-    `${entry}/index.mjs`,
-    `${entry}/index.cjs`
-  ];
-  const expMap = meta.exports;
-  if (expMap && typeof expMap === 'object') {
-    // Seed *every* declared subpath. A low cap silently dropped the tail of
-    // packages that list each file in `exports` (lit-html has 29 keys, so
-    // `lit-html/is-server.js` was never fetched and `require` failed later).
-    // Wildcard keys (`./*`) need no seeding — their files are reached through
-    // the relative-require closure or fetched on demand.
-    for (const key of Object.keys(expMap)) {
-      if (key === '.' || key.slice(0, 2) !== './' || key.includes('*')) continue;
-      const target = pickConditionalEntry(expMap[key]);
-      const safeTarget = stripRelPath(target);
-      if (safeTarget) seed.push(safeTarget);
-    }
-  }
-  let frontier = seed;
-  while (frontier.length > 0) {
-    const batch = [];
-    for (const raw of frontier) {
-      const rel = stripRelPath(raw);
-      // Directory targets (e.g. `exports["./lib/"] === "./libcjs/"`) must never
-      // be fetched as files — that is what produced the EISDIR crash.
-      if (!rel || rel.endsWith('/') || visited.has(rel)) continue;
-      visited.add(rel);
-      batch.push(rel);
-    }
-    frontier = [];
-    if (batch.length === 0) break;
-    const texts = await Promise.all(
-      batch.map((rel) => {
-        const fileUrl = buildCdnPackageUrl({
-          base: activeCdnBase,
-          pkgName: name,
-          version,
-          exactVersion: true,
-          subpath: rel
-        });
-        if (!fileUrl) return Promise.resolve(null);
-        return fetchTextFromCdn(fetchImpl, fileUrl);
-      })
-    );
-    for (let idx = 0; idx < batch.length; idx++) {
-      const rel = batch[idx];
-      const text = texts[idx];
-      if (text === null) continue;
-      files.push({ rel, content: text });
-      const baseDir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
-      for (const spec of extractRelativeSpecifiers(text)) {
-        const target = normalizeRelPath(baseDir, spec);
-        if (!target) continue;
-        // Only guess extensions when the specifier omits one; non-existent
-        // candidates 404 harmlessly.
-        const cands = /\.[a-z0-9]+$/i.test(target)
-          ? [target]
-          : [
-              target,
-              `${target}.js`,
-              `${target}.json`,
-              `${target}.mjs`,
-              `${target}.cjs`,
-              `${target}/index.js`
-            ];
-        for (const cand of cands) {
-          const c = stripRelPath(cand);
-          if (c && !visited.has(c)) frontier.push(c);
-        }
-      }
-    }
-  }
-  // The declared entry may be missing on the CDN; fall back to index.js.
-  if (!files.some((f) => f.rel === entry)) {
-    const idxUrl = buildCdnPackageUrl({
+  const recordedFiles = new Set();
+  const inFlightFiles = new Map();
+  const fileFetchLimiter =
+    opts && opts.fileFetchLimiter
+      ? opts.fileFetchLimiter
+      : createConcurrencyLimiter(CDN_FILE_FETCH_CONCURRENCY);
+
+  const fetchPackageFile = (rel) => {
+    const safeRel = stripRelPath(rel);
+    if (!safeRel || safeRel.endsWith('/')) return Promise.resolve(null);
+    if (inFlightFiles.has(safeRel)) return inFlightFiles.get(safeRel);
+    const fileUrl = buildCdnPackageUrl({
       base: activeCdnBase,
       pkgName: name,
       version,
       exactVersion: true,
-      subpath: 'index.js'
+      subpath: safeRel
     });
-    const idxText = idxUrl ? await fetchTextFromCdn(fetchImpl, idxUrl) : null;
-    if (idxText !== null) files.push({ rel: 'index.js', content: idxText });
+    if (!fileUrl) {
+      const missed = Promise.resolve(null);
+      inFlightFiles.set(safeRel, missed);
+      return missed;
+    }
+    const pending = fileFetchLimiter.run(() => fetchTextFromCdn(fetchImpl, fileUrl));
+    inFlightFiles.set(safeRel, pending);
+    return pending;
+  };
+
+  const manifestSet = await fetchPackageManifest(
+    fetchImpl,
+    activeCdnBase,
+    name,
+    version,
+    fileFetchLimiter
+  );
+
+  // Seed with the package entry plus any declared `exports` subpaths, so a
+  // later `require('pkg/subpath')` (e.g. `entities/decode`) resolves offline.
+  // Wildcard keys (`./*`) need no seeding — their files are reached through
+  // the relative-require closure or fetched on demand.
+  const seedTargets = [entry];
+  const expMap = meta.exports;
+  if (expMap && typeof expMap === 'object') {
+    for (const expKey of Object.keys(expMap)) {
+      if (expKey === '.' || expKey.slice(0, 2) !== './' || expKey.includes('*')) continue;
+      const target = pickConditionalEntry(expMap[expKey]);
+      const safeTarget = stripRelPath(target);
+      if (safeTarget) seedTargets.push(safeTarget);
+    }
+  }
+
+  if (manifestSet) {
+    const visited = new Set();
+    let frontier = [];
+    for (const target of seedTargets) {
+      const resolved = resolveFromManifest(target, manifestSet);
+      if (resolved && !visited.has(resolved)) {
+        visited.add(resolved);
+        frontier.push(resolved);
+      }
+    }
+    while (frontier.length > 0) {
+      const batch = frontier;
+      frontier = [];
+      const texts = await Promise.all(batch.map((rel) => fetchPackageFile(rel)));
+      for (let idx = 0; idx < batch.length; idx++) {
+        const rel = batch[idx];
+        const text = texts[idx];
+        if (text === null) continue;
+        if (!recordedFiles.has(rel)) {
+          recordedFiles.add(rel);
+          files.push({ rel, content: text });
+        }
+        const baseDir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+        for (const spec of extractRelativeSpecifiers(text)) {
+          const target = normalizeRelPath(baseDir, spec);
+          if (!target) continue;
+          const resolved = resolveFromManifest(target, manifestSet);
+          if (resolved && !visited.has(resolved)) {
+            visited.add(resolved);
+            frontier.push(resolved);
+          }
+        }
+      }
+    }
+  } else {
+    const visitedTargets = new Set();
+    let frontier = [];
+    for (const target of seedTargets) {
+      const safeTarget = stripRelPath(target);
+      if (safeTarget && !safeTarget.endsWith('/') && !visitedTargets.has(safeTarget)) {
+        visitedTargets.add(safeTarget);
+        frontier.push(safeTarget);
+      }
+    }
+    while (frontier.length > 0) {
+      const batch = frontier;
+      frontier = [];
+      const results = await Promise.all(
+        batch.map(async (target) => {
+          const cands = getProbeCandidates(target);
+          for (const cand of cands) {
+            const text = await fetchPackageFile(cand);
+            if (text !== null) return { rel: cand, text };
+          }
+          return null;
+        })
+      );
+      for (const hit of results) {
+        if (!hit) continue;
+        const { rel, text } = hit;
+        if (recordedFiles.has(rel)) continue;
+        recordedFiles.add(rel);
+        files.push({ rel, content: text });
+        const baseDir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+        for (const spec of extractRelativeSpecifiers(text)) {
+          const target = normalizeRelPath(baseDir, spec);
+          if (!target || visitedTargets.has(target)) continue;
+          visitedTargets.add(target);
+          frontier.push(target);
+        }
+      }
+    }
+  }
+
+  // The declared entry may be missing on the CDN; fall back to index.js.
+  if (
+    !files.some((f) => f.rel === entry) &&
+    !recordedFiles.has('index.js') &&
+    (!manifestSet || manifestSet.has('index.js'))
+  ) {
+    const idxText = await fetchPackageFile('index.js');
+    if (idxText !== null) {
+      recordedFiles.add('index.js');
+      files.push({ rel: 'index.js', content: idxText });
+    }
   }
 
   // Declared dependencies plus non-optional peer dependencies (npm v7+ style),
@@ -6010,7 +6237,7 @@ function writeInstallManifests(ctx, directSpecs, installed, isDev) {
     ctx.vfs.writeFileSync(lockPath, JSON.stringify(lockData, null, 2) + '\n');
     if (typeof ctx.emitMutation === 'function') ctx.emitMutation('modify', lockPath);
   } catch (err) {
-    _shellLogger.debug('Could not write package-lock.json during installPackage.', err);
+    _shellLogger.debug('Could not write package-lock.json during installPackageBatch.', err);
   }
 }
 
@@ -6063,6 +6290,11 @@ async function installPackageBatch(pkgSpecs, ctx, opts) {
 
   const installed = [];
   let warning = failed.length > 0 ? failed[0].reason : null;
+  const fileFetchLimiter = createConcurrencyLimiter(
+    typeof options.fileFetchConcurrency === 'number' && options.fileFetchConcurrency > 0
+      ? Math.floor(options.fileFetchConcurrency)
+      : CDN_FILE_FETCH_CONCURRENCY
+  );
 
   await drainDynamicQueue(queue, PACKAGE_INSTALL_CONCURRENCY, async (item) => {
     if (replaceExisting && item.direct) {
@@ -6075,7 +6307,8 @@ async function installPackageBatch(pkgSpecs, ctx, opts) {
     const info = fetchImpl
       ? await downloadPackageFiles(fetchImpl, item.name, item.range, seen, {
           strict: Boolean(strict && item.direct),
-          force: Boolean(replaceExisting && item.direct)
+          force: Boolean(replaceExisting && item.direct),
+          fileFetchLimiter
         })
       : { ok: false, reason: `${item.name}: no fetch implementation available` };
 
@@ -6141,33 +6374,6 @@ async function installPackageBatch(pkgSpecs, ctx, opts) {
     installed,
     failed,
     warning
-  };
-}
-
-async function installPackage(pkgSpec, ctx, onLine, opts) {
-  const options = onLine && typeof onLine === 'object' ? onLine : opts || {};
-  const lineCb =
-    typeof onLine === 'function'
-      ? onLine
-      : typeof options.onLine === 'function'
-        ? options.onLine
-        : null;
-  const isDev = Boolean(options.dev);
-  const { name: pkgName } = parsePackageSpec(pkgSpec);
-  if (!pkgName) return { name: null, ok: false, installed: [], warning: null };
-
-  const batch = await installPackageBatch([pkgSpec], ctx, {
-    onLine: lineCb,
-    dev: isDev,
-    deferManifestWrite: Boolean(options.deferManifestWrite)
-  });
-  const direct = batch.directSpecs[0];
-  return {
-    name: pkgName,
-    ok: batch.ok,
-    version: direct ? direct.version : null,
-    installed: batch.installed,
-    warning: batch.warning
   };
 }
 
@@ -6741,17 +6947,56 @@ function collectPreviewAssetFiles(vfs, rootDir, maxFiles = 200) {
   return files;
 }
 
-function injectPreviewExtras(html, importMap) {
+function encodeBase64Utf8(str) {
+  const text = String(str || '');
+  if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
+    return Buffer.from(text, 'utf8').toString('base64');
+  }
+  if (typeof TextEncoder !== 'undefined' && typeof btoa === 'function') {
+    const bytes = new TextEncoder().encode(text);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+    return btoa(binary);
+  }
+  return '';
+}
+
+function toCanonicalPreviewSourceUrl(relPath) {
+  return `codelab://workspace/${String(relPath || '').replace(/^\/+/, '')}`;
+}
+
+function appendPreviewSourceMapComments(code, canonicalUrl, map) {
+  let out = String(code || '');
+  if (!out.endsWith('\n')) out += '\n';
+  out += `//# sourceURL=${canonicalUrl}\n`;
+  if (map && typeof map === 'object') {
+    try {
+      const b64 = encodeBase64Utf8(JSON.stringify(map));
+      if (b64) {
+        out += `//# sourceMappingURL=data:application/json;charset=utf-8;base64,${b64}\n`;
+      }
+    } catch (err) {
+      _shellLogger.debug('Preview source map encoding skipped.', canonicalUrl, err);
+    }
+  }
+  return out;
+}
+
+function injectPreviewExtras(html, importMap, sourceMaps = null) {
   let out = html;
   const safeImportMapJson = JSON.stringify({ imports: importMap }, null, 2).replace(
     /</g,
     '\\u003c'
   );
-  const importMapTag = `<script type="importmap">\n${safeImportMapJson}\n</script>`;
+  let headTags = `<script type="importmap">\n${safeImportMapJson}\n</script>`;
+  if (sourceMaps && typeof sourceMaps === 'object' && Object.keys(sourceMaps).length > 0) {
+    const safeSourceMapsJson = JSON.stringify(sourceMaps).replace(/</g, '\\u003c');
+    headTags += `\n    <script type="application/json" id="codelab-preview-sourcemaps">${safeSourceMapsJson}</script>`;
+  }
   if (/<head[^>]*>/i.test(out)) {
-    out = out.replace(/<head[^>]*>/i, (m) => `${m}\n    ${importMapTag}`);
+    out = out.replace(/<head[^>]*>/i, (m) => `${m}\n    ${headTags}`);
   } else {
-    out = importMapTag + '\n' + out;
+    out = headTags + '\n' + out;
   }
   const shim = '<script>window.__CODELAB_PREVIEW__ = true;</script>';
   if (/<\/body>/i.test(out)) out = out.replace(/<\/body>/i, `${shim}\n</body>`);
@@ -6829,19 +7074,46 @@ function registerPreviewServer(ctx, rootDir, preferredPort) {
     return null;
   };
 
-  const toLocalImportKey = (fullPath) => {
-    const rel = fullPath.startsWith(rootDir + '/')
+  const toRelPath = (fullPath) =>
+    fullPath.startsWith(rootDir + '/')
       ? fullPath.slice(rootDir.length + 1)
       : fullPath.replace(/^\/+/, '');
-    return `@codelab-local/${rel}`;
+
+  const toLocalImportKey = (fullPath) => `@codelab-local/${toRelPath(fullPath)}`;
+
+  const toNormalizedCssPath = (fullPath) => {
+    if (!fullPath || typeof fullPath !== 'string') return '';
+    let rel = fullPath;
+    if (rel.startsWith('/workspace/')) {
+      rel = rel.slice('/workspace/'.length);
+    } else {
+      const rootPrefix = rootDir === '/' ? '/' : rootDir + '/';
+      if (rel.startsWith(rootPrefix)) {
+        rel = rel.slice(rootPrefix.length);
+      }
+    }
+    return rel
+      .replace(/\\/g, '/')
+      .split(/[?#]/)[0]
+      .replace(/^(?:\.\/)+/, '')
+      .replace(/^\/+/, '');
   };
 
   const transpileAndRewriteLocalImports = (code, sourcePath) => {
+    const rel = toRelPath(sourcePath);
+    const url = toCanonicalPreviewSourceUrl(rel);
     let out = code;
+    let map = null;
     try {
       const rm = getRuntimeModule();
       if (rm && typeof rm.transpileForBrowser === 'function') {
-        out = rm.transpileForBrowser(out, sourcePath);
+        const res = rm.transpileForBrowser(out, rel, { keepEsm: true, sourceMap: true });
+        if (res && typeof res === 'object' && typeof res.code === 'string') {
+          out = res.code;
+          map = res.map || null;
+        } else if (typeof res === 'string') {
+          out = res;
+        }
       }
     } catch (err) {
       _shellLogger.warn(`Preview script transpilation failed for ${sourcePath}.`, err);
@@ -6860,7 +7132,12 @@ function registerPreviewServer(ctx, rootDir, preferredPort) {
       /(\bimport\s*\(\s*['"])(\.{1,2}\/[^'"]+|\/[^'"]+)(['"]\s*\))/g,
       (_, pre, spec, post) => `${pre}${rewriteSpec(spec)}${post}`
     );
-    return out;
+    return {
+      code: appendPreviewSourceMapComments(out, url, map),
+      map,
+      rel,
+      url
+    };
   };
 
   const inlineLocalCssImports = (cssText, cssDir) => {
@@ -6886,10 +7163,11 @@ function registerPreviewServer(ctx, rootDir, preferredPort) {
     const assetFiles = collectPreviewAssetFiles(ctx.vfs, rootDir);
     const specifiers = new Set();
     const compiledScripts = [];
+    const sourceMaps = {};
     for (const f of scriptFiles) {
       for (const s of extractBareSpecifiers(f.content)) specifiers.add(s);
       const compiled = transpileAndRewriteLocalImports(f.content, f.full);
-      for (const s of extractBareSpecifiers(compiled)) specifiers.add(s);
+      for (const s of extractBareSpecifiers(compiled.code)) specifiers.add(s);
       compiledScripts.push({ file: f, compiled });
     }
     // Also scan inline module scripts in HTML for bare specifiers
@@ -6906,7 +7184,12 @@ function registerPreviewServer(ctx, rootDir, preferredPort) {
     aliasPinnedCdnUrls(ctx.vfs, rootDir, htmlBody, importMap);
     for (const { file, compiled } of compiledScripts) {
       const key = toLocalImportKey(file.full);
-      importMap[key] = `data:text/javascript;charset=utf-8,${encodeURIComponent(compiled)}`;
+      importMap[key] = `data:text/javascript;charset=utf-8,${encodeURIComponent(compiled.code)}`;
+      sourceMaps[compiled.url] = {
+        file: compiled.rel,
+        source: file.content,
+        map: compiled.map
+      };
     }
 
     let needsTailwindBrowser = false;
@@ -6917,7 +7200,8 @@ function registerPreviewServer(ctx, rootDir, preferredPort) {
           needsTailwindBrowser = true;
         }
         const resolvedCss = inlineLocalCssImports(af.content, PosixPath.dirname(af.full));
-        const cssModuleJs = `const __css=${JSON.stringify(resolvedCss)};if(typeof document!=='undefined'){const __s=document.createElement('style');__s.setAttribute('data-codelab-css',${JSON.stringify(af.rel)});__s.textContent=__css;document.head.appendChild(__s);}export default __css;`;
+        const normCssPath = toNormalizedCssPath(af.full) || af.rel;
+        const cssModuleJs = `const __css=${JSON.stringify(resolvedCss)};if(typeof document!=='undefined'){const __s=document.createElement('style');__s.setAttribute('data-codelab-css',${JSON.stringify(af.rel)});__s.setAttribute('data-codelab-css-path',${JSON.stringify(normCssPath)});__s.textContent=__css;document.head.appendChild(__s);}export default __css;`;
         importMap[key] = `data:text/javascript;charset=utf-8,${encodeURIComponent(cssModuleJs)}`;
       } else if (/\.json$/i.test(af.full)) {
         const jsonModuleJs = `export default ${af.content.trim() || 'null'};`;
@@ -6976,7 +7260,10 @@ function registerPreviewServer(ctx, rootDir, preferredPort) {
         /<\/style/gi,
         '<\\/style'
       );
-      return `<style data-codelab-href="${hrefMatch[1].replace(/"/g, '&quot;')}">\n${resolvedCss}\n</style>`;
+      const normCssPath = toNormalizedCssPath(cssTarget);
+      const safeHref = hrefMatch[1].replace(/"/g, '&quot;');
+      const safeCssPath = normCssPath.replace(/"/g, '&quot;');
+      return `<style data-codelab-href="${safeHref}" data-codelab-css-path="${safeCssPath}">\n${resolvedCss}\n</style>`;
     });
 
     // Inline local <script ... src="..."></script> so entry modules & scripts execute reliably in opaque-origin / srcdoc frames
@@ -6989,16 +7276,33 @@ function registerPreviewServer(ctx, rootDir, preferredPort) {
         if (!scriptTarget || !isPreviewScriptPath(scriptTarget)) return fullTag;
         const rawScript = readText(scriptTarget);
         if (rawScript === null) return fullTag;
-        const compiled = transpileAndRewriteLocalImports(rawScript, scriptTarget).replace(
-          /<\/script/gi,
-          '<\\/script'
-        );
+        const escapedSrc = srcMatch[1].replace(/"/g, '&quot;');
+        const key = toLocalImportKey(scriptTarget);
         const isMod =
           /\btype\s*=\s*["']module["']/i.test(attrs) ||
           /\.(?:tsx|ts|jsx|mjs)$/i.test(scriptTarget) ||
           /^\s*(?:import|export)\b/m.test(rawScript);
-        const typeAttr = isMod ? ' type="module"' : '';
-        return `<script${typeAttr} data-codelab-src="${srcMatch[1].replace(/"/g, '&quot;')}">\n${compiled}\n</script>`;
+        if (isMod) {
+          if (!Object.hasOwn(importMap, key)) {
+            const compiled = transpileAndRewriteLocalImports(rawScript, scriptTarget);
+            importMap[key] =
+              `data:text/javascript;charset=utf-8,${encodeURIComponent(compiled.code)}`;
+            sourceMaps[compiled.url] = {
+              file: compiled.rel,
+              source: rawScript,
+              map: compiled.map
+            };
+          }
+          return `<script type="module" data-codelab-src="${escapedSrc}">import ${JSON.stringify(key)};</script>`;
+        }
+        const compiled = transpileAndRewriteLocalImports(rawScript, scriptTarget);
+        sourceMaps[compiled.url] = {
+          file: compiled.rel,
+          source: rawScript,
+          map: compiled.map
+        };
+        const dataSrc = `data:text/javascript;charset=utf-8,${encodeURIComponent(compiled.code)}`;
+        return `<script src="${dataSrc}" data-codelab-src="${escapedSrc}"></script>`;
       }
     );
 
@@ -7011,7 +7315,7 @@ function registerPreviewServer(ctx, rootDir, preferredPort) {
       }
     }
 
-    return injectPreviewExtras(transformedHtml, importMap);
+    return injectPreviewExtras(transformedHtml, importMap, sourceMaps);
   };
 
   const handler = async (request) => {
@@ -7100,14 +7404,24 @@ function registerPreviewServer(ctx, rootDir, preferredPort) {
     if (/\.html?$/i.test(target)) {
       body = buildHtmlPreviewResponse(body, target);
     } else if (isPreviewScriptPath(target)) {
+      const scriptRel = toRelPath(target);
+      const scriptUrl = toCanonicalPreviewSourceUrl(scriptRel);
+      let scriptMap = null;
       try {
         const rm = getRuntimeModule();
         if (rm && typeof rm.transpileForBrowser === 'function') {
-          body = rm.transpileForBrowser(body, target);
+          const res = rm.transpileForBrowser(body, scriptRel, { keepEsm: true, sourceMap: true });
+          if (res && typeof res === 'object' && typeof res.code === 'string') {
+            body = res.code;
+            scriptMap = res.map || null;
+          } else if (typeof res === 'string') {
+            body = res;
+          }
         }
       } catch (err) {
         _shellLogger.warn(`Preview script transpilation failed for ${target}.`, err);
       }
+      body = appendPreviewSourceMapComments(body, scriptUrl, scriptMap);
     }
 
     return new Response(body, { status: 200, headers: { 'content-type': mimeType } });
@@ -7319,7 +7633,7 @@ const COREUTILS = {
   // -----------------------------------------------------------------------
   // Navigation & Inspection: pwd, cd, ls, stat
   // -----------------------------------------------------------------------
-  async pwd(args, ctx) {
+  async pwd(_args, ctx) {
     const dir = ctx.shell ? ctx.shell.cwd : ctx.cwd;
     return { code: 0, stdout: dir + '\n', stderr: '' };
   },
@@ -7759,7 +8073,7 @@ const COREUTILS = {
     return { code, stdout, stderr };
   },
 
-  async echo(args, ctx) {
+  async echo(args, _ctx) {
     let omitNewline = false;
     let interpretEscapes = false;
     let startIdx = 0;
@@ -7789,7 +8103,7 @@ const COREUTILS = {
     return { code: 0, stdout: out + (omitNewline ? '' : '\n'), stderr: '' };
   },
 
-  async printf(args, ctx) {
+  async printf(args, _ctx) {
     if (args.length === 0) return { code: 0, stdout: '', stderr: '' };
     let fmt = args[0]
       .replace(/\\n/g, '\n')
@@ -7851,7 +8165,6 @@ const COREUTILS = {
     let countOnly = false;
     let filesOnly = false;
     let recursive = false;
-    let extendedRegex = false;
     let pattern = null;
     const fileArgs = [];
 
@@ -7866,7 +8179,7 @@ const COREUTILS = {
           else if (flag === 'c') countOnly = true;
           else if (flag === 'l') filesOnly = true;
           else if (flag === 'r' || flag === 'R') recursive = true;
-          else if (flag === 'E') extendedRegex = true;
+          else if (flag === 'E') continue;
         }
       } else if (pattern === null) {
         pattern = arg;
@@ -8708,12 +9021,11 @@ const COREUTILS = {
   },
 
   async diff(args, ctx) {
-    let unified = false;
     const files = [];
 
     for (const a of args) {
-      if (a === '-u') unified = true;
-      else files.push(a);
+      if (a === '-u') continue;
+      files.push(a);
     }
 
     if (files.length < 2) {
@@ -9070,7 +9382,7 @@ const COREUTILS = {
   // System, Environment & Process Control: env, export, unset, which,
   // whoami, uname, date, sleep, true, false, clear, history, ps, jobs, kill
   // -----------------------------------------------------------------------
-  async env(args, ctx) {
+  async env(_args, ctx) {
     const keys = Object.keys(ctx.env).sort();
     let stdout = '';
     for (const k of keys) {
@@ -9120,7 +9432,7 @@ const COREUTILS = {
     return { code: 0, stdout: '', stderr: '' };
   },
 
-  async which(args, ctx) {
+  async which(args, _ctx) {
     if (args.length === 0) return { code: 1, stdout: '', stderr: '' };
     let stdout = '';
     let code = 0;
@@ -9136,11 +9448,11 @@ const COREUTILS = {
     return { code, stdout, stderr: '' };
   },
 
-  async whoami(args, ctx) {
+  async whoami(_args, ctx) {
     return { code: 0, stdout: `${ctx.env.USER || 'codelab'}\n`, stderr: '' };
   },
 
-  async uname(args, ctx) {
+  async uname(args, _ctx) {
     const a = args.includes('-a');
     if (a) {
       return {
@@ -9152,7 +9464,7 @@ const COREUTILS = {
     return { code: 0, stdout: 'Linux\n', stderr: '' };
   },
 
-  async date(args, ctx) {
+  async date(args, _ctx) {
     const now = new Date();
     if (args.length > 0 && args[0].startsWith('+')) {
       const fmt = args[0].slice(1);
@@ -9233,10 +9545,10 @@ const COREUTILS = {
     return { code: 0, stdout, stderr: '' };
   },
 
-  async ps(args, ctx) {
+  async ps(_args, ctx) {
     let stdout = '  PID TTY          TIME CMD\n';
     stdout += '    1 ?        00:00:00 sh\n';
-    for (const [jobId, job] of ctx.shell.jobs.entries()) {
+    for (const job of ctx.shell.jobs.values()) {
       if (job.status === 'Running') {
         stdout += `${String(job.pid).padStart(5, ' ')} ?        00:00:00 ${job.command}\n`;
       }
@@ -9244,7 +9556,7 @@ const COREUTILS = {
     return { code: 0, stdout, stderr: '' };
   },
 
-  async jobs(args, ctx) {
+  async jobs(_args, ctx) {
     let stdout = '';
     for (const [id, job] of ctx.shell.jobs.entries()) {
       const cleanCmd = String(job.command || '').replace(/\s*&\s*$/, '');
@@ -9674,7 +9986,19 @@ const COREUTILS = {
     }
 
     repoRoot = PosixPath.normalize(gitState.repoRoot || ctx.cwd);
-    const scmMod = getScmModule();
+    let scmMod = getScmModule();
+    if (
+      !scmMod &&
+      _shellRoot.CodeLabWorkbenchComponents &&
+      typeof (_shellRoot.CodeLabWorkbenchComponents as any).ensureScmPanelChunk === 'function'
+    ) {
+      try {
+        await (_shellRoot.CodeLabWorkbenchComponents as any).ensureScmPanelChunk();
+        scmMod = getScmModule();
+      } catch (err) {
+        _shellLogger.debug('Lazy scm-panel chunk load skipped in git coreutil.', err);
+      }
+    }
 
     const buildIgnoreChecker = (liveMap) => {
       const rawIgnore =
@@ -9965,6 +10289,8 @@ const COREUTILS = {
     if (subcmd === 'commit') {
       const liveFiles = snapshotWorktree(ctx.vfs, repoRoot);
       const headFiles = gitState.headSnapshot || gitState.headFiles || {};
+      const isAmend = args.includes('--amend');
+      const noEdit = args.includes('--no-edit');
       const autoStageTracked = args.some(
         (a) =>
           a === '-a' ||
@@ -9983,7 +10309,20 @@ const COREUTILS = {
 
       pruneShellStagedMap(gitState, stagedMap, headFiles);
 
-      if (stagedMap.size === 0) {
+      const pendingMergeHead =
+        typeof gitState.mergeHead === 'string' && gitState.mergeHead.trim()
+          ? gitState.mergeHead.trim()
+          : null;
+
+      if (isAmend && (!Array.isArray(gitState.commits) || gitState.commits.length === 0)) {
+        return {
+          code: 1,
+          stdout: '',
+          stderr: 'fatal: You have nothing to amend.\n'
+        };
+      }
+
+      if (!isAmend && stagedMap.size === 0 && !pendingMergeHead) {
         return {
           code: 1,
           stdout: `On branch ${gitState.branch}\nnothing to commit, working tree clean\n`,
@@ -9991,38 +10330,98 @@ const COREUTILS = {
         };
       }
 
-      let msg = 'Commit changes';
+      let hasExplicitMsg = false;
+      let msg = pendingMergeHead
+        ? `Merge branch '${gitState.mergeSource || pendingMergeHead}' into ${gitState.branch}`
+        : 'Commit changes';
       const mIdx = args.findIndex((a) => a === '-m' || a === '-am' || a === '-ma');
-      if (mIdx !== -1 && mIdx + 1 < args.length) msg = args[mIdx + 1];
-
-      const nextHead = Object.assign({}, headFiles);
-      const summaryParts = [];
-      for (const [relPath, stagedVal] of stagedMap.entries()) {
-        summaryParts.push(`${relPath}:${stagedVal === null ? '<DEL>' : stagedVal}`);
-        if (stagedVal === null) {
-          delete nextHead[relPath];
-        } else {
-          nextHead[relPath] = String(stagedVal);
+      if (mIdx !== -1 && mIdx + 1 < args.length) {
+        msg = args[mIdx + 1];
+        hasExplicitMsg = true;
+      } else {
+        const mEq = args.find((a) => a.startsWith('--message='));
+        if (mEq) {
+          msg = mEq.slice('--message='.length);
+          hasExplicitMsg = true;
         }
       }
+      if (isAmend && (noEdit || !hasExplicitMsg)) {
+        msg = String(gitState.commits[0]?.message || 'Commit changes');
+      }
 
-      const commitTs = Date.now();
-      const hash = computeGitShortHash(
-        `${gitState.headCommit || ''}:${msg}:${commitTs}:${gitState.commits.length}:${summaryParts.join('|')}`
-      );
       const count = stagedMap.size;
-      gitState.headSnapshot = nextHead;
-      gitState.headFiles = nextHead;
-      gitState.commits.unshift({
-        hash,
-        author: `${ctx.env.USER || 'CodeLab Developer'} <dev@codelab.internal>`,
-        date: new Date(commitTs).toUTCString(),
-        timestamp: commitTs,
-        message: msg,
-        files: Object.freeze(Object.assign({}, nextHead))
-      });
-      gitState.headCommit = hash;
-      stagedMap.clear();
+      const author = `${ctx.env.USER || 'CodeLab Developer'} <dev@codelab.internal>`;
+      let hash: string;
+      if (scmMod && typeof scmMod.commitChanges === 'function') {
+        try {
+          hash = scmMod.commitChanges(gitState, msg, author, { amend: isAmend });
+        } catch (err) {
+          return {
+            code: 1,
+            stdout: '',
+            stderr: `${err instanceof Error ? err.message : String(err)}\n`
+          };
+        }
+      } else {
+        const nextHead = Object.assign({}, headFiles);
+        const summaryParts = [];
+        for (const [relPath, stagedVal] of stagedMap.entries()) {
+          summaryParts.push(`${relPath}:${stagedVal === null ? '<DEL>' : stagedVal}`);
+          if (stagedVal === null) {
+            delete nextHead[relPath];
+          } else {
+            nextHead[relPath] = String(stagedVal);
+          }
+        }
+        const commitTs = Date.now();
+        const prevCommit = isAmend ? gitState.commits[0] : null;
+        const parentHashes = isAmend
+          ? Array.isArray(prevCommit?.parents)
+            ? [...prevCommit.parents]
+            : gitState.commits.length > 1
+              ? [gitState.commits[1].hash]
+              : []
+          : gitState.headCommit
+            ? [gitState.headCommit]
+            : [];
+        if (!isAmend && pendingMergeHead && !parentHashes.includes(pendingMergeHead)) {
+          parentHashes.push(pendingMergeHead);
+        }
+        hash = computeGitShortHash(
+          `${gitState.headCommit || ''}:${pendingMergeHead || ''}:${isAmend ? 'amend:' : ''}${msg}:${commitTs}:${gitState.commits.length}:${summaryParts.join('|')}`
+        );
+        gitState.headSnapshot = nextHead;
+        gitState.headFiles = nextHead;
+        const record = {
+          hash,
+          author,
+          date: new Date(commitTs).toUTCString(),
+          timestamp: commitTs,
+          message: msg,
+          files: Object.freeze(Object.assign({}, nextHead)),
+          parents: parentHashes
+        };
+        if (isAmend) {
+          gitState.commits[0] = record;
+        } else {
+          gitState.commits.unshift(record);
+        }
+        gitState.headCommit = hash;
+        stagedMap.clear();
+      }
+      if (!isAmend) {
+        gitState.mergeHead = null;
+        gitState.mergeSource = null;
+        gitState.mergePreState = null;
+        try {
+          const mergeHeadPath = `${repoRoot === '/' ? '' : repoRoot}/.git/MERGE_HEAD`;
+          if (ctx.vfs.existsSync(mergeHeadPath)) {
+            ctx.vfs.unlinkSync(mergeHeadPath);
+          }
+        } catch (_err) {
+          void _err;
+        }
+      }
       saveCurrentBranchTip();
       return {
         code: 0,
@@ -10567,6 +10966,18 @@ const COREUTILS = {
         const idx = idxMatch ? parseInt(idxMatch[1], 10) : 0;
         if (scmMod && typeof scmMod.stashApply === 'function') {
           const res = scmMod.stashApply(ctx.shell, idx, action === 'pop');
+          if (res.conflicts && res.conflicts.length > 0) {
+            return {
+              code: 1,
+              stdout:
+                (res.message ||
+                  res.error ||
+                  res.conflicts
+                    .map((f) => `CONFLICT (content): Merge conflict in ${f}`)
+                    .join('\n') + '\nThe stash entry is kept in case you need it again.') + '\n',
+              stderr: ''
+            };
+          }
           if (!res.ok)
             return { code: 1, stdout: '', stderr: (res.error || 'No stash entries found.') + '\n' };
           return {
@@ -10595,6 +11006,23 @@ const COREUTILS = {
     }
 
     if (subcmd === 'merge') {
+      if (args.includes('--abort')) {
+        if (scmMod && typeof scmMod.abortMerge === 'function') {
+          const res = scmMod.abortMerge(ctx.shell);
+          if (!res.ok) {
+            return {
+              code: 1,
+              stdout: '',
+              stderr:
+                (res.error ||
+                  res.message ||
+                  'fatal: There is no merge to abort (MERGE_HEAD missing).') + '\n'
+            };
+          }
+          return { code: 0, stdout: (res.message || 'Merge aborted.') + '\n', stderr: '' };
+        }
+        return { code: 1, stdout: '', stderr: 'git merge --abort: SCM module unavailable\n' };
+      }
       const noFf = args.includes('--no-ff');
       const sourceBranch = args.slice(1).find((a) => !a.startsWith('-'));
       if (!sourceBranch) {
@@ -10800,7 +11228,7 @@ const COREUTILS = {
   // -----------------------------------------------------------------------
   // Interactive Help: help
   // -----------------------------------------------------------------------
-  async help(args, ctx) {
+  async help(_args, _ctx) {
     let stdout = 'CodeLab POSIX Shell & UNIX Coreutils (Pure-JS Engine)\n\n';
     stdout += 'Filesystem:\n';
     stdout += '  ls [-l -a -la -lh]     List directory contents\n';
@@ -11210,16 +11638,47 @@ const COREUTILS = {
         ? ctx.shell.options.onPythonFigure
         : undefined);
 
+    const onVariables =
+      (typeof ctx.onVariables === 'function' ? ctx.onVariables : null) ||
+      (typeof ctx.shell?.options?.onPythonVariables === 'function'
+        ? ctx.shell.options.onPythonVariables
+        : undefined);
+
     const onPythonRunStart =
       (typeof ctx.onPythonRunStart === 'function' ? ctx.onPythonRunStart : null) ||
       (typeof ctx.shell?.options?.onPythonRunStart === 'function'
         ? ctx.shell.options.onPythonRunStart
         : undefined);
 
-    const runPy = async (extraReq: Record<string, unknown>, resetPlots: boolean) => {
+    const runPy = async (
+      compiler: (req: Record<string, unknown>) =>
+        | Promise<
+            | {
+                ok?: boolean;
+                exitCode?: number;
+                figures?: unknown[];
+                variables?: unknown[];
+                replIncomplete?: boolean;
+              }
+            | null
+            | undefined
+          >
+        | {
+            ok?: boolean;
+            exitCode?: number;
+            figures?: unknown[];
+            variables?: unknown[];
+            replIncomplete?: boolean;
+          }
+        | null
+        | undefined,
+      extraReq: Record<string, unknown>,
+      resetPlots: boolean
+    ) => {
       const figs: unknown[] = [];
+      let varsEmitted = false;
       if (resetPlots && onPythonRunStart) onPythonRunStart();
-      const res = await pyCompiler({
+      const res = await compiler({
         env: ctx.env,
         cwd: ctx.cwd,
         vfs: ctx.vfs,
@@ -11228,6 +11687,10 @@ const COREUTILS = {
         onFigure: (fig: unknown) => {
           figs.push(fig);
           if (onFigure) onFigure(fig);
+        },
+        onVariables: (vars: unknown) => {
+          varsEmitted = true;
+          if (onVariables) onVariables(vars);
         }
       });
       if (!figs.length && Array.isArray(res?.figures)) {
@@ -11235,6 +11698,9 @@ const COREUTILS = {
           figs.push(fig);
           if (onFigure) onFigure(fig);
         }
+      }
+      if (!varsEmitted && Array.isArray(res?.variables) && onVariables) {
+        onVariables(res.variables);
       }
       return { res, figs };
     };
@@ -11256,6 +11722,7 @@ const COREUTILS = {
         let outText = '';
         let errText = '';
         const { res, figs } = await runPy(
+          pyCompiler,
           {
             source: ctx.stdin,
             stdin: '',
@@ -11282,29 +11749,95 @@ const COREUTILS = {
       let fullOut = banner;
       let fullErr = '';
       if (ctx.onStdout) ctx.onStdout(banner);
-      while (!(ctx.signal && ctx.signal.aborted)) {
-        const line = await onRequestStdin('>>> ');
-        if (line === null || line === undefined) break;
-        const trimmed = String(line).trim();
-        if (trimmed === 'exit()' || trimmed === 'quit()') break;
-        if (!trimmed) continue;
-        await runPy(
-          {
-            source: String(line),
-            repl: true,
-            stdin: '',
-            onRequestStdin,
-            onStdout: (t: string) => {
-              fullOut += t;
-              if (ctx.onStdout) ctx.onStdout(t);
-            },
-            onStderr: (t: string) => {
-              fullErr += t;
-              if (ctx.onStderr) ctx.onStderr(t);
+      const buffer: string[] = [];
+      try {
+        while (!(ctx.signal && ctx.signal.aborted)) {
+          const prompt = buffer.length > 0 ? '... ' : '>>> ';
+          let line: unknown;
+          try {
+            line = await onRequestStdin(prompt);
+          } catch (stdinErr) {
+            const msg = stdinErr instanceof Error ? stdinErr.message : String(stdinErr || '');
+            const name = stdinErr instanceof Error ? stdinErr.name : '';
+            if (/KeyboardInterrupt/i.test(name) || /KeyboardInterrupt/i.test(msg)) {
+              buffer.length = 0;
+              fullErr += 'KeyboardInterrupt\n';
+              if (ctx.onStderr) ctx.onStderr('KeyboardInterrupt\n');
+              continue;
             }
-          },
-          false
-        );
+            if (ctx.signal && ctx.signal.aborted) {
+              buffer.length = 0;
+              break;
+            }
+            throw stdinErr;
+          }
+          if (line === null || line === undefined) {
+            buffer.length = 0;
+            break;
+          }
+          const rawLine = String(line);
+          const trimmed = rawLine.trim();
+          if (buffer.length === 0) {
+            if (trimmed === 'exit()' || trimmed === 'quit()') break;
+            if (!trimmed) continue;
+            buffer.push(rawLine);
+          } else {
+            buffer.push(trimmed === '' ? '' : rawLine);
+          }
+          const source = buffer.join('\n');
+          try {
+            const { res } = await runPy(
+              pyCompiler,
+              {
+                source,
+                repl: true,
+                stdin: '',
+                onRequestStdin,
+                onStdout: (t: string) => {
+                  fullOut += t;
+                  if (ctx.onStdout) ctx.onStdout(t);
+                },
+                onStderr: (t: string) => {
+                  fullErr += t;
+                  if (ctx.onStderr) ctx.onStderr(t);
+                }
+              },
+              false
+            );
+            if (!res || !res.replIncomplete) {
+              buffer.length = 0;
+            }
+          } catch (execErr) {
+            buffer.length = 0;
+            const errMsg = execErr instanceof Error ? execErr.message : String(execErr || '');
+            if (errMsg) {
+              const lineOut = errMsg.endsWith('\n') ? errMsg : `${errMsg}\n`;
+              fullErr += lineOut;
+              if (ctx.onStderr) ctx.onStderr(lineOut);
+            }
+          }
+        }
+      } finally {
+        buffer.length = 0;
+        try {
+          const { res } = await runPy(
+            pyCompiler,
+            {
+              source: '',
+              repl: true,
+              resetRepl: true,
+              stdin: '',
+              signal: undefined
+            },
+            false
+          );
+          if ((!res || !Array.isArray(res.variables)) && onVariables) {
+            onVariables([]);
+          }
+        } catch (_resetErr) {
+          void _resetErr;
+          if (onVariables) onVariables([]);
+        }
       }
       return { code: 0, stdout: fullOut, stderr: fullErr, alreadyStreamed: true };
     }
@@ -11331,6 +11864,7 @@ const COREUTILS = {
     let outText = '';
     let errText = '';
     const { res, figs } = await runPy(
+      pyCompiler,
       {
         entry: entryFile,
         source: codeToRun,
@@ -12131,7 +12665,7 @@ const COREUTILS = {
   // -----------------------------------------------------------------------
   // Port Table & HTTP Inspection: ports, curl
   // -----------------------------------------------------------------------
-  async ports(args, ctx) {
+  async ports(_args, ctx) {
     const portTable = ctx.shell && ctx.shell.portTable;
     if (!portTable || typeof portTable.listServers !== 'function') {
       return { code: 0, stdout: 'PORT     PID     NAME\n', stderr: '' };
@@ -13796,50 +14330,13 @@ class PosixShell {
         };
       }
       if (item.background) {
-        const pid = this.nextPid++;
-        const jobId = this.nextJobId++;
-        const jobAbortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const job: any = {
-          id: jobId,
-          pid,
-          command: trimmed,
-          status: 'Running',
-          startTime: Date.now(),
-          abort: () => {
-            if (jobAbortCtrl) jobAbortCtrl.abort();
-          }
-        };
-        this.jobs.set(jobId, job);
-        if (typeof this.options.onJobStart === 'function') this.options.onJobStart(job);
-
-        // Run in background promise with its own independent AbortSignal
-        this._executeAstNode(item.node, {
-          ...execOptions,
-          signal: jobAbortCtrl ? jobAbortCtrl.signal : undefined,
-          env: Object.assign({}, this.env, currentEnv),
-          cwd: this.cwd,
-          pid,
-          isBackground: true
-        })
-          .then((res) => {
-            if (job.status !== 'Terminated') {
-              job.status = 'Done';
-              job.exitCode = res.code;
-              if (typeof this.options.onJobEnd === 'function') this.options.onJobEnd(job);
-            }
-          })
-          .catch((err) => {
-            if (job.status !== 'Terminated') {
-              job.status = 'Failed';
-              job.error = err;
-              if (typeof this.options.onJobEnd === 'function') this.options.onJobEnd(job);
-            }
-          });
-
-        const bgMsg = `[${jobId}] ${pid}\n`;
+        const bgMsg = this._spawnBackgroundJob(
+          item.node,
+          { ...execOptions, env: currentEnv },
+          trimmed
+        );
         combinedStdout += bgMsg;
         lastCode = 0;
-        if (execOptions.onStdout) execOptions.onStdout(bgMsg);
       } else {
         const runContext = {
           ...execOptions,
@@ -14192,6 +14689,99 @@ class PosixShell {
     };
   }
 
+  _formatAstNodeLabel(node) {
+    if (!node) return '';
+    if (node.type === 'Command') {
+      const parts = [];
+      for (const envVar of node.envVars || []) {
+        if (envVar && envVar.token && envVar.token.raw) parts.push(envVar.token.raw);
+      }
+      if (node.name && node.name.raw) parts.push(node.name.raw);
+      for (const arg of node.args || []) {
+        if (arg && arg.raw) parts.push(arg.raw);
+      }
+      return parts.join(' ');
+    }
+    if (node.type === 'Pipeline') {
+      const body = (node.commands || [])
+        .map((cmd) => this._formatAstNodeLabel(cmd))
+        .filter(Boolean)
+        .join(' | ');
+      return body ? (node.negated ? `! ${body}` : body) : '';
+    }
+    if (node.type === 'Logical') {
+      const left = this._formatAstNodeLabel(node.left);
+      const right = this._formatAstNodeLabel(node.right);
+      if (left && right) return `${left} ${node.op} ${right}`;
+      return left || right;
+    }
+    if (node.type === 'Sequence') {
+      return (node.items || [])
+        .map((it) => {
+          const text = this._formatAstNodeLabel(it.node);
+          return text ? (it.background ? `${text} &` : text) : '';
+        })
+        .filter(Boolean)
+        .join('; ');
+    }
+    if (node.type === 'BraceGroup') {
+      const body = this._formatAstNodeLabel(node.body);
+      return body ? `{ ${body}; }` : '';
+    }
+    if (node.type === 'Subshell') {
+      const body = this._formatAstNodeLabel(node.body);
+      return body ? `(${body})` : '';
+    }
+    return '';
+  }
+
+  _spawnBackgroundJob(node, runContext, commandLabel) {
+    const ctx = runContext || {};
+    const pid = this.nextPid++;
+    const jobId = this.nextJobId++;
+    const jobAbortCtrl = new AbortController();
+    const job: any = {
+      id: jobId,
+      pid,
+      command: commandLabel || 'background',
+      status: 'Running',
+      startTime: Date.now(),
+      abort: () => {
+        jobAbortCtrl.abort();
+      }
+    };
+    this.jobs.set(jobId, job);
+    if (typeof this.options.onJobStart === 'function') this.options.onJobStart(job);
+
+    // Run in background promise with its own independent AbortSignal
+    this._executeAstNode(node, {
+      ...ctx,
+      signal: jobAbortCtrl.signal,
+      env: Object.assign({}, this.env, ctx.env || {}),
+      cwd: this.cwd,
+      pid,
+      isBackground: true
+    })
+      .then((res) => {
+        if (job.status !== 'Terminated') {
+          job.status = 'Done';
+          job.exitCode = res.code;
+          if (typeof this.options.onJobEnd === 'function') this.options.onJobEnd(job);
+        }
+      })
+      .catch((err) => {
+        if (job.status !== 'Terminated') {
+          job.status = 'Failed';
+          job.error = err;
+          if (typeof this.options.onJobEnd === 'function') this.options.onJobEnd(job);
+        }
+      });
+
+    const bgMsg = `[${jobId}] ${pid}\n`;
+    if (ctx.onStdout) ctx.onStdout(bgMsg);
+    return bgMsg;
+  }
+
   async _executeAstNode(node, context) {
     if (!node) return { code: 0, stdout: '', stderr: '' };
     if (context.signal && context.signal.aborted) {
@@ -14210,48 +14800,13 @@ class PosixShell {
           return { code: 130, stdout: combinedStdout, stderr: combinedStderr, aborted: true };
         }
         if (item.background) {
-          const pid = this.nextPid++;
-          const jobId = this.nextJobId++;
-          const jobAbortCtrl =
-            typeof AbortController !== 'undefined' ? new AbortController() : null;
-          const job: any = {
-            id: jobId,
-            pid,
-            command: 'background',
-            status: 'Running',
-            startTime: Date.now(),
-            abort: () => {
-              if (jobAbortCtrl) jobAbortCtrl.abort();
-            }
-          };
-          this.jobs.set(jobId, job);
-          if (typeof this.options.onJobStart === 'function') this.options.onJobStart(job);
-
-          this._executeAstNode(item.node, {
-            ...context,
-            signal: jobAbortCtrl ? jobAbortCtrl.signal : undefined,
-            pid,
-            isBackground: true
-          })
-            .then((res) => {
-              if (job.status !== 'Terminated') {
-                job.status = 'Done';
-                job.exitCode = res.code;
-                if (typeof this.options.onJobEnd === 'function') this.options.onJobEnd(job);
-              }
-            })
-            .catch((err) => {
-              if (job.status !== 'Terminated') {
-                job.status = 'Failed';
-                job.error = err;
-                if (typeof this.options.onJobEnd === 'function') this.options.onJobEnd(job);
-              }
-            });
-
-          const bgMsg = `[${jobId}] ${pid}\n`;
+          const bgMsg = this._spawnBackgroundJob(
+            item.node,
+            context,
+            this._formatAstNodeLabel(item.node) || 'background'
+          );
           combinedStdout += bgMsg;
           lastCode = 0;
-          if (context.onStdout) context.onStdout(bgMsg);
         } else {
           const res = await this._executeAstNode(item.node, context);
           combinedStdout += res.stdout || '';

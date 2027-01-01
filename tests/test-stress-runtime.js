@@ -451,6 +451,87 @@ async function main() {
     assert.ok(typeof res.exitCode === 'number');
   });
 
+  // ── Suite 6: Transpiler O(1) Scaling & Cache Performance ───────────────────
+  console.log('\n--- Suite 6: Transpiler O(1) Scaling & Cache Performance ---');
+
+  await runTest(
+    '6.1 10,000-line TS and TSX fixtures transpile in linear time and hit LRU cache on repeat',
+    async () => {
+      const tsLines = [];
+      for (let i = 0; i < 10000; i++) {
+        if (i % 4 === 0) tsLines.push(`const v${i}: number = (a${i} / 2) + (b${i} / 3);`);
+        else if (i % 4 === 1) tsLines.push(`const r${i}: RegExp = /item_${i}\\/[a-z]+/gi;`);
+        else if (i % 4 === 2)
+          tsLines.push(`function f${i}(x: number): RegExp { return /v_${i}/i; }`);
+        else tsLines.push(`const m${i}: number = myreturn / 2 + _in / 3; // line ${i}`);
+      }
+      const tsSrc = tsLines.join('\n');
+
+      const tsxLines = ['import React from "react";'];
+      for (let i = 0; i < 10000; i++) {
+        if (i % 3 === 0) {
+          tsxLines.push(
+            `const C${i} = (p: { n: number }) => <div data-n={p.n / 2}>Item {p.n}</div>;`
+          );
+        } else if (i % 3 === 1) {
+          tsxLines.push(`const r${i}: RegExp = /tag_${i}\\/[0-9]+/g;`);
+        } else {
+          tsxLines.push(`const v${i}: number = (a${i} / 2) + (b${i} / 4);`);
+        }
+      }
+      const tsxSrc = tsxLines.join('\n');
+
+      const tsColdStart = performance.now();
+      const tsOut1 = transpileTS(tsSrc, 'scale-10k.ts');
+      const tsColdMs = performance.now() - tsColdStart;
+
+      const tsWarmStart = performance.now();
+      const tsOut2 = transpileTS(tsSrc, 'scale-10k.ts');
+      const tsWarmMs = performance.now() - tsWarmStart;
+
+      const tsxColdStart = performance.now();
+      const tsxOut1 = transpileTS(tsxSrc, 'scale-10k.tsx');
+      const tsxColdMs = performance.now() - tsxColdStart;
+
+      const tsxWarmStart = performance.now();
+      const tsxOut2 = transpileTS(tsxSrc, 'scale-10k.tsx');
+      const tsxWarmMs = performance.now() - tsxWarmStart;
+
+      assert.strictEqual(
+        tsOut1,
+        tsOut2,
+        'Repeated TS transpile must return identical cached output'
+      );
+      assert.strictEqual(
+        tsxOut1,
+        tsxOut2,
+        'Repeated TSX transpile must return identical cached output'
+      );
+      assert.ok(tsOut1.includes('/item_1\\/[a-z]+/gi'), 'TS regex literals must remain intact');
+      assert.ok(
+        tsxOut1.includes('React.createElement("div"'),
+        'TSX elements must be rewritten to React.createElement'
+      );
+      // Generous upper bounds that catch O(N^2) regressions (~2.9s TS / ~4.6s TSX) without CI flakiness
+      assert.ok(
+        tsColdMs < 1500,
+        `Expected 10k-line TS cold transpile < 1500ms (O(N)), got ${tsColdMs.toFixed(1)}ms`
+      );
+      assert.ok(
+        tsxColdMs < 2000,
+        `Expected 10k-line TSX cold transpile < 2000ms (O(N)), got ${tsxColdMs.toFixed(1)}ms`
+      );
+      assert.ok(
+        tsWarmMs < tsColdMs / 5 && tsWarmMs < 50,
+        `Expected TS cache hit to be much faster than cold (${tsWarmMs.toFixed(2)}ms vs ${tsColdMs.toFixed(1)}ms)`
+      );
+      assert.ok(
+        tsxWarmMs < tsxColdMs / 5 && tsxWarmMs < 50,
+        `Expected TSX cache hit to be much faster than cold (${tsxWarmMs.toFixed(2)}ms vs ${tsxColdMs.toFixed(1)}ms)`
+      );
+    }
+  );
+
   console.log('\n======================================================================');
   console.log(`  STRESS & ADVERSARIAL RESULTS: ${passedTests}/${totalTests} passed cleanly`);
   console.log('======================================================================\n');

@@ -51,6 +51,33 @@ export interface SaveProjectOptions {
   isolated?: boolean;
 }
 
+export interface ForkWorkspaceOptions {
+  targetLabId?: string;
+  title?: string;
+  projectSnapshot?: Partial<StoredProject>;
+  kind?: WorkspaceKind;
+  repo?: string;
+}
+
+export interface ForkWorkspaceResult {
+  ok: boolean;
+  sourceLabId: string;
+  labId?: string;
+  title?: string;
+  meta?: WorkspaceMeta;
+  backend?: StorageBackendType;
+  reason?: string;
+}
+
+export interface RenameWorkspaceResult {
+  ok: boolean;
+  labId: string;
+  title?: string;
+  previousTitle?: string;
+  meta?: WorkspaceMeta;
+  reason?: string;
+}
+
 export type WorkspaceKind = 'blank' | 'repo' | 'demo' | 'custom';
 
 export interface WorkspaceMeta {
@@ -69,23 +96,70 @@ export interface StoredDirectoryHandleRecord {
   savedAt: number;
 }
 
+export type LocalHistorySource = 'save' | 'autosave' | 'restore';
+
+export interface LocalHistoryEntry {
+  id: string;
+  workspaceId: string;
+  filePath: string;
+  content: string;
+  timestamp: number;
+  label?: string;
+  source?: LocalHistorySource;
+  size: number;
+}
+
+export interface SaveLocalHistoryInput {
+  id?: string;
+  workspaceId: string;
+  filePath: string;
+  content: string;
+  timestamp?: number;
+  label?: string;
+  source?: LocalHistorySource;
+}
+
+export interface SaveLocalHistoryResult {
+  ok: boolean;
+  recorded: boolean;
+  entry?: LocalHistoryEntry;
+  backend: 'indexeddb' | 'memory';
+  reason?: string;
+}
+
+interface StoredLocalHistoryRecord {
+  key: string;
+  workspaceId: string;
+  filePath: string;
+  entries: LocalHistoryEntry[];
+  updatedAt: number;
+}
+
 export const WORKSPACE_REGISTRY_KEY = 'codelab:workspace-registry:v1';
+export const MAX_WORKSPACE_TITLE_LENGTH = 80;
+export const LOCAL_HISTORY_MAX_ENTRIES = 50;
+export const LOCAL_HISTORY_MAX_BYTES = 256 * 1024;
 
 const DEFAULT_DB_NAME = 'codelab_workspace_db';
 const DEFAULT_STORE_NAME = 'projects';
 const DEFAULT_SUMMARY_STORE_NAME = 'project_summaries';
 const DEFAULT_DIRECTORY_HANDLES_STORE_NAME = 'directory_handles';
+const DEFAULT_LOCAL_HISTORY_STORE_NAME = 'local_history';
 const DEFAULT_LS_PREFIX = 'codelab:project:';
 const DEFAULT_LS_SUMMARY_PREFIX = 'codelab:project-summaries:';
-const IDB_SCHEMA_VERSION = 3;
+const IDB_SCHEMA_VERSION = 4;
 const WORKBENCH_STATE_PREFIX = 'sd-codelab-v1:';
 const LEGACY_WORKBENCH_PREFIX = 'codelab_';
+const HOST_MIRROR_PREFIX = 'sd_codelab_';
+const PROGRESS_PREFIX = 'codelab_progress_';
 
 const memoryRegistry: Map<string, WorkspaceMeta> = new Map();
 const memoryOrIdbNonEmptyProjects: Set<string> = new Set();
 let registryWriteFailed = false;
 let lastBlankTs = 0;
 let blankSeq = 0;
+let lastForkTs = 0;
+let forkSeq = 0;
 
 function getSafeLocalStorage(): Storage | null {
   try {
@@ -111,6 +185,62 @@ function getSafeLocalStorage(): Storage | null {
 
 function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return Boolean(val && typeof val === 'object' && !Array.isArray(val));
+}
+
+export function normalizeWorkspaceTitle(title: unknown): string | null {
+  if (typeof title !== 'string') return null;
+  const trimmed = title.trim();
+  if (!trimmed) return null;
+  const capped = trimmed.slice(0, MAX_WORKSPACE_TITLE_LENGTH).trim();
+  return capped || null;
+}
+
+function buildForkedWorkspaceTitle(sourceTitle: string, existingTitles?: Iterable<string>): string {
+  const baseNormalized = normalizeWorkspaceTitle(sourceTitle) || 'Workspace';
+  const existing = new Set<string>();
+  if (existingTitles) {
+    for (const t of existingTitles) {
+      if (typeof t === 'string' && t.trim()) {
+        existing.add(t.trim().toLowerCase());
+      }
+    }
+  }
+  const makeCandidate = (suffix: string): string => {
+    const maxBaseLen = Math.max(1, MAX_WORKSPACE_TITLE_LENGTH - suffix.length);
+    const trimmedBase = baseNormalized.slice(0, maxBaseLen).trimEnd() || 'Workspace';
+    return `${trimmedBase}${suffix}`;
+  };
+  const first = makeCandidate(' (Copy)');
+  if (!existing.has(first.toLowerCase())) {
+    return first;
+  }
+  for (let i = 2; i < 1000; i++) {
+    const candidate = makeCandidate(` (Copy ${i})`);
+    if (!existing.has(candidate.toLowerCase())) {
+      return candidate;
+    }
+  }
+  return first;
+}
+
+function deepCloneJsonSafe<T>(value: T): T {
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+  if (value instanceof Uint8Array) {
+    return new Uint8Array(value) as unknown as T;
+  }
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength) as unknown as T;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => deepCloneJsonSafe(item)) as unknown as T;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    out[k] = deepCloneJsonSafe(v);
+  }
+  return out as T;
 }
 
 function normalizeWorkspaceMeta(raw: unknown, existing?: WorkspaceMeta): WorkspaceMeta | null {
@@ -337,6 +467,19 @@ export function createBlankWorkspaceId(): string {
   return `blank-workspace-${now}-${suffix}`;
 }
 
+export function createForkWorkspaceId(): string {
+  const now = Date.now();
+  if (now === lastForkTs) {
+    forkSeq += 1;
+  } else {
+    lastForkTs = now;
+    forkSeq = 0;
+  }
+  const rand = Math.random().toString(36).slice(2, 6).padEnd(4, '0');
+  const suffix = forkSeq > 0 ? `${forkSeq.toString(36)}${rand}` : rand;
+  return `fork-${now}-${suffix}`;
+}
+
 export function encodeBase64Bytes(bytes: Uint8Array): string {
   if (typeof Buffer !== 'undefined') {
     return Buffer.from(bytes).toString('base64');
@@ -476,7 +619,9 @@ function cloneProject(project: StoredProject, serializeBase64 = false): StoredPr
   }
   const binaryCopy = cloneByteMap(project.binaryFiles, serializeBase64);
   const gitCopy = cloneByteMap(project.gitFiles, serializeBase64);
-  const gitMetaCopy = isPlainRecord(project.gitMeta) ? { ...project.gitMeta } : undefined;
+  const gitMetaCopy = isPlainRecord(project.gitMeta)
+    ? deepCloneJsonSafe(project.gitMeta)
+    : undefined;
   return {
     id: String(project.id),
     name: String(project.name || project.id),
@@ -550,17 +695,21 @@ function formatStorageError(err: unknown, fallback: string): string {
 
 export class WorkspaceStorage {
   public static readonly WORKSPACE_REGISTRY_KEY = WORKSPACE_REGISTRY_KEY;
+  public static readonly MAX_WORKSPACE_TITLE_LENGTH = MAX_WORKSPACE_TITLE_LENGTH;
   public static readonly listWorkspaces = listWorkspaces;
   public static readonly getWorkspaceMeta = getWorkspaceMeta;
   public static readonly upsertWorkspaceMeta = upsertWorkspaceMeta;
   public static readonly removeWorkspaceMeta = removeWorkspaceMeta;
   public static readonly hasWorkspaceData = hasWorkspaceData;
   public static readonly createBlankWorkspaceId = createBlankWorkspaceId;
+  public static readonly createForkWorkspaceId = createForkWorkspaceId;
+  public static readonly normalizeWorkspaceTitle = normalizeWorkspaceTitle;
 
   private readonly dbName: string;
   private readonly storeName: string;
   private readonly summaryStoreName: string;
   private readonly directoryHandlesStoreName: string;
+  private readonly localHistoryStoreName: string;
   private readonly storagePrefix: string;
   private readonly summaryIndexKey: string;
   private readonly preferredBackend?: StorageBackendType;
@@ -568,13 +717,16 @@ export class WorkspaceStorage {
   private hadStorageDegradation = false;
   private readonly memoryStore: Map<string, StoredProject> = new Map();
   private readonly memoryDirectoryHandles: Map<string, StoredDirectoryHandleRecord> = new Map();
+  private readonly memoryLocalHistory: Map<string, LocalHistoryEntry[]> = new Map();
   private dbPromise: Promise<IDBDatabase | null> | null = null;
+  private localHistorySeq = 0;
 
   constructor(options: WorkspaceStorageOptions = {}) {
     this.dbName = options.dbName || DEFAULT_DB_NAME;
     this.storeName = options.storeName || DEFAULT_STORE_NAME;
     this.summaryStoreName = DEFAULT_SUMMARY_STORE_NAME;
     this.directoryHandlesStoreName = DEFAULT_DIRECTORY_HANDLES_STORE_NAME;
+    this.localHistoryStoreName = DEFAULT_LOCAL_HISTORY_STORE_NAME;
     this.storagePrefix = options.storagePrefix || DEFAULT_LS_PREFIX;
     this.summaryIndexKey = `${DEFAULT_LS_SUMMARY_PREFIX}${this.storagePrefix}`;
     this.preferredBackend = options.preferredBackend;
@@ -609,6 +761,9 @@ export class WorkspaceStorage {
           }
           if (!db.objectStoreNames.contains(this.directoryHandlesStoreName)) {
             db.createObjectStore(this.directoryHandlesStoreName, { keyPath: 'labId' });
+          }
+          if (!db.objectStoreNames.contains(this.localHistoryStoreName)) {
+            db.createObjectStore(this.localHistoryStoreName, { keyPath: 'key' });
           }
         };
         req.onsuccess = () => {
@@ -646,6 +801,20 @@ export class WorkspaceStorage {
         db.objectStoreNames &&
         typeof db.objectStoreNames.contains === 'function' &&
         db.objectStoreNames.contains(this.directoryHandlesStoreName)
+      );
+    } catch (err) {
+      const _ignored = err;
+      void _ignored;
+      return false;
+    }
+  }
+
+  private hasLocalHistoryStore(db: IDBDatabase): boolean {
+    try {
+      return Boolean(
+        db.objectStoreNames &&
+        typeof db.objectStoreNames.contains === 'function' &&
+        db.objectStoreNames.contains(this.localHistoryStoreName)
       );
     } catch (err) {
       const _ignored = err;
@@ -1138,6 +1307,354 @@ export class WorkspaceStorage {
     return createBlankWorkspaceId();
   }
 
+  public createForkWorkspaceId(): string {
+    return createForkWorkspaceId();
+  }
+
+  private extractFilesFromWorkbenchState(labId: string): Record<string, string> | null {
+    const ls = getSafeLocalStorage();
+    if (!ls) return null;
+    try {
+      const raw =
+        ls.getItem(`${WORKBENCH_STATE_PREFIX}${labId}`) ||
+        ls.getItem(`${LEGACY_WORKBENCH_PREFIX}${labId}`);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as unknown;
+      if (!isPlainRecord(parsed)) return null;
+      if (isPlainRecord(parsed.customFiles)) {
+        const mode = typeof parsed.mode === 'string' ? parsed.mode : 'sandbox';
+        const lang = typeof parsed.lang === 'string' ? parsed.lang : 'js';
+        const slotKey = `${mode}:${lang}`;
+        const slot = parsed.customFiles[slotKey];
+        if (isPlainRecord(slot)) {
+          const out: Record<string, string> = {};
+          for (const [k, v] of Object.entries(slot)) {
+            if (typeof v === 'string') out[k] = v;
+          }
+          return out;
+        }
+        for (const val of Object.values(parsed.customFiles)) {
+          if (isPlainRecord(val)) {
+            const out: Record<string, string> = {};
+            for (const [k, v] of Object.entries(val)) {
+              if (typeof v === 'string') out[k] = v;
+            }
+            if (Object.keys(out).length > 0) return out;
+          }
+        }
+      }
+      if (isPlainRecord(parsed.files)) {
+        const out: Record<string, string> = {};
+        for (const [k, v] of Object.entries(parsed.files)) {
+          if (typeof v === 'string') out[k] = v;
+        }
+        return out;
+      }
+    } catch (err) {
+      const _ignored = err;
+      void _ignored;
+    }
+    return null;
+  }
+
+  private cleanupForkArtifacts(targetLabId: string): void {
+    removeWorkspaceMeta(targetLabId);
+    const ls = getSafeLocalStorage();
+    if (ls) {
+      for (const key of [
+        `${WORKBENCH_STATE_PREFIX}${targetLabId}`,
+        `${HOST_MIRROR_PREFIX}${targetLabId}`,
+        `${PROGRESS_PREFIX}${targetLabId}`,
+        `${LEGACY_WORKBENCH_PREFIX}${targetLabId}`
+      ]) {
+        try {
+          ls.removeItem(key);
+        } catch (err) {
+          const _ignored = err;
+          void _ignored;
+        }
+      }
+    }
+  }
+
+  public async forkWorkspace(
+    sourceLabId: string,
+    options: ForkWorkspaceOptions = {}
+  ): Promise<ForkWorkspaceResult> {
+    const cleanSourceId = typeof sourceLabId === 'string' ? sourceLabId.trim() : '';
+    if (!cleanSourceId) {
+      return { ok: false, sourceLabId: cleanSourceId, reason: 'Invalid source workspace id' };
+    }
+
+    const sourceMeta = getWorkspaceMeta(cleanSourceId);
+    const loadedProject = await this.loadProject(cleanSourceId);
+    const snapOverride = options.projectSnapshot;
+
+    let baseProject: StoredProject | null = null;
+    if (snapOverride && typeof snapOverride === 'object') {
+      const filesObj =
+        snapOverride.files && typeof snapOverride.files === 'object'
+          ? snapOverride.files
+          : loadedProject?.files || {};
+      baseProject = {
+        id: cleanSourceId,
+        name:
+          (typeof snapOverride.name === 'string' && snapOverride.name.trim()) ||
+          sourceMeta?.title ||
+          loadedProject?.name ||
+          cleanSourceId,
+        files: filesObj,
+        ...(snapOverride.binaryFiles !== undefined
+          ? { binaryFiles: snapOverride.binaryFiles }
+          : loadedProject?.binaryFiles
+            ? { binaryFiles: loadedProject.binaryFiles }
+            : {}),
+        ...(snapOverride.gitFiles !== undefined
+          ? { gitFiles: snapOverride.gitFiles }
+          : loadedProject?.gitFiles
+            ? { gitFiles: loadedProject.gitFiles }
+            : {}),
+        ...(snapOverride.gitMeta !== undefined
+          ? { gitMeta: snapOverride.gitMeta }
+          : loadedProject?.gitMeta
+            ? { gitMeta: loadedProject.gitMeta }
+            : {}),
+        updatedAt: Date.now(),
+        ...(snapOverride.entry !== undefined
+          ? { entry: snapOverride.entry }
+          : loadedProject?.entry !== undefined
+            ? { entry: loadedProject.entry }
+            : {}),
+        ...(snapOverride.testEntry !== undefined
+          ? { testEntry: snapOverride.testEntry }
+          : loadedProject?.testEntry !== undefined
+            ? { testEntry: loadedProject.testEntry }
+            : {}),
+        ...(snapOverride.version !== undefined
+          ? { version: snapOverride.version }
+          : loadedProject?.version !== undefined
+            ? { version: loadedProject.version }
+            : {})
+      };
+    } else if (loadedProject) {
+      baseProject = loadedProject;
+    } else {
+      const fallbackFiles = this.extractFilesFromWorkbenchState(cleanSourceId);
+      if (fallbackFiles !== null || sourceMeta) {
+        baseProject = {
+          id: cleanSourceId,
+          name: sourceMeta?.title || cleanSourceId,
+          files: fallbackFiles || {},
+          updatedAt: Date.now()
+        };
+      }
+    }
+
+    if (!baseProject) {
+      return {
+        ok: false,
+        sourceLabId: cleanSourceId,
+        reason: `Source workspace "${cleanSourceId}" not found`
+      };
+    }
+
+    const requestedTargetId =
+      typeof options.targetLabId === 'string' ? options.targetLabId.trim() : '';
+    let targetLabId = requestedTargetId || createForkWorkspaceId();
+    if (targetLabId === cleanSourceId) {
+      targetLabId = createForkWorkspaceId();
+    }
+
+    const existingTitles = listWorkspaces().map((w) => w.title);
+    const sourceTitle = sourceMeta?.title || baseProject.name || cleanSourceId;
+    const requestedTitle =
+      options.title !== undefined ? normalizeWorkspaceTitle(options.title) : null;
+    const targetTitle = requestedTitle || buildForkedWorkspaceTitle(sourceTitle, existingTitles);
+
+    const now = Date.now();
+    const cloned = cloneProject(baseProject);
+    const forkedProject: StoredProject = {
+      ...cloned,
+      id: targetLabId,
+      name: targetTitle,
+      createdAt: now,
+      updatedAt: now
+    };
+
+    const prevBackend = this.backendType;
+    const prevDegraded = this.hadStorageDegradation;
+    const expectedDurable = this.preferredBackend !== 'memory' && this.backendType !== 'memory';
+    const saveRes = await this.saveProject(forkedProject, { isolated: true });
+
+    if (expectedDurable && !saveRes.ok) {
+      await this.deleteProject(targetLabId);
+      this.cleanupForkArtifacts(targetLabId);
+      this.backendType = prevBackend;
+      this.hadStorageDegradation = prevDegraded;
+      return {
+        ok: false,
+        sourceLabId: cleanSourceId,
+        backend: saveRes.backend,
+        reason: saveRes.reason || 'Storage quota exceeded while forking workspace'
+      };
+    }
+
+    // Clone workbench UI/state snapshot in localStorage when present (excluding directory handles)
+    const ls = getSafeLocalStorage();
+    if (ls) {
+      try {
+        const sourceStateRaw = ls.getItem(`${WORKBENCH_STATE_PREFIX}${cleanSourceId}`);
+        if (sourceStateRaw) {
+          const parsedState = JSON.parse(sourceStateRaw) as unknown;
+          if (isPlainRecord(parsedState)) {
+            const clonedState = deepCloneJsonSafe(parsedState);
+            clonedState.updatedAt = now;
+            ls.setItem(`${WORKBENCH_STATE_PREFIX}${targetLabId}`, JSON.stringify(clonedState));
+          } else {
+            ls.setItem(`${WORKBENCH_STATE_PREFIX}${targetLabId}`, sourceStateRaw);
+          }
+        }
+        const sourceMirror = ls.getItem(`${HOST_MIRROR_PREFIX}${cleanSourceId}`);
+        if (sourceMirror) {
+          ls.setItem(`${HOST_MIRROR_PREFIX}${targetLabId}`, sourceMirror);
+        }
+        const sourceProgress = ls.getItem(`${PROGRESS_PREFIX}${cleanSourceId}`);
+        if (sourceProgress) {
+          ls.setItem(`${PROGRESS_PREFIX}${targetLabId}`, sourceProgress);
+        }
+      } catch (err) {
+        await this.deleteProject(targetLabId);
+        this.cleanupForkArtifacts(targetLabId);
+        return {
+          ok: false,
+          sourceLabId: cleanSourceId,
+          backend: saveRes.backend,
+          reason: formatStorageError(err, 'Storage quota exceeded while cloning workspace settings')
+        };
+      }
+    }
+
+    const nextKind: WorkspaceKind = options.kind ?? sourceMeta?.kind ?? 'custom';
+    const nextRepo =
+      typeof options.repo === 'string' && options.repo.trim()
+        ? options.repo.trim()
+        : sourceMeta?.repo;
+    const nextMeta: WorkspaceMeta = {
+      labId: targetLabId,
+      title: targetTitle,
+      kind: nextKind,
+      ...(nextRepo ? { repo: nextRepo } : {}),
+      updatedAt: now,
+      fileCount: Object.keys(forkedProject.files || {}).length
+    };
+
+    const hadLs = Boolean(ls);
+    const prevRegistryFailed = registryWriteFailed;
+    upsertWorkspaceMeta(nextMeta);
+    if (expectedDurable && hadLs && !prevRegistryFailed && registryWriteFailed) {
+      await this.deleteProject(targetLabId);
+      this.cleanupForkArtifacts(targetLabId);
+      return {
+        ok: false,
+        sourceLabId: cleanSourceId,
+        backend: saveRes.backend,
+        reason: 'Storage quota exceeded while updating workspace registry'
+      };
+    }
+
+    return {
+      ok: true,
+      sourceLabId: cleanSourceId,
+      labId: targetLabId,
+      title: targetTitle,
+      meta: nextMeta,
+      backend: saveRes.backend
+    };
+  }
+
+  public async renameWorkspace(labId: string, newTitle: string): Promise<RenameWorkspaceResult> {
+    const cleanId = typeof labId === 'string' ? labId.trim() : '';
+    if (!cleanId) {
+      return { ok: false, labId: cleanId, reason: 'Invalid workspace id' };
+    }
+    const normalizedTitle = normalizeWorkspaceTitle(newTitle);
+    if (!normalizedTitle) {
+      return { ok: false, labId: cleanId, reason: 'Workspace title must not be empty' };
+    }
+
+    const existingMeta = getWorkspaceMeta(cleanId);
+    const existingProject = await this.loadProject(cleanId);
+    const previousTitle = existingMeta?.title || existingProject?.name || cleanId;
+    const now = Date.now();
+
+    const updatedMeta: WorkspaceMeta = {
+      labId: cleanId,
+      title: normalizedTitle,
+      kind: existingMeta?.kind ?? 'custom',
+      ...(existingMeta?.repo ? { repo: existingMeta.repo } : {}),
+      updatedAt: now,
+      fileCount:
+        existingProject && existingProject.files
+          ? Object.keys(existingProject.files).length
+          : existingMeta?.fileCount
+    };
+
+    upsertWorkspaceMeta(updatedMeta);
+
+    if (existingProject) {
+      const updatedProject: StoredProject = {
+        ...existingProject,
+        name: normalizedTitle,
+        updatedAt: now
+      };
+      await this.saveProject(updatedProject, { isolated: true });
+    } else if (this.backendType === 'indexeddb') {
+      const db = await this.openIdb();
+      if (db && this.hasSummaryStore(db)) {
+        await new Promise<void>((resolve) => {
+          try {
+            const tx = db.transaction(this.summaryStoreName, 'readwrite');
+            const summaryStore = tx.objectStore(this.summaryStoreName);
+            const getReq = summaryStore.get(cleanId);
+            getReq.onsuccess = () => {
+              const existingSummary = normalizeProjectSummary(getReq.result);
+              if (existingSummary) {
+                summaryStore.put({
+                  ...existingSummary,
+                  name: normalizedTitle,
+                  updatedAt: now
+                });
+              }
+              resolve();
+            };
+            getReq.onerror = () => resolve();
+          } catch (err) {
+            const _ignored = err;
+            void _ignored;
+            resolve();
+          }
+        });
+      }
+    } else if (this.backendType === 'localstorage') {
+      const indexMap = this.readLocalStorageSummaryIndex();
+      if (indexMap && indexMap.has(cleanId)) {
+        const cur = indexMap.get(cleanId);
+        if (cur) {
+          indexMap.set(cleanId, { ...cur, name: normalizedTitle, updatedAt: now });
+          this.writeLocalStorageSummaryIndex(indexMap);
+        }
+      }
+    }
+
+    return {
+      ok: true,
+      labId: cleanId,
+      title: normalizedTitle,
+      previousTitle,
+      meta: updatedMeta
+    };
+  }
+
   public async saveDirectoryHandle(
     labId: string,
     handle: unknown,
@@ -1242,6 +1759,243 @@ export class WorkspaceStorage {
 
     return existed;
   }
+
+  private makeLocalHistoryKey(workspaceId: string, filePath: string): string {
+    return `${workspaceId}\0${filePath}`;
+  }
+
+  private measureUtf8Bytes(text: string): number {
+    try {
+      if (typeof TextEncoder !== 'undefined') {
+        return new TextEncoder().encode(text).byteLength;
+      }
+    } catch (err) {
+      const _ignored = err;
+      void _ignored;
+    }
+    return text.length * 2;
+  }
+
+  private normalizeLocalHistoryEntries(
+    raw: unknown,
+    workspaceId: string,
+    filePath: string
+  ): LocalHistoryEntry[] {
+    if (!Array.isArray(raw)) return [];
+    const normalized: LocalHistoryEntry[] = [];
+    for (const item of raw) {
+      if (!isPlainRecord(item)) continue;
+      if (typeof item.id !== 'string' || !item.id.trim()) continue;
+      if (typeof item.content !== 'string') continue;
+      const ts =
+        typeof item.timestamp === 'number' && Number.isFinite(item.timestamp) ? item.timestamp : 0;
+      const size =
+        typeof item.size === 'number' && Number.isFinite(item.size) && item.size >= 0
+          ? item.size
+          : this.measureUtf8Bytes(item.content);
+      const source: LocalHistorySource =
+        item.source === 'autosave' || item.source === 'restore' ? item.source : 'save';
+      normalized.push({
+        id: item.id,
+        workspaceId:
+          typeof item.workspaceId === 'string' && item.workspaceId.trim()
+            ? item.workspaceId
+            : workspaceId,
+        filePath:
+          typeof item.filePath === 'string' && item.filePath.trim() ? item.filePath : filePath,
+        content: item.content,
+        timestamp: ts,
+        ...(typeof item.label === 'string' && item.label.trim() ? { label: item.label } : {}),
+        source,
+        size
+      });
+    }
+    normalized.sort((a, b) => b.timestamp - a.timestamp);
+    return normalized.slice(0, LOCAL_HISTORY_MAX_ENTRIES);
+  }
+
+  public async listLocalHistory(
+    workspaceId: string,
+    filePath: string
+  ): Promise<LocalHistoryEntry[]> {
+    const cleanWs = typeof workspaceId === 'string' ? workspaceId.trim() : '';
+    const cleanPath = typeof filePath === 'string' ? filePath.trim().replace(/^\/+/, '') : '';
+    if (!cleanWs || !cleanPath) return [];
+    const key = this.makeLocalHistoryKey(cleanWs, cleanPath);
+
+    if (this.preferredBackend !== 'memory' && isIndexedDbAvailable()) {
+      const db = await this.openIdb();
+      if (db && this.hasLocalHistoryStore(db)) {
+        const loaded = await new Promise<LocalHistoryEntry[] | null>((resolve) => {
+          try {
+            const tx = db.transaction(this.localHistoryStoreName, 'readonly');
+            const store = tx.objectStore(this.localHistoryStoreName);
+            const req = store.get(key);
+            req.onsuccess = () => {
+              const raw = req.result as StoredLocalHistoryRecord | undefined;
+              if (raw && Array.isArray(raw.entries)) {
+                resolve(this.normalizeLocalHistoryEntries(raw.entries, cleanWs, cleanPath));
+              } else {
+                resolve(null);
+              }
+            };
+            req.onerror = () => resolve(null);
+          } catch (err) {
+            const _ignored = err;
+            void _ignored;
+            resolve(null);
+          }
+        });
+        if (loaded) {
+          this.memoryLocalHistory.set(key, loaded.slice());
+          return loaded.map((entry) => ({ ...entry }));
+        }
+      }
+    }
+
+    const mem = this.memoryLocalHistory.get(key) ?? [];
+    return mem.map((entry) => ({ ...entry }));
+  }
+
+  public async saveLocalHistoryEntry(
+    input: SaveLocalHistoryInput
+  ): Promise<SaveLocalHistoryResult> {
+    const cleanWs = input && typeof input.workspaceId === 'string' ? input.workspaceId.trim() : '';
+    const cleanPath =
+      input && typeof input.filePath === 'string' ? input.filePath.trim().replace(/^\/+/, '') : '';
+    if (!cleanWs || !cleanPath || typeof input.content !== 'string') {
+      return {
+        ok: false,
+        recorded: false,
+        backend: 'memory',
+        reason: 'Invalid local history entry parameters'
+      };
+    }
+
+    const size = this.measureUtf8Bytes(input.content);
+    const canUseIdb = this.preferredBackend !== 'memory' && isIndexedDbAvailable();
+    if (size > LOCAL_HISTORY_MAX_BYTES) {
+      return {
+        ok: true,
+        recorded: false,
+        backend: canUseIdb ? 'indexeddb' : 'memory',
+        reason: `File exceeds ${LOCAL_HISTORY_MAX_BYTES} byte Local History limit`
+      };
+    }
+
+    const existing = await this.listLocalHistory(cleanWs, cleanPath);
+    if (existing.length > 0 && existing[0].content === input.content) {
+      return {
+        ok: true,
+        recorded: false,
+        entry: { ...existing[0] },
+        backend: canUseIdb ? 'indexeddb' : 'memory',
+        reason: 'Identical to latest snapshot'
+      };
+    }
+
+    const timestamp =
+      typeof input.timestamp === 'number' && Number.isFinite(input.timestamp)
+        ? input.timestamp
+        : Date.now();
+    this.localHistorySeq += 1;
+    const source: LocalHistorySource =
+      input.source === 'autosave' || input.source === 'restore' ? input.source : 'save';
+    const entry: LocalHistoryEntry = {
+      id:
+        typeof input.id === 'string' && input.id.trim()
+          ? input.id.trim()
+          : `lh_${timestamp}_${this.localHistorySeq}`,
+      workspaceId: cleanWs,
+      filePath: cleanPath,
+      content: input.content,
+      timestamp,
+      ...(typeof input.label === 'string' && input.label.trim()
+        ? { label: input.label.trim() }
+        : {}),
+      source,
+      size
+    };
+
+    const nextEntries = [entry, ...existing]
+      .sort((a, b) => b.timestamp - a.timestamp)
+      .slice(0, LOCAL_HISTORY_MAX_ENTRIES);
+    const key = this.makeLocalHistoryKey(cleanWs, cleanPath);
+    this.memoryLocalHistory.set(key, nextEntries.slice());
+
+    if (canUseIdb) {
+      const db = await this.openIdb();
+      if (db && this.hasLocalHistoryStore(db)) {
+        const record: StoredLocalHistoryRecord = {
+          key,
+          workspaceId: cleanWs,
+          filePath: cleanPath,
+          entries: nextEntries,
+          updatedAt: timestamp
+        };
+        const idbResult = await new Promise<{ ok: boolean; reason?: string }>((resolve) => {
+          try {
+            const tx = db.transaction(this.localHistoryStoreName, 'readwrite');
+            const store = tx.objectStore(this.localHistoryStoreName);
+            const req = store.put(record);
+            req.onsuccess = () => resolve({ ok: true });
+            req.onerror = () =>
+              resolve({
+                ok: false,
+                reason: formatStorageError(req.error, 'IndexedDB local_history write failed')
+              });
+          } catch (err) {
+            resolve({
+              ok: false,
+              reason: formatStorageError(err, 'IndexedDB local_history transaction failed')
+            });
+          }
+        });
+        if (idbResult.ok) {
+          return { ok: true, recorded: true, entry: { ...entry }, backend: 'indexeddb' };
+        }
+        return {
+          ok: true,
+          recorded: true,
+          entry: { ...entry },
+          backend: 'memory',
+          reason: idbResult.reason
+        };
+      }
+    }
+
+    return { ok: true, recorded: true, entry: { ...entry }, backend: 'memory' };
+  }
+
+  public async clearLocalHistory(workspaceId: string, filePath: string): Promise<boolean> {
+    const cleanWs = typeof workspaceId === 'string' ? workspaceId.trim() : '';
+    const cleanPath = typeof filePath === 'string' ? filePath.trim().replace(/^\/+/, '') : '';
+    if (!cleanWs || !cleanPath) return false;
+    const key = this.makeLocalHistoryKey(cleanWs, cleanPath);
+    let existed = this.memoryLocalHistory.delete(key);
+
+    if (this.preferredBackend !== 'memory' && isIndexedDbAvailable()) {
+      const db = await this.openIdb();
+      if (db && this.hasLocalHistoryStore(db)) {
+        const idbDeleted = await new Promise<boolean>((resolve) => {
+          try {
+            const tx = db.transaction(this.localHistoryStoreName, 'readwrite');
+            const store = tx.objectStore(this.localHistoryStoreName);
+            const req = store.delete(key);
+            req.onsuccess = () => resolve(true);
+            req.onerror = () => resolve(false);
+          } catch (err) {
+            const _ignored = err;
+            void _ignored;
+            resolve(false);
+          }
+        });
+        existed = existed || idbDeleted;
+      }
+    }
+
+    return existed;
+  }
 }
 
 export function createWorkspaceStorage(options: WorkspaceStorageOptions = {}): WorkspaceStorage {
@@ -1250,6 +2004,9 @@ export function createWorkspaceStorage(options: WorkspaceStorageOptions = {}): W
 
 export const CodeLabWorkspaceStorage = {
   WORKSPACE_REGISTRY_KEY,
+  MAX_WORKSPACE_TITLE_LENGTH,
+  LOCAL_HISTORY_MAX_ENTRIES,
+  LOCAL_HISTORY_MAX_BYTES,
   WorkspaceStorage,
   createWorkspaceStorage,
   listWorkspaces,
@@ -1258,6 +2015,8 @@ export const CodeLabWorkspaceStorage = {
   removeWorkspaceMeta,
   hasWorkspaceData,
   createBlankWorkspaceId,
+  createForkWorkspaceId,
+  normalizeWorkspaceTitle,
   encodeBase64Bytes,
   decodeBase64Bytes
 };

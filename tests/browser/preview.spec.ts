@@ -879,3 +879,365 @@ test('tablet mode inside a 420px split pane preserves 768px iframe innerWidth wh
   );
   expect(zoomedScale).toBe(0.5);
 });
+
+test('CSS hot-swap updates linked and module stylesheets in place while preserving DOM state, scroll, storage, and console logs; @import falls back to reload', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.evaluate(async () => {
+    window.__codelabTest.mount({
+      previewSwUrl: '/__no_preview_worker__.js',
+      files: {
+        'index.html': `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="hero" class="hero">CSS Hot-Swap Demo</div>
+  <div id="card" class="card">Module Styled Card</div>
+  <input id="note-input" type="text" value="" placeholder="Type here" />
+  <div id="scroll-box" style="height:80px;overflow:auto;border:1px solid #444;">
+    <div style="height:400px;">Scrollable content</div>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>`,
+        'styles.css':
+          '.hero { background-color: rgb(30, 64, 175); color: rgb(255, 255, 255); padding: 12px; }',
+        'src/card.css':
+          '.card { border: 3px solid rgb(234, 88, 12); padding: 10px; margin-top: 8px; }',
+        'src/base.css': '.hero { font-style: italic; }',
+        'src/main.js': `import './card.css';
+const token = Math.random().toString(36).slice(2);
+window.__bootToken = token;
+localStorage.setItem('saved_key', 'keep-local');
+sessionStorage.setItem('session_key', 'keep-session');
+document.getElementById('note-input').value = 'unsaved-user-text';
+document.getElementById('scroll-box').scrollTop = 140;
+console.log('preview-booted');
+window.addEventListener('message', (ev) => {
+  if (ev.data && ev.data.type === 'test:read-state') {
+    const heroStyle = getComputedStyle(document.getElementById('hero'));
+    const cardStyle = getComputedStyle(document.getElementById('card'));
+    parent.postMessage({
+      type: 'test:state-snapshot',
+      reqId: ev.data.reqId,
+      bootToken: window.__bootToken,
+      heroBg: heroStyle.backgroundColor,
+      heroFontStyle: heroStyle.fontStyle,
+      cardBorderColor: cardStyle.borderTopColor,
+      inputValue: document.getElementById('note-input').value,
+      scrollTop: document.getElementById('scroll-box').scrollTop,
+      localVal: localStorage.getItem('saved_key'),
+      sessionVal: sessionStorage.getItem('session_key')
+    }, '*');
+  }
+});
+parent.postMessage({ type: 'test:boot-ready', bootToken: token }, '*');`
+      }
+    });
+
+    const ide = window.__codelabTest.ide;
+    (window as any).__performLoadCount = 0;
+    const origPerformLoad = ide._performPreviewLoad.bind(ide);
+    ide._performPreviewLoad = (...args: any[]) => {
+      (window as any).__performLoadCount += 1;
+      return origPerformLoad(...args);
+    };
+
+    await ide.previewApp();
+  });
+
+  const readPreviewState = async () => {
+    return page.evaluate(
+      () =>
+        new Promise<any>((resolve) => {
+          const reqId = 'snap_' + Math.random().toString(36).slice(2);
+          const onMsg = (ev: MessageEvent) => {
+            if (ev.data && ev.data.type === 'test:state-snapshot' && ev.data.reqId === reqId) {
+              window.removeEventListener('message', onMsg);
+              resolve(ev.data);
+            }
+          };
+          window.addEventListener('message', onMsg);
+          const iframe = document.querySelector('#cl-preview-iframe') as HTMLIFrameElement;
+          iframe.contentWindow!.postMessage({ type: 'test:read-state', reqId }, '*');
+        })
+    );
+  };
+
+  // Wait for initial boot
+  await page.waitForFunction(
+    () => {
+      const ide = (window as any).__codelabTest.ide;
+      return (
+        ide &&
+        ide.previewState &&
+        ide.previewState.consoleLogs.some((l: any) => l.text.includes('preview-booted'))
+      );
+    },
+    null,
+    { timeout: 10_000 }
+  );
+
+  const initial = await readPreviewState();
+  expect(initial.heroBg).toBe('rgb(30, 64, 175)');
+  expect(initial.cardBorderColor).toBe('rgb(234, 88, 12)');
+  expect(initial.inputValue).toBe('unsaved-user-text');
+  expect(initial.scrollTop).toBe(140);
+  expect(initial.localVal).toBe('keep-local');
+  expect(initial.sessionVal).toBe('keep-session');
+
+  // 1. Hot-swap linked stylesheet (styles.css)
+  await page.evaluate(() => {
+    const ide = (window as any).__codelabTest.ide;
+    const nextCss =
+      '.hero { background-color: rgb(22, 163, 74); color: rgb(255, 255, 255); padding: 12px; }';
+    ide.files['styles.css'] = nextCss;
+    ide._notifyCodeChange('styles.css', nextCss);
+  });
+
+  await expect
+    .poll(async () => (await readPreviewState()).heroBg, { timeout: 5000 })
+    .toBe('rgb(22, 163, 74)');
+
+  const afterLinked = await readPreviewState();
+  expect(afterLinked.bootToken).toBe(initial.bootToken);
+  expect(afterLinked.inputValue).toBe('unsaved-user-text');
+  expect(afterLinked.scrollTop).toBe(140);
+  expect(afterLinked.localVal).toBe('keep-local');
+  expect(afterLinked.sessionVal).toBe('keep-session');
+  expect(await page.evaluate(() => (window as any).__performLoadCount)).toBe(1);
+
+  // 2. Hot-swap CSS module (src/card.css)
+  await page.evaluate(() => {
+    const ide = (window as any).__codelabTest.ide;
+    const nextCss =
+      '.card { border: 3px solid rgb(147, 51, 234); padding: 10px; margin-top: 8px; }';
+    ide.files['src/card.css'] = nextCss;
+    ide._notifyCodeChange('src/card.css', nextCss);
+  });
+
+  await expect
+    .poll(async () => (await readPreviewState()).cardBorderColor, { timeout: 5000 })
+    .toBe('rgb(147, 51, 234)');
+
+  const afterModule = await readPreviewState();
+  expect(afterModule.bootToken).toBe(initial.bootToken);
+  expect(afterModule.inputValue).toBe('unsaved-user-text');
+  expect(afterModule.scrollTop).toBe(140);
+  expect(afterModule.localVal).toBe('keep-local');
+  expect(afterModule.sessionVal).toBe('keep-session');
+  expect(await page.evaluate(() => (window as any).__performLoadCount)).toBe(1);
+  expect(
+    await page.evaluate(() =>
+      (window as any).__codelabTest.ide.previewState.consoleLogs.some((l: any) =>
+        l.text.includes('preview-booted')
+      )
+    )
+  ).toBe(true);
+
+  // 3. Edit styles.css to add @import -> must fall back to full reload and apply imported rule
+  const nextBoot = waitForPreviewMessage(page, 'test:boot-ready', 8000);
+  await page.evaluate(() => {
+    const ide = (window as any).__codelabTest.ide;
+    const nextCss =
+      "@import './src/base.css';\n.hero { background-color: rgb(22, 163, 74); color: rgb(255, 255, 255); padding: 12px; }";
+    ide.files['styles.css'] = nextCss;
+    ide._notifyCodeChange('styles.css', nextCss);
+  });
+
+  const bootMsg = await nextBoot;
+  expect(bootMsg).not.toBeNull();
+  expect(bootMsg.bootToken).not.toBe(initial.bootToken);
+  expect(await page.evaluate(() => (window as any).__performLoadCount)).toBe(2);
+
+  const afterImport = await readPreviewState();
+  expect(afterImport.heroFontStyle).toBe('italic');
+});
+
+test('source-mapped TSX runtime error shows highlighted snippet, exact original line, and click-to-open navigation', async ({
+  page
+}) => {
+  await page.evaluate(async () => {
+    const ide = (window as any).__codelabTest.ide;
+    (window as any).__openedLocations = [];
+    const origOpen = ide.openFile.bind(ide);
+    const origReveal = ide._revealLineColInActiveEditor.bind(ide);
+    ide.openFile = (file: string, ...rest: any[]) => {
+      (window as any).__lastOpenedFile = file;
+      return origOpen(file, ...rest);
+    };
+    ide._revealLineColInActiveEditor = (line: number, col: number) => {
+      (window as any).__openedLocations.push({
+        file: (window as any).__lastOpenedFile,
+        line,
+        col
+      });
+      return origReveal(line, col);
+    };
+
+    const files: Record<string, string> = {
+      'index.html':
+        '<!doctype html><html><head><meta charset="utf-8"></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>',
+      'src/App.tsx': [
+        'interface CardProps {',
+        '  title: string;',
+        '}',
+        'export function renderApp(props: CardProps): any {',
+        '  const banner: string = props.title;',
+        '  if (banner) {',
+        '    throw new Error("Widget exploded: <img src=x onerror=alert(1)>");',
+        '  }',
+        '  return (',
+        '    <div className="app">',
+        '      <h1>{banner}</h1>',
+        '    </div>',
+        '  );',
+        '}'
+      ].join('\n'),
+      'src/main.tsx': [
+        'import { renderApp } from "./App.tsx";',
+        'const React = { createElement: (...a: any[]) => a };',
+        'void React;',
+        'renderApp({ title: "Demo" });'
+      ].join('\n')
+    };
+
+    for (const [rel, content] of Object.entries(files)) {
+      ide.files[rel] = content;
+      const abs = '/workspace/' + rel;
+      const dir = abs.slice(0, abs.lastIndexOf('/'));
+      if (dir && dir !== '/workspace') {
+        try {
+          ide.shell.vfs.mkdirSync(dir, { recursive: true });
+        } catch (err) {
+          void err;
+        }
+      }
+      ide.shell.vfs.writeFileSync(abs, content);
+    }
+
+    await ide.previewApp();
+  });
+
+  const frame = page.frameLocator('#cl-preview-iframe');
+  const overlay = frame.locator('#codelab-preview-error-overlay');
+  await expect(overlay).toBeVisible({ timeout: 5000 });
+
+  // Error message is escaped as plain text (no injected <img> element)
+  await expect(overlay).toContainText('Widget exploded: <img src=x onerror=alert(1)>');
+  expect(await overlay.locator('img').count()).toBe(0);
+
+  // Top workspace frame resolves to exact original line 7 (no +1 shift from React auto-import)
+  const primaryFrameBtn = overlay
+    .locator('[data-codelab-workspace-frame] button[data-codelab-open-source]')
+    .first();
+  await expect(primaryFrameBtn).toContainText('src/App.tsx:7:');
+  await expect(primaryFrameBtn).toHaveAttribute('data-file', 'src/App.tsx');
+  await expect(primaryFrameBtn).toHaveAttribute('data-line', '7');
+
+  // Contextual code snippet highlights failing line 7
+  const failingLine = overlay.locator('[data-codelab-failing-line="true"]');
+  await expect(failingLine).toBeVisible();
+  await expect(failingLine).toContainText('7');
+  await expect(failingLine).toContainText('throw new Error("Widget exploded:');
+
+  // Second workspace frame resolves entry script to src/main.tsx:4 (not about:srcdoc)
+  const allWorkspaceBtns = overlay.locator(
+    '[data-codelab-workspace-frame] button[data-codelab-open-source]'
+  );
+  await expect(allWorkspaceBtns.nth(1)).toContainText('src/main.tsx:4:');
+
+  // Clicking the code snippet opens src/App.tsx at line 7 in the workbench editor
+  await overlay.locator('[data-codelab-code-snippet="true"]').click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const list = (window as any).__openedLocations || [];
+        return list.length > 0 ? list[list.length - 1] : null;
+      })
+    )
+    .toMatchObject({ file: 'src/App.tsx', line: 7 });
+
+  // Preview console error strip and console row render clickable original file:line jump buttons
+  await page.evaluate(() => {
+    const ide = (window as any).__codelabTest.ide;
+    if (!ide.previewState.consoleOpen) ide._togglePreviewConsole();
+  });
+  const stripJump = page.locator(
+    '#cl-preview-console-error-strip [data-cl-action="preview-console-jump"]'
+  );
+  await expect(stripJump).toBeVisible();
+  await expect(stripJump).toContainText('src/App.tsx:7');
+  await stripJump.click();
+  await expect
+    .poll(() => page.evaluate(() => ((window as any).__openedLocations || []).length))
+    .toBeGreaterThanOrEqual(2);
+});
+
+test('inlined entry script unhandled rejection shows original file and collapses external frames', async ({
+  page
+}) => {
+  await page.evaluate(async () => {
+    const ide = (window as any).__codelabTest.ide;
+    const files: Record<string, string> = {
+      'index.html':
+        '<!doctype html><html><head><meta charset="utf-8"></head><body><script type="module" src="/src/main.tsx"></script></body></html>',
+      'src/main.tsx': [
+        'async function boot(): Promise<void> {',
+        '  await Promise.resolve();',
+        '  const err = new Error("Async failure");',
+        '  err.stack = [',
+        '    "Error: Async failure",',
+        '    "    at boot (codelab://workspace/src/main.tsx:4:9)",',
+        '    "    at run (https://cdn.jsdelivr.net/npm/react@19.0.0/+esm:12:34)"',
+        '  ].join("\\n");',
+        '  throw err;',
+        '}',
+        'boot();'
+      ].join('\n')
+    };
+
+    for (const [rel, content] of Object.entries(files)) {
+      ide.files[rel] = content;
+      const abs = '/workspace/' + rel;
+      const dir = abs.slice(0, abs.lastIndexOf('/'));
+      if (dir && dir !== '/workspace') {
+        try {
+          ide.shell.vfs.mkdirSync(dir, { recursive: true });
+        } catch (err) {
+          void err;
+        }
+      }
+      ide.shell.vfs.writeFileSync(abs, content);
+    }
+
+    await ide.previewApp();
+  });
+
+  const frame = page.frameLocator('#cl-preview-iframe');
+  const overlay = frame.locator('#codelab-preview-error-overlay');
+  await expect(overlay).toBeVisible({ timeout: 5000 });
+  await expect(overlay).toContainText('Async failure');
+
+  // Workspace frame shows src/main.tsx (not about:srcdoc)
+  const wsBtn = overlay
+    .locator('[data-codelab-workspace-frame] button[data-codelab-open-source]')
+    .first();
+  await expect(wsBtn).toContainText('src/main.tsx:4:');
+
+  // External CDN frame is collapsed by default and expands on click
+  const extToggle = overlay.locator('[data-codelab-toggle-external="true"]');
+  const extList = overlay.locator('[data-codelab-external-frames="true"]');
+  await expect(extToggle).toBeVisible();
+  await expect(extToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(extList).toBeHidden();
+
+  await extToggle.click();
+  await expect(extToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(extList).toBeVisible();
+  await expect(extList).toContainText('https://cdn.jsdelivr.net/npm/react@19.0.0/+esm:12:34');
+});

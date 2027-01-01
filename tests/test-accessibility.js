@@ -109,21 +109,21 @@ test('A4: Unnamed workbench and diff-editor controls have explicit accessible na
   );
   assert.ok(
     wbSrc.includes(
-      'data-cl-action="new-file-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="New File in ${escapeHtml(fNode.name)}" aria-label="New File in ${escapeHtml(fNode.name)}"'
+      '<div class="codelab-explorer__actions" role="toolbar" aria-label="Explorer actions">'
     ),
-    'Explorer new-file-folder button must have aria-label'
+    'Explorer sibling actions toolbar must expose role="toolbar" and aria-label'
   );
   assert.ok(
-    wbSrc.includes(
-      'data-cl-action="new-folder-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="New Folder in ${escapeHtml(fNode.name)}" aria-label="New Folder in ${escapeHtml(fNode.name)}"'
-    ),
-    'Explorer new-folder-folder button must have aria-label'
+    wbSrc.includes('data-cl-action="new-file-root" title="New File" aria-label="New File"'),
+    'Explorer new-file-root toolbar button must have aria-label'
   );
   assert.ok(
-    wbSrc.includes(
-      'data-cl-action="delete-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="Delete Folder" aria-label="Delete Folder ${escapeHtml(fNode.name)}"'
-    ),
-    'Explorer delete-folder button must have aria-label'
+    wbSrc.includes('data-cl-action="new-folder-root" title="New Folder" aria-label="New Folder"'),
+    'Explorer new-folder-root toolbar button must have aria-label'
+  );
+  assert.ok(
+    !wbSrc.includes('<div class="codelab-node-actions">'),
+    'Explorer folder rows must not render non-treeitem .codelab-node-actions inside role="tree"'
   );
   assert.ok(
     wbSrc.includes(
@@ -224,6 +224,66 @@ test('A9: Shared CSS utility classes exist in src/code-lab.css', () => {
   assert.ok(css.includes('.codelab-sr-only {'));
   assert.ok(css.includes('.codelab-skip-link {'));
   assert.ok(css.includes('.codelab-skip-link:not(:focus):not(:focus-visible) {'));
+});
+
+test('A10: Share snapshot and delete workspace modals use native <dialog> via _openModalDialog and Cloud IDE keeps persistent <h1>', () => {
+  const wbSrc = fs.readFileSync(path.join(ROOT, 'src', 'workbench.ts'), 'utf8');
+  assert.ok(
+    wbSrc.includes('<dialog class="codelab-dialog" id="share-snapshot-modal"'),
+    '#share-snapshot-modal must render as <dialog class="codelab-dialog">'
+  );
+  assert.ok(
+    wbSrc.includes('<dialog class="codelab-dialog" id="delete-workspace-confirm-modal"'),
+    '#delete-workspace-confirm-modal must render as <dialog class="codelab-dialog">'
+  );
+  assert.ok(
+    !wbSrc.includes('class="codelab-modal-backdrop"'),
+    'src/workbench.ts must not render legacy .codelab-modal-backdrop wrappers'
+  );
+
+  const astro = fs.readFileSync(
+    path.join(ROOT, 'examples', 'cloud-ide', 'src', 'pages', 'index.astro'),
+    'utf8'
+  );
+  assert.ok(
+    astro.includes('<h1 class="cloud-topbar__workspace" id="cloud-topbar-workspace"'),
+    '#cloud-topbar must contain persistent <h1>#cloud-topbar-workspace'
+  );
+  assert.ok(
+    astro.includes('<h2 id="landing-title" class="landing-title">'),
+    '#landing-title inside #landing-overlay must use <h2>'
+  );
+});
+
+test('A11: Guided Lab pane exposes progressbar, headings, check list statuses, hint disclosure, and separate tabpanel', () => {
+  const wbSrc = fs.readFileSync(path.join(ROOT, 'src', 'workbench.ts'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT, 'src', 'code-lab.css'), 'utf8');
+  assert.ok(wbSrc.includes('<div class="codelab-guide__body" id="cl-guide-panel" role="tabpanel"'));
+  assert.ok(wbSrc.includes('aria-controls="cl-guide-panel"'));
+  assert.ok(
+    wbSrc.includes(
+      'class="codelab-step-progress-bar" role="progressbar" aria-label="Lab completion progress"'
+    )
+  );
+  assert.ok(wbSrc.includes('<div class="codelab-step-progress-bar__fill" aria-hidden="true"'));
+  assert.ok(wbSrc.includes('<h2 class="codelab-step-title">'));
+  assert.ok(wbSrc.includes('<h3 class="codelab-step-concept__label">Architecture Concept</h3>'));
+  assert.ok(wbSrc.includes('<h3 class="codelab-step-checks__title">'));
+  assert.ok(wbSrc.includes('<ul class="codelab-step-checks__list">'));
+  assert.ok(wbSrc.includes('<span class="codelab-check-icon" aria-hidden="true">'));
+  assert.ok(wbSrc.includes('<span class="codelab-sr-only">${statusLabel}</span>'));
+  assert.ok(
+    wbSrc.includes(
+      'class="codelab-hint-toggle" data-cl-action="toggle-hint" aria-expanded="false" aria-controls="${escapeHtml(hintBodyId)}"'
+    )
+  );
+  assert.ok(
+    wbSrc.includes(
+      'class="codelab-hint-body codelab-guide-prose" id="${escapeHtml(hintBodyId)}" hidden>'
+    )
+  );
+  assert.ok(css.includes('.codelab-guide__body {'));
+  assert.ok(css.includes('.codelab-step-checks__list {'));
 });
 
 console.log(`\nAccessibility Suite Complete: ${passed} passed, ${failed} failed\n`);

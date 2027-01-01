@@ -564,6 +564,208 @@ function makeContainer() {
     }
   });
 
+  await test('workbench parses and applies sanitized URL embed flags (embed, view, theme, hideExplorer, hideTerminal, file)', async () => {
+    const origWindow = global.window;
+    try {
+      global.window = {
+        location: {
+          origin: 'https://code-lab.vedgupta.in',
+          pathname: '/',
+          search:
+            '?demo=js&embed=1&view=editor&theme=light&hideExplorer=1&hideTerminal=1&file=README.md',
+          href: 'https://code-lab.vedgupta.in/?demo=js&embed=1&view=editor&theme=light&hideExplorer=1&hideTerminal=1&file=README.md',
+          hash: ''
+        }
+      };
+
+      const container = makeContainer();
+      const wb = new CodeLab.CodeLabWorkbench(container, {
+        labId: 'embed-url-test',
+        persistState: false,
+        files: {
+          'index.js': 'console.log("hi");',
+          'README.md': '# Hello Embed'
+        },
+        entry: 'index.js'
+      });
+      await wb._bootHydrationPromise;
+
+      assert.equal(wb.embedMode, true);
+      assert.equal(wb.embedView, 'editor');
+      assert.equal(wb.themeOption, 'light');
+      assert.equal(wb.sidebarVisible, false);
+      assert.equal(wb.panelVisible, false);
+      assert.equal(wb.activeFile, 'README.md');
+      assert.equal(wb.showWebPreviewOption, false);
+
+      // Sanitizer rejects invalid allowlist values and path traversal
+      const dirty = wb._parseEmbedUrlParams(
+        '?embed=maybe&view=evil&theme=neon&file=../../etc/passwd&hideExplorer=nope&ctl=1'
+      );
+      assert.equal(dirty.embed, undefined);
+      assert.equal(dirty.view, null);
+      assert.equal(dirty.theme, null);
+      assert.equal(dirty.file, null);
+      assert.equal(dirty.hideExplorer, undefined);
+      assert.equal(dirty.ctl, true);
+
+      // Preview-only view adds codelab--preview-only class and enables showWebPreviewOption
+      wb._applyEmbedState({ view: 'preview' });
+      assert.equal(wb.showWebPreviewOption, true);
+      const rootEl = container.querySelector('.codelab');
+      assert.ok(rootEl && rootEl.classList.contains('codelab--preview-only'));
+    } finally {
+      global.window = origWindow;
+    }
+  });
+
+  await test('workbench.openShareDialog renders two-tab Share & Embed modal with live snippet updates and token stripping', async () => {
+    const origWindow = global.window;
+    const origNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    let copiedText = '';
+    try {
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+          clipboard: {
+            writeText: async (text) => {
+              copiedText = text;
+            }
+          }
+        }
+      });
+      global.window = {
+        location: {
+          origin: 'https://code-lab.vedgupta.in',
+          pathname: '/github/octocat/hello-world',
+          search: '?token=ghp_secret123',
+          href: 'https://code-lab.vedgupta.in/github/octocat/hello-world?token=ghp_secret123',
+          hash: ''
+        }
+      };
+
+      const container = makeContainer();
+      const makeInteractiveEl = (initial = {}) => {
+        const cbs = {};
+        return {
+          ...initial,
+          attrs: {},
+          classList: {
+            classes: new Set(),
+            add(c) {
+              this.classes.add(c);
+            },
+            remove(c) {
+              this.classes.delete(c);
+            },
+            toggle(c, f) {
+              if (f) this.classes.add(c);
+              else this.classes.delete(c);
+            }
+          },
+          setAttribute(k, v) {
+            this.attrs[k] = v;
+          },
+          removeAttribute(k) {
+            delete this.attrs[k];
+          },
+          addEventListener(type, fn) {
+            if (!cbs[type]) cbs[type] = [];
+            cbs[type].push(fn);
+          },
+          dispatchEvent(ev) {
+            for (const fn of cbs[ev.type] || []) fn(ev);
+          },
+          focus() {},
+          select() {}
+        };
+      };
+      const slot = container.querySelector('#cl-modal-slot');
+      const modalControls = {
+        '#cl-embed-view': makeInteractiveEl({ value: 'editor' }),
+        '#cl-embed-theme': makeInteractiveEl({ value: 'dark' }),
+        '#cl-embed-file': makeInteractiveEl({ value: 'index.js' }),
+        '#cl-embed-hide-explorer': makeInteractiveEl({ checked: false }),
+        '#cl-embed-hide-terminal': makeInteractiveEl({ checked: false }),
+        '#cl-embed-ctl': makeInteractiveEl({ checked: false }),
+        '#cl-embed-height': makeInteractiveEl({ value: '500' }),
+        '#cl-embed-snippet': makeInteractiveEl({ value: '', textContent: '' }),
+        '#cl-embed-preview-frame': makeInteractiveEl({ src: '' }),
+        '#cl-embed-open-preview': makeInteractiveEl({ href: '' }),
+        '#cl-embed-copy-status': makeInteractiveEl({ textContent: '' }),
+        '[data-cl-action="copy-embed-code"]': makeInteractiveEl({ textContent: 'Copy Embed Code' })
+      };
+      slot.querySelector = (sel) => modalControls[sel] || null;
+      slot.querySelectorAll = () => [];
+
+      const wb = new CodeLab.CodeLabWorkbench(container, {
+        labId: 'share-embed-modal-test',
+        persistState: false,
+        repo: 'octocat/hello-world',
+        files: {
+          'README.md': '# Hello World',
+          'index.js': 'console.log(1);'
+        },
+        entry: 'index.js'
+      });
+      await wb._bootHydrationPromise;
+
+      const opened = await wb.openShareDialog({ repo: 'octocat/hello-world' });
+      assert.equal(opened, true);
+
+      assert.ok(slot.innerHTML.includes('id="cl-share-tab-link"'));
+      assert.ok(slot.innerHTML.includes('id="cl-share-tab-embed"'));
+      assert.ok(slot.innerHTML.includes('id="cl-share-canonical-input"'));
+      assert.ok(slot.innerHTML.includes('id="cl-share-badge-input"'));
+      assert.ok(
+        !slot.innerHTML.includes('ghp_secret123'),
+        'Generated share/embed URLs must never include auth tokens'
+      );
+
+      // Verify embed snippet updates cleanly when embed options change
+      const viewSel = modalControls['#cl-embed-view'];
+      const themeSel = modalControls['#cl-embed-theme'];
+      const fileSel = modalControls['#cl-embed-file'];
+      const hideExpChk = modalControls['#cl-embed-hide-explorer'];
+      const hideTermChk = modalControls['#cl-embed-hide-terminal'];
+      const ctlChk = modalControls['#cl-embed-ctl'];
+      const heightInp = modalControls['#cl-embed-height'];
+      const snippetArea = modalControls['#cl-embed-snippet'];
+      const previewFrame = modalControls['#cl-embed-preview-frame'];
+      const copyEmbedBtn = modalControls['[data-cl-action="copy-embed-code"]'];
+
+      viewSel.value = 'both';
+      themeSel.value = 'light';
+      fileSel.value = 'README.md';
+      hideExpChk.checked = true;
+      hideTermChk.checked = true;
+      ctlChk.checked = true;
+      heightInp.value = '620';
+      viewSel.dispatchEvent({ type: 'change', target: viewSel });
+
+      const snippet = snippetArea.value;
+      assert.ok(snippet.includes('<iframe '), 'Snippet must be an iframe tag');
+      assert.ok(snippet.includes('embed=1'), 'Snippet src must include embed=1');
+      assert.ok(snippet.includes('view=both'), 'Snippet src must include view=both');
+      assert.ok(snippet.includes('theme=light'), 'Snippet src must include theme=light');
+      assert.ok(snippet.includes('file=README.md'), 'Snippet src must include file=README.md');
+      assert.ok(snippet.includes('hideExplorer=1'), 'Snippet src must include hideExplorer=1');
+      assert.ok(snippet.includes('hideTerminal=1'), 'Snippet src must include hideTerminal=1');
+      assert.ok(snippet.includes('ctl=1'), 'Snippet src must include ctl=1');
+      assert.ok(snippet.includes('height:620px'), 'Snippet style must reflect configured height');
+      assert.ok(previewFrame.src.includes('embed=1'), 'Live preview iframe src should update');
+
+      // Copy Embed Code button copies the snippet
+      copyEmbedBtn.dispatchEvent({ type: 'click', target: copyEmbedBtn });
+      await new Promise((r) => setTimeout(r, 10));
+      assert.equal(copiedText, snippet);
+    } finally {
+      global.window = origWindow;
+      if (origNavDesc) Object.defineProperty(globalThis, 'navigator', origNavDesc);
+      else delete globalThis.navigator;
+    }
+  });
+
   await test('workbench._checkUrlSnapshot renders dismissible role="alert" banner on truncated #codelab= and #snapshot= hashes', async () => {
     const origWindow = global.window;
     try {
@@ -1218,18 +1420,21 @@ function makeContainer() {
 
   console.log('\n--- Suite 5: Diff Exit, Share Error Feedback & Toast Variants ---');
 
-  await test('CodeLabDiffEditorManager.closeInlineDiff restores #cl-fallback-editor when not on welcome view', () => {
+  await test('CodeLabDiffEditorManager.closeInlineDiff respects activeTab for welcome and settings views', () => {
     const container = makeContainer();
     const editorHost = container.querySelector('#cl-editor-host');
     editorHost.parentElement = { appendChild: () => {} };
+    const monacoHost = container.querySelector('#cl-monaco-host');
     const fallbackEl = container.querySelector('#cl-fallback-editor');
     const welcomeEl = container.querySelector('#cl-welcome-host');
+    const settingsEl = container.querySelector('#cl-settings-host');
 
     const wb = new CodeLab.CodeLabWorkbench(container, {
       labId: 'diff-fallback-restore-test',
       files: { 'main.js': 'const a = 1;' }
     });
     wb.activeFile = 'main.js';
+    wb.activeTab = 'main.js';
 
     const manager = new CodeLabWorkbenchComponents.CodeLabDiffEditorManager(wb);
     // Simulate _ensureDiffContainer hiding editor host and fallback editor
@@ -1242,15 +1447,326 @@ function makeContainer() {
     assert.equal(editorHost.style.display, '');
     assert.equal(fallbackEl.style.display, '');
 
-    // When welcome view is active, welcome host is restored instead of fallback textarea
-    wb.activeFile = '__welcome__';
+    // When welcome view is active via activeTab, welcome host stays visible and Monaco/fallback stay hidden
+    wb.welcomeTabOpen = true;
+    wb.activeTab = '__welcome__';
+    monacoHost.style.display = 'none';
     fallbackEl.style.display = 'none';
     welcomeEl.style.display = 'none';
     manager.isActive = true;
 
     manager.closeInlineDiff();
-    assert.equal(welcomeEl.style.display, 'flex');
+    assert.equal(welcomeEl.style.display, 'block');
+    assert.equal(monacoHost.style.display, 'none');
     assert.equal(fallbackEl.style.display, 'none');
+
+    // When settings view is active via activeTab, settings host stays visible and Monaco/fallback stay hidden
+    wb._mountSettingsInline = () => {};
+    wb.welcomeTabOpen = false;
+    wb.settingsTabOpen = true;
+    wb.activeTab = '__settings__';
+    monacoHost.style.display = 'none';
+    fallbackEl.style.display = 'none';
+    settingsEl.style.display = 'none';
+    manager.isActive = true;
+
+    manager.closeInlineDiff();
+    assert.equal(settingsEl.style.display, 'block');
+    assert.equal(monacoHost.style.display, 'none');
+    assert.equal(fallbackEl.style.display, 'none');
+  });
+
+  await test('Centralized inline diff dismissal closes diffs and disposes models on file switch, Welcome, Settings, and SCM diff', () => {
+    const createMockMonaco = () => {
+      const disposedModels = [];
+      let disposedDiffEditors = 0;
+      const models = [];
+      const monaco = {
+        editor: {
+          createDiffEditor: () => ({
+            setModel: () => {},
+            updateOptions: () => {},
+            dispose: () => {
+              disposedDiffEditors++;
+            }
+          }),
+          createModel: (val) => {
+            let current = String(val ?? '');
+            const listeners = [];
+            const model = {
+              disposed: false,
+              getValue: () => current,
+              setValue: (next) => {
+                current = String(next ?? '');
+              },
+              _mutateWithoutEvent: (next) => {
+                current = String(next ?? '');
+              },
+              onDidChangeContent: (cb) => {
+                listeners.push(cb);
+                return { dispose: () => {} };
+              },
+              dispose: () => {
+                model.disposed = true;
+                disposedModels.push(model);
+              }
+            };
+            models.push(model);
+            return model;
+          }
+        }
+      };
+      return { monaco, models, disposedModels, getDisposedDiffEditors: () => disposedDiffEditors };
+    };
+
+    const makeDiffContainer = () => {
+      const base = makeContainer();
+      const monacoHost = base.querySelector('#cl-monaco-host');
+      const diffHost = base.querySelector('#cl-inline-diff-container');
+      const slot = { innerHTML: '', style: {} };
+      diffHost.querySelector = (sel) => (sel === '#cl-diff-editor-slot' ? slot : null);
+      monacoHost.parentElement = { appendChild: () => {} };
+      // Ensure #cl-editor-host is absent so _ensureDiffContainer targets #cl-monaco-host like real DOM
+      const origQuery = base.querySelector.bind(base);
+      base.querySelector = (sel) => (sel === '#cl-editor-host' ? null : origQuery(sel));
+      return { container: base, monacoHost, diffHost };
+    };
+
+    // 1) Switching tabs via openFile from custom diff dismisses diff, disposes both models, hides overlay, and flushes unsaved edits
+    {
+      const { container, monacoHost, diffHost } = makeDiffContainer();
+      const { monaco, models, disposedModels, getDisposedDiffEditors } = createMockMonaco();
+      const wb = new CodeLab.CodeLabWorkbench(container, {
+        labId: 'diff-dismiss-custom-tab-switch',
+        files: {
+          'a.js': 'const a = 1;\n',
+          'b.js': 'const b = 2;\n'
+        }
+      });
+      wb.monaco = monaco;
+      wb.editor = {
+        _model: null,
+        getModel() {
+          return this._model;
+        },
+        setModel(m) {
+          this._model = m;
+        },
+        layout() {},
+        saveViewState() {
+          return null;
+        },
+        restoreViewState() {}
+      };
+      wb.openFile('a.js');
+      const modelsBeforeDiff = models.length;
+      const diffMgr = new CodeLabWorkbenchComponents.CodeLabDiffEditorManager(wb);
+      wb._diffManager = diffMgr;
+
+      assert.equal(
+        diffMgr.openCustomDiff({
+          originalLabel: 'Clipboard',
+          modifiedLabel: 'a.js',
+          originalText: 'const a = 0;\n',
+          modifiedText: wb.files['a.js'],
+          modifiedFile: 'a.js',
+          languageFile: 'a.js'
+        }),
+        true
+      );
+      assert.equal(diffMgr.isActive, true);
+      assert.equal(diffHost.hidden, false);
+      assert.equal(models.length - modelsBeforeDiff, 2);
+
+      // Simulate an unsaved edit in modifiedModel prior to tab switch
+      const diffModifiedModel = models[models.length - 1];
+      diffModifiedModel._mutateWithoutEvent('const a = 42;\n');
+
+      wb.openFile('b.js');
+      assert.equal(diffMgr.isActive, false);
+      assert.equal(diffHost.hidden, true);
+      assert.equal(diffHost.style.display, 'none');
+      assert.equal(monacoHost.style.display, 'block');
+      assert.equal(disposedModels.length, 2);
+      assert.equal(getDisposedDiffEditors(), 1);
+      assert.equal(
+        wb.files['a.js'],
+        'const a = 42;\n',
+        'unsaved modified diff edits must sync before disposal'
+      );
+      assert.equal(wb.activeFile, 'b.js');
+      assert.equal(wb.activeTab, 'b.js');
+    }
+
+    // 2) Opening another file (Explorer click / openFile) from a starter diff dismisses diff and reveals target editor
+    {
+      const { container, monacoHost, diffHost } = makeDiffContainer();
+      const { monaco, disposedModels } = createMockMonaco();
+      const wb = new CodeLab.CodeLabWorkbench(container, {
+        labId: 'diff-dismiss-starter-explorer',
+        files: {
+          'a.js': 'const a = 2;\n',
+          'b.js': 'const b = 3;\n'
+        },
+        starterFiles: {
+          'a.js': 'const a = 1;\n',
+          'b.js': 'const b = 0;\n'
+        }
+      });
+      wb.monaco = monaco;
+      wb.editor = {
+        _model: null,
+        getModel() {
+          return this._model;
+        },
+        setModel(m) {
+          this._model = m;
+        },
+        layout() {},
+        saveViewState() {
+          return null;
+        },
+        restoreViewState() {}
+      };
+      wb.openFile('a.js');
+      const diffMgr = new CodeLabWorkbenchComponents.CodeLabDiffEditorManager(wb);
+      wb._diffManager = diffMgr;
+
+      assert.equal(diffMgr.openInlineDiff('a.js', 'starter'), true);
+      assert.equal(diffMgr.isActive, true);
+      assert.equal(diffHost.hidden, false);
+
+      wb.openFile('b.js');
+      assert.equal(diffMgr.isActive, false);
+      assert.equal(diffHost.hidden, true);
+      assert.equal(diffHost.style.display, 'none');
+      assert.equal(monacoHost.style.display, 'block');
+      assert.equal(disposedModels.length, 2);
+      assert.equal(wb.activeFile, 'b.js');
+    }
+
+    // 3) Switching to Welcome and Settings disposes _diffManager models, sets isActive = false, and returning to a file shows editor with no overlay
+    {
+      const { container, monacoHost, diffHost } = makeDiffContainer();
+      const { monaco, disposedModels } = createMockMonaco();
+      const welcomeHost = container.querySelector('#cl-welcome-host');
+      const settingsHost = container.querySelector('#cl-settings-host');
+      const wb = new CodeLab.CodeLabWorkbench(container, {
+        labId: 'diff-dismiss-welcome-settings',
+        files: {
+          'a.js': 'const a = 1;\n',
+          'b.js': 'const b = 2;\n'
+        }
+      });
+      wb.monaco = monaco;
+      wb.editor = {
+        _model: null,
+        getModel() {
+          return this._model;
+        },
+        setModel(m) {
+          this._model = m;
+        },
+        layout() {},
+        saveViewState() {
+          return null;
+        },
+        restoreViewState() {}
+      };
+      wb.openFile('a.js');
+      const diffMgr = new CodeLabWorkbenchComponents.CodeLabDiffEditorManager(wb);
+      wb._diffManager = diffMgr;
+
+      // Welcome transition
+      assert.equal(
+        diffMgr.openCustomDiff({
+          originalLabel: 'a.js',
+          modifiedLabel: 'b.js',
+          originalText: wb.files['a.js'],
+          modifiedText: wb.files['b.js'],
+          modifiedFile: 'b.js'
+        }),
+        true
+      );
+      assert.equal(diffMgr.isActive, true);
+      wb.openWelcomeTab();
+      assert.equal(diffMgr.isActive, false);
+      assert.equal(disposedModels.length, 2);
+      assert.equal(diffHost.hidden, true);
+      assert.equal(welcomeHost.style.display, 'block');
+      assert.equal(monacoHost.style.display, 'none');
+
+      // Returning to file after Welcome shows editor with no trapped overlay
+      wb.openFile('b.js');
+      assert.equal(diffHost.hidden, true);
+      assert.equal(diffHost.style.display, 'none');
+      assert.equal(monacoHost.style.display, 'block');
+
+      // Settings transition
+      wb._mountSettingsInline = () => {};
+      assert.equal(
+        diffMgr.openCustomDiff({
+          originalLabel: 'a.js',
+          modifiedLabel: 'b.js',
+          originalText: wb.files['a.js'],
+          modifiedText: wb.files['b.js'],
+          modifiedFile: 'b.js'
+        }),
+        true
+      );
+      assert.equal(diffMgr.isActive, true);
+      wb.settingsTabOpen = true;
+      wb.activeTab = '__settings__';
+      wb._syncActiveFileToView();
+      assert.equal(diffMgr.isActive, false);
+      assert.equal(disposedModels.length, 4);
+      assert.equal(diffHost.hidden, true);
+      assert.equal(settingsHost.style.display, 'block');
+      assert.equal(monacoHost.style.display, 'none');
+
+      // Returning to file after Settings shows editor with no trapped overlay
+      wb.openFile('a.js');
+      assert.equal(diffHost.hidden, true);
+      assert.equal(diffHost.style.display, 'none');
+      assert.equal(monacoHost.style.display, 'block');
+    }
+
+    // 4) Opening an SCM diff while a custom diff is active disposes _diffManager cleanly first
+    {
+      const { container, diffHost } = makeDiffContainer();
+      const { monaco, disposedModels } = createMockMonaco();
+      const wb = new CodeLab.CodeLabWorkbench(container, {
+        labId: 'diff-dismiss-before-scm',
+        files: {
+          'a.js': 'const a = 2;\n'
+        }
+      });
+      wb.monaco = monaco;
+      wb.openFile('a.js');
+      const diffMgr = new CodeLabWorkbenchComponents.CodeLabDiffEditorManager(wb);
+      wb._diffManager = diffMgr;
+
+      assert.equal(
+        diffMgr.openCustomDiff({
+          originalLabel: 'Before',
+          modifiedLabel: 'a.js',
+          originalText: 'const a = 1;\n',
+          modifiedText: wb.files['a.js'],
+          modifiedFile: 'a.js'
+        }),
+        true
+      );
+      assert.equal(diffMgr.isActive, true);
+
+      assert.equal(
+        wb.openScmDiff('a.js', { leftText: 'const a = 1;\n', rightText: 'const a = 2;\n' }),
+        true
+      );
+      assert.equal(diffMgr.isActive, false, '_diffManager must be closed before SCM diff mounts');
+      assert.equal(disposedModels.length, 2, 'custom diff models must be disposed before SCM diff');
+      assert.equal(wb._activeScmDiffFile, 'a.js');
+      assert.equal(diffHost.hidden, false);
+    }
   });
 
   await test('_escHandler dismisses inline and SCM diffs before exiting fullscreen', () => {

@@ -3,7 +3,9 @@
  */
 
 import { escapeHtml } from '../html';
+import { renderToggleButton } from './a11y-controls';
 import { CL_ICONS } from './icons';
+import { InlineFocusLifecycleController } from '../../packages/ui/src/inline-focus-lifecycle';
 import {
   getMonacoLanguageForFile,
   getMonacoThemeName,
@@ -69,6 +71,7 @@ export interface DiffWorkbenchHost {
   lang?: string;
   _editorFontSize?: number | string;
   activeFile?: string;
+  activeTab?: string | null;
   files: Record<string, string>;
   starterFiles?: Record<string, string>;
   solutionFiles?: Record<string, string>;
@@ -90,6 +93,8 @@ export interface DiffWorkbenchHost {
   _markDirty?: (file: string) => void;
   _refreshGitDecorations?: () => void;
   _syncActiveFileToView?: () => void;
+  _restoreWorkbenchFocus?: (preferredEl?: HTMLElement | null) => void;
+  _getInlineDiffFocusController?: () => InlineFocusLifecycleController | null;
   _openConfirmDialog?: (options: {
     title: string;
     description: string;
@@ -264,6 +269,8 @@ export class CodeLabDiffEditorManager {
   private diffEditor: DiffMonacoEditorLike | null = null;
   private originalModel: DiffMonacoTextModelLike | null = null;
   private modifiedModel: DiffMonacoTextModelLike | null = null;
+  private editableModifiedFile: string | null = null;
+  private _fallbackFocusController: InlineFocusLifecycleController | null = null;
   public isActive = false;
   public activeFile = '';
   public currentTarget: 'starter' | 'solution' | 'git' | 'custom' = 'solution';
@@ -272,6 +279,26 @@ export class CodeLabDiffEditorManager {
   constructor(workbench: DiffWorkbenchHost) {
     this.workbench = workbench;
     this.renderSideBySide = getDiffRenderSideBySidePreference();
+  }
+
+  private _getFocusController(): InlineFocusLifecycleController {
+    if (typeof this.workbench._getInlineDiffFocusController === 'function') {
+      const shared = this.workbench._getInlineDiffFocusController();
+      if (shared) return shared;
+    }
+    if (!this._fallbackFocusController) {
+      this._fallbackFocusController = new InlineFocusLifecycleController({
+        getScopeRoot: () => this.workbench.container ?? null,
+        onFallbackRestore: () => {
+          if (typeof this.workbench._restoreWorkbenchFocus === 'function') {
+            this.workbench._restoreWorkbenchFocus(null);
+            return true;
+          }
+          return false;
+        }
+      });
+    }
+    return this._fallbackFocusController;
   }
 
   private _renderDiffNavAndLayoutControls(hasMonaco: boolean): string {
@@ -452,6 +479,7 @@ export class CodeLabDiffEditorManager {
       }
       this.modifiedModel = null;
     }
+    this.editableModifiedFile = null;
   }
 
   /**
@@ -460,6 +488,12 @@ export class CodeLabDiffEditorManager {
    */
   public openCustomDiff(opts: CustomDiffOpenOptions): boolean {
     const monaco = this.workbench?.monaco || getGlobalMonaco();
+    const focusCtrl = this._getFocusController();
+    const existingDiffContainer =
+      this.workbench.container?.querySelector<HTMLElement>('#cl-inline-diff-container') || null;
+    focusCtrl.captureTrigger(existingDiffContainer);
+    const focusSnapshot = focusCtrl.captureRenderFocus(existingDiffContainer);
+
     const hosts = this._ensureDiffContainer();
     if (!hosts) return false;
 
@@ -473,6 +507,7 @@ export class CodeLabDiffEditorManager {
 
     this.isActive = true;
     this.activeFile = editableFile || opts.languageFile || opts.modifiedLabel || '';
+    this.editableModifiedFile = editableFile;
     this.currentTarget = 'custom';
     this.renderSideBySide = getDiffRenderSideBySidePreference();
 
@@ -557,7 +592,8 @@ export class CodeLabDiffEditorManager {
       diffContainer
         .querySelector('#cl-custom-diff-open-file-btn')
         ?.addEventListener('click', () => {
-          this.closeInlineDiff();
+          this.closeInlineDiff({ restoreFocus: false });
+          focusCtrl.clearReturnFocus();
           if (typeof this.workbench.openFile === 'function') {
             this.workbench.openFile(editableFile);
           }
@@ -567,6 +603,7 @@ export class CodeLabDiffEditorManager {
       this.closeInlineDiff();
     });
 
+    focusCtrl.restoreAfterRender(diffContainer, focusSnapshot);
     return true;
   }
 
@@ -596,6 +633,7 @@ export class CodeLabDiffEditorManager {
     this._disposeEditorModels();
     this.isActive = true;
     this.activeFile = opts.relPath;
+    this.editableModifiedFile = null;
     this.currentTarget = 'git';
     this.renderSideBySide =
       typeof opts.sideBySide === 'boolean' ? opts.sideBySide : getDiffRenderSideBySidePreference();
@@ -661,10 +699,17 @@ export class CodeLabDiffEditorManager {
       return false;
     }
 
+    const focusCtrl = this._getFocusController();
+    const existingDiffContainer =
+      this.workbench.container?.querySelector<HTMLElement>('#cl-inline-diff-container') || null;
+    focusCtrl.captureTrigger(existingDiffContainer);
+    const focusSnapshot = focusCtrl.captureRenderFocus(existingDiffContainer);
+
     const hosts = this._ensureDiffContainer();
     if (!hosts) return false;
     const { diffContainer } = hosts;
     this.isActive = true;
+    this.editableModifiedFile = file;
 
     const safeFile = escapeHtml(file);
     const starterMap =
@@ -692,8 +737,20 @@ export class CodeLabDiffEditorManager {
           <span>Diff: <code>${safeFile}</code> (${isStarter ? 'Current vs Starter' : 'Current vs Solution'})</span>
         </span>
         <div class="codelab-segmented" style="margin-left:12px;">
-          <button type="button" class="codelab-segmented__btn ${target === 'starter' ? 'active' : ''}" id="cl-diff-toggle-starter">Starter</button>
-          <button type="button" class="codelab-segmented__btn ${target === 'solution' ? 'active' : ''}" id="cl-diff-toggle-solution">Solution</button>
+          ${renderToggleButton({
+            variant: 'custom',
+            className: 'codelab-segmented__btn',
+            id: 'cl-diff-toggle-starter',
+            label: 'Starter',
+            pressed: target === 'starter'
+          })}
+          ${renderToggleButton({
+            variant: 'custom',
+            className: 'codelab-segmented__btn',
+            id: 'cl-diff-toggle-solution',
+            label: 'Solution',
+            pressed: target === 'solution'
+          })}
         </div>
         <div class="codelab-diff-toolbar__actions">
           ${this._renderDiffNavAndLayoutControls(true)}
@@ -762,12 +819,13 @@ export class CodeLabDiffEditorManager {
       }
       const starterCode = currentStarterMap[file];
       const performRevert = () => {
+        this.closeInlineDiff({ restoreFocus: false });
+        focusCtrl.clearReturnFocus();
         if (typeof this.workbench.setFile === 'function') {
           this.workbench.setFile(file, starterCode);
         } else {
           this.syncFileToWorkbench(file, starterCode);
         }
-        this.closeInlineDiff();
         this.workbench.openFile?.(file);
       };
       if (typeof this.workbench._openConfirmDialog === 'function') {
@@ -792,23 +850,26 @@ export class CodeLabDiffEditorManager {
         return;
       }
       if (typeof this.workbench.applyReferenceSolution === 'function') {
-        this.closeInlineDiff();
+        this.closeInlineDiff({ restoreFocus: false });
+        focusCtrl.clearReturnFocus();
         this.workbench.applyReferenceSolution(file);
         return;
       }
       const solutionCode = currentSolutionMap[file];
+      this.closeInlineDiff({ restoreFocus: false });
+      focusCtrl.clearReturnFocus();
       if (typeof this.workbench.setFile === 'function') {
         this.workbench.setFile(file, solutionCode);
       } else {
         this.syncFileToWorkbench(file, solutionCode);
       }
-      this.closeInlineDiff();
       this.workbench.openFile?.(file);
     });
     diffContainer.querySelector('#cl-diff-close-btn')?.addEventListener('click', () => {
       this.closeInlineDiff();
     });
 
+    focusCtrl.restoreAfterRender(diffContainer, focusSnapshot);
     return true;
   }
 
@@ -850,7 +911,7 @@ export class CodeLabDiffEditorManager {
     }
   }
 
-  public closeInlineDiff(opts?: { skipSync?: boolean }): void {
+  public closeInlineDiff(opts?: { skipSync?: boolean; restoreFocus?: boolean }): void {
     const wasActive = this.isActive;
     this.isActive = false;
     const diffContainer = this.workbench.container?.querySelector<HTMLElement>(
@@ -860,16 +921,61 @@ export class CodeLabDiffEditorManager {
       diffContainer.hidden = true;
       diffContainer.style.display = 'none';
     }
+    if (
+      this.editableModifiedFile &&
+      this.modifiedModel &&
+      typeof this.modifiedModel.getValue === 'function' &&
+      this.workbench.files &&
+      Object.hasOwn(this.workbench.files, this.editableModifiedFile)
+    ) {
+      const latestVal = this.modifiedModel.getValue();
+      if (this.workbench.files[this.editableModifiedFile] !== latestVal) {
+        this.syncFileToWorkbench(this.editableModifiedFile, latestVal);
+      }
+    }
     this._disposeEditorModels();
-    const isWelcomeActive = this.workbench.activeFile === '__welcome__';
+
+    if (opts && opts.skipSync) {
+      if (wasActive && !(opts && opts.restoreFocus === false)) {
+        this._getFocusController().restoreOnClose({ restoreFocus: true });
+      }
+      return;
+    }
+
+    const activeTab = this.workbench.activeTab;
+    const isWelcomeActive = activeTab === '__welcome__';
+    const isSettingsActive = activeTab === '__settings__';
+    const isSpecialTabActive = isWelcomeActive || isSettingsActive;
+
     const welcomeHost = this.workbench.container?.querySelector<HTMLElement>('#cl-welcome-host');
+    const settingsHost = this.workbench.container?.querySelector<HTMLElement>('#cl-settings-host');
+    const legacyEditorHost =
+      this.workbench.container?.querySelector<HTMLElement>('#cl-editor-host') || null;
     const editorHost =
-      this.workbench.container?.querySelector<HTMLElement>('#cl-editor-host') ||
-      this.workbench.container?.querySelector<HTMLElement>('#cl-monaco-host');
+      legacyEditorHost || this.workbench.container?.querySelector<HTMLElement>('#cl-monaco-host');
     const fallbackTextarea =
       this.workbench.container?.querySelector<HTMLElement>('#cl-fallback-editor');
-    if (isWelcomeActive && welcomeHost) {
-      welcomeHost.style.display = 'flex';
+
+    if (wasActive && typeof this.workbench._syncActiveFileToView === 'function') {
+      if (!isSpecialTabActive) {
+        if (legacyEditorHost) {
+          legacyEditorHost.style.display = '';
+        }
+        if (fallbackTextarea) {
+          fallbackTextarea.style.display = '';
+        }
+      }
+      this.workbench._syncActiveFileToView();
+    } else if (isWelcomeActive) {
+      if (welcomeHost) {
+        welcomeHost.hidden = false;
+        welcomeHost.style.display = 'block';
+      }
+    } else if (isSettingsActive) {
+      if (settingsHost) {
+        settingsHost.hidden = false;
+        settingsHost.style.display = 'block';
+      }
     } else {
       if (editorHost) {
         editorHost.style.display = '';
@@ -878,13 +984,8 @@ export class CodeLabDiffEditorManager {
         fallbackTextarea.style.display = '';
       }
     }
-    if (
-      wasActive &&
-      !(opts && opts.skipSync) &&
-      !isWelcomeActive &&
-      typeof this.workbench._syncActiveFileToView === 'function'
-    ) {
-      this.workbench._syncActiveFileToView();
+    if (wasActive && !(opts && opts.restoreFocus === false)) {
+      this._getFocusController().restoreOnClose({ restoreFocus: true });
     }
   }
 }

@@ -195,7 +195,10 @@ function createSimulatedWorkerHarness() {
     // Check dirty tracker output
     assert.ok(changes.createdDirs.includes('/workspace/sub'));
     assert.ok(changes.createdDirs.includes('/workspace/sub/deep'));
-    assert.ok(changes.createdDirs.includes(tmpDir));
+    assert.ok(
+      !changes.createdDirs.includes(tmpDir),
+      'non-workspace /tmp dirs must be excluded from dirty tracker'
+    );
     assert.ok(changes.createdDirs.includes('/workspace/dir-moved'));
     assert.ok(
       !changes.createdDirs.includes('/workspace/rm-dir'),
@@ -1106,6 +1109,375 @@ function createSimulatedWorkerHarness() {
       }
     } finally {
       restoreSpy();
+      restoreBlob();
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
+    }
+  });
+
+  await test('11. _applyDelta coerces payloads, updates inodes, removes non-protected deletedDirs, and suppresses revision/dirty tracking', () => {
+    const vfs = runtime.createVirtualFs({
+      'existing.txt': 'v1',
+      'remove-me.txt': 'gone'
+    });
+    vfs.mkdirSync('/workspace/removable-dir', { recursive: true });
+    // Populate deletedInspectorCache via unlinkSync so we can verify _applyDelta clears it
+    vfs.writeFileSync('/tmp/cached-del.txt', 'inspector-kept');
+    vfs.unlinkSync('/tmp/cached-del.txt');
+    assert.ok(
+      vfs.getSnapshot().some((item) => item.path === '/tmp/cached-del.txt' && item.deleted),
+      'precondition: deleted file should be in deletedInspectorCache'
+    );
+
+    const existingStatBefore = vfs.statSync('/workspace/existing.txt');
+    const revBefore = vfs._getRevision();
+
+    const uint8Payload = new Uint8Array([10, 20, 30, 40]);
+    const backing = new ArrayBuffer(8);
+    new Uint8Array(backing).set([99, 99, 65, 66, 67, 68, 99, 99]);
+    const viewPayload = new DataView(backing, 2, 4); // bytes [65, 66, 67, 68] ("ABCD")
+
+    vfs._beginDirtyTracking();
+    const ret = vfs._applyDelta({
+      createdDirs: ['/workspace/new-dir/sub', '', null],
+      modifiedFiles: {
+        '/workspace/existing.txt': 'v2-string',
+        '/workspace/u8.bin': uint8Payload,
+        '/workspace/view.bin': viewPayload,
+        '/workspace/arr.bin': [7, 8, 9],
+        '/tmp/cached-del.txt': 'recreated'
+      },
+      deletedFiles: ['/workspace/remove-me.txt'],
+      deletedDirs: ['/workspace/removable-dir', '/', '/tmp', '/workspace']
+    });
+    const dirty = vfs._endDirtyTracking();
+
+    assert.equal(ret, undefined, '_applyDelta must return undefined');
+    assert.equal(vfs._getRevision(), revBefore, '_applyDelta must not increment revision');
+    assert.deepEqual(dirty.createdDirs, [], '_applyDelta must suppress dir dirty tracking');
+    assert.deepEqual(dirty.deletedFiles, [], '_applyDelta must suppress deleted file tracking');
+    assert.deepEqual(
+      { ...dirty.modifiedFiles },
+      {},
+      '_applyDelta must suppress modified file tracking'
+    );
+
+    // Mutate caller buffers to verify defensive copies
+    uint8Payload[0] = 255;
+    new Uint8Array(backing)[2] = 0;
+
+    assert.equal(vfs.readFileSync('/workspace/existing.txt', 'utf8'), 'v2-string');
+    const existingStatAfter = vfs.statSync('/workspace/existing.txt');
+    assert.equal(
+      existingStatAfter.ino,
+      existingStatBefore.ino,
+      'updating existing file must preserve inode number'
+    );
+    assert.deepEqual(Array.from(vfs.readFileSync('/workspace/u8.bin')), [10, 20, 30, 40]);
+    assert.equal(vfs.readFileSync('/workspace/view.bin', 'utf8'), 'ABCD');
+    assert.deepEqual(Array.from(vfs.readFileSync('/workspace/arr.bin')), [7, 8, 9]);
+    assert.equal(vfs.readFileSync('/tmp/cached-del.txt', 'utf8'), 'recreated');
+
+    // Deleted file must not be recorded into deletedInspectorCache by _applyDelta
+    assert.equal(vfs.existsSync('/workspace/remove-me.txt'), false);
+    assert.equal(
+      vfs.getSnapshot().some((item) => item.path === '/workspace/remove-me.txt' && item.deleted),
+      false,
+      '_applyDelta must not record deleted files in deletedInspectorCache'
+    );
+    // Recreated file must not appear as deleted in inspector snapshot
+    assert.equal(
+      vfs.getSnapshot().some((item) => item.path === '/tmp/cached-del.txt' && item.deleted),
+      false
+    );
+
+    // Non-protected deletedDir removed; protected dirs preserved
+    assert.equal(vfs.existsSync('/workspace/new-dir/sub'), true);
+    assert.equal(vfs.existsSync('/workspace/removable-dir'), false);
+    assert.equal(vfs.existsSync('/'), true);
+    assert.equal(vfs.existsSync('/tmp'), true);
+    assert.equal(vfs.existsSync('/workspace'), true);
+
+    // Non-array / null fields handled safely without throwing
+    assert.doesNotThrow(() =>
+      vfs._applyDelta({
+        createdDirs: null,
+        modifiedFiles: null,
+        deletedFiles: 'not-an-array',
+        deletedDirs: 123
+      })
+    );
+  });
+
+  await test('12. _applySyncedChanges coerces payloads, tracks dirty pre-upsert state, records deletedInspectorCache, ignores deletedDirs, and increments revision once', () => {
+    const vfs = runtime.createVirtualFs({
+      'existing.txt': 'before',
+      'to-delete.txt': 'deleted-body'
+    });
+    vfs.mkdirSync('/workspace/keep-dir', { recursive: true });
+    vfs.writeFileSync('/workspace/revived.txt', 'old-deleted');
+    vfs.unlinkSync('/workspace/revived.txt');
+    assert.ok(
+      vfs.getSnapshot().some((item) => item.path === '/workspace/revived.txt' && item.deleted)
+    );
+
+    const rev0 = vfs._getRevision();
+    // Empty / non-object / deletedDirs-only batches must return current revision unchanged
+    assert.equal(vfs._applySyncedChanges(null), rev0);
+    assert.equal(vfs._applySyncedChanges({}), rev0);
+    assert.equal(
+      vfs._applySyncedChanges({
+        createdDirs: [],
+        modifiedFiles: {},
+        deletedFiles: [],
+        deletedDirs: ['/workspace/keep-dir']
+      }),
+      rev0
+    );
+    assert.equal(vfs.existsSync('/workspace/keep-dir'), true);
+
+    const existingInoBefore = vfs.statSync('/workspace/existing.txt').ino;
+    const u8 = new Uint8Array([1, 2, 3]);
+    const buf = new ArrayBuffer(6);
+    new Uint8Array(buf).set([0, 72, 105, 33, 0, 0]);
+    const view = new Int8Array(buf, 1, 3); // "Hi!"
+
+    vfs._beginDirtyTracking();
+    const rev1 = vfs._applySyncedChanges({
+      createdDirs: ['/workspace/synced-dir', '/workspace/keep-dir'],
+      modifiedFiles: {
+        '/workspace/existing.txt': 'after',
+        '/workspace/brand-new.txt': 'fresh',
+        '/workspace/u8.bin': u8,
+        '/workspace/view.txt': view,
+        '/workspace/revived.txt': 'back-again'
+      },
+      deletedFiles: ['/workspace/to-delete.txt', '/workspace/missing-file.txt'],
+      deletedDirs: ['/workspace/keep-dir']
+    });
+
+    assert.equal(rev1, rev0 + 1, '_applySyncedChanges must increment revision exactly once');
+    assert.equal(vfs._getRevision(), rev1);
+
+    // Deleting a file created in this same dirty-tracking window must NOT appear in deletedFiles
+    // (proves markFileDirty ran BEFORE upsertFileInode so existedBefore was false)
+    vfs.unlinkSync('/workspace/brand-new.txt');
+    const dirty = vfs._endDirtyTracking();
+
+    // Verify caller buffer mutation does not affect stored bytes
+    u8[0] = 99;
+    view[0] = 0;
+    assert.deepEqual(Array.from(vfs.readFileSync('/workspace/u8.bin')), [1, 2, 3]);
+    assert.equal(vfs.readFileSync('/workspace/view.txt', 'utf8'), 'Hi!');
+    assert.equal(vfs.readFileSync('/workspace/existing.txt', 'utf8'), 'after');
+    assert.equal(
+      vfs.statSync('/workspace/existing.txt').ino,
+      existingInoBefore,
+      'in-place update must preserve inode number'
+    );
+
+    // Verify dirty tracking results
+    assert.ok(dirty.createdDirs.includes('/workspace/synced-dir'));
+    assert.ok(
+      !dirty.createdDirs.includes('/workspace/keep-dir'),
+      'pre-existing dir must not be marked as newly created'
+    );
+    assert.equal(dirty.modifiedFiles['/workspace/brand-new.txt'], undefined);
+    assert.ok(
+      !dirty.deletedFiles.includes('/workspace/brand-new.txt'),
+      'new file created via _applySyncedChanges then unlinked must have existedBefore=false'
+    );
+    assert.ok(dirty.deletedFiles.includes('/workspace/to-delete.txt'));
+    assert.ok(!dirty.deletedFiles.includes('/workspace/missing-file.txt'));
+
+    // Verify deletedInspectorCache behavior
+    const snap = vfs.getSnapshot();
+    const deletedEntry = snap.find(
+      (item) => item.path === '/workspace/to-delete.txt' && item.deleted
+    );
+    assert.ok(
+      deletedEntry,
+      '_applySyncedChanges must record deleted file in deletedInspectorCache'
+    );
+    assert.equal(deletedEntry.size, 'deleted-body'.length);
+    assert.equal(
+      snap.some((item) => item.path === '/workspace/revived.txt' && item.deleted),
+      false,
+      're-upserted file must be cleared from deletedInspectorCache'
+    );
+
+    // Verify deletedDirs was ignored by _applySyncedChanges
+    assert.equal(vfs.existsSync('/workspace/keep-dir'), true);
+
+    // Verify delta log recorded batch under single revision
+    const delta = vfs._getDeltaSince(rev0);
+    assert.ok(delta && delta.fromRevision === rev0 && delta.toRevision === vfs._getRevision());
+    assert.ok(delta.createdDirs.includes('/workspace/synced-dir'));
+    assert.ok(delta.deletedFiles.includes('/workspace/to-delete.txt'));
+    assert.equal(new TextDecoder().decode(delta.modifiedFiles['/workspace/existing.txt']), 'after');
+  });
+
+  await test('11. Worker VFS sync-back enforces canonical /workspace containment against JS payload and crafted postMessage', async () => {
+    const harness = createSimulatedWorkerHarness();
+    const restoreWorker = defineGlobal('Worker', harness.SimulatedWorker);
+    const restoreBlob = defineGlobal(
+      'Blob',
+      class MockBlob {
+        constructor(parts) {
+          this.parts = parts;
+        }
+      }
+    );
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+    URL.createObjectURL = () => 'blob:mock-containment-worker';
+    URL.revokeObjectURL = () => {};
+
+    try {
+      const vfs = runtime.createVirtualFs({
+        'app.js': `
+          const fs = require('fs');
+          fs.mkdirSync('/etc/canary-dir', { recursive: true });
+          fs.writeFileSync('/etc/canary.txt', 'outside-workspace-marker');
+          fs.writeFileSync('/workspace/../home/codelab/canary.txt', 'traversal-marker');
+          fs.unlinkSync('/usr/lib/python/codelab_test.py');
+          fs.mkdirSync('/workspace/safe-dir', { recursive: true });
+          fs.writeFileSync('/workspace/safe-dir/ok.txt', 'allowed-workspace-write');
+          fs.unlinkSync('/workspace/to-remove.txt');
+        `,
+        'to-remove.txt': 'delete-me'
+      });
+      vfs.mkdirSync('/usr/lib/python', { recursive: true });
+      vfs.writeFileSync('/usr/lib/python/codelab_test.py', '# seeded python test lib\n');
+
+      const res = await runtime.executeInWorker({
+        vfs,
+        entry: 'app.js',
+        mode: 'run'
+      });
+      assert.equal(res.ok, true, `expected ok execution, got stderr: ${res.stderr}`);
+      assert.equal(
+        vfs.existsSync('/etc/canary-dir'),
+        false,
+        '/etc/canary-dir must not exist on host'
+      );
+      assert.equal(
+        vfs.existsSync('/etc/canary.txt'),
+        false,
+        '/etc/canary.txt must not exist on host'
+      );
+      assert.equal(
+        vfs.existsSync('/home/codelab/canary.txt'),
+        false,
+        '/home/codelab/canary.txt must not exist on host'
+      );
+      assert.equal(
+        vfs.existsSync('/usr/lib/python/codelab_test.py'),
+        true,
+        'seeded /usr/lib/python/codelab_test.py must survive worker unlink'
+      );
+      assert.equal(vfs.existsSync('/workspace/safe-dir'), true, 'valid workspace dir must sync');
+      assert.equal(
+        vfs.readFileSync('/workspace/safe-dir/ok.txt', 'utf8'),
+        'allowed-workspace-write',
+        'valid workspace file must sync'
+      );
+      assert.equal(
+        vfs.existsSync('/workspace/to-remove.txt'),
+        false,
+        'valid workspace deletion must sync'
+      );
+
+      // Direct host _applySyncedChanges defense-in-depth (simulating crafted postMessage bypassing worker)
+      const revBeforeInvalid = vfs._getRevision();
+      const craftedModified = Object.create(null);
+      craftedModified['/etc/spoofed.txt'] = new TextEncoder().encode('spoofed');
+      craftedModified['/workspace/../home/codelab/spoofed.txt'] = new TextEncoder().encode('trav');
+      craftedModified['/workspace/__proto__'] = new TextEncoder().encode('pollute');
+      craftedModified['/workspace/sub/constructor/a.txt'] = new TextEncoder().encode('pollute');
+      craftedModified['/workspace/prototype/b.txt'] = new TextEncoder().encode('pollute');
+      craftedModified['/workspace/nul\0file.txt'] = new TextEncoder().encode('nul');
+      craftedModified['/workspace2/evil.txt'] = new TextEncoder().encode('prefix-bypass');
+
+      vfs._applySyncedChanges({
+        createdDirs: [
+          '/etc/spoofed-dir',
+          '/workspace/../etc/trav-dir',
+          '/workspace/__proto__',
+          '/workspace',
+          123
+        ],
+        modifiedFiles: craftedModified,
+        deletedFiles: ['/usr/lib/python/codelab_test.py', '/workspace/../etc/hosts']
+      });
+      assert.equal(
+        vfs._getRevision(),
+        revBeforeInvalid,
+        'all-invalid _applySyncedChanges batch must not advance host VFS revision'
+      );
+      assert.equal(vfs.existsSync('/etc/spoofed-dir'), false);
+      assert.equal(vfs.existsSync('/etc/spoofed.txt'), false);
+      assert.equal(vfs.existsSync('/home/codelab/spoofed.txt'), false);
+      assert.equal(vfs.existsSync('/workspace/__proto__'), false);
+      assert.equal(vfs.existsSync('/workspace2/evil.txt'), false);
+      assert.equal(vfs.existsSync('/usr/lib/python/codelab_test.py'), true);
+
+      // Crafted postMessage directly from a malicious Worker instance
+      runtime.destroyWorkerPool();
+      const restoreCraftedWorker = defineGlobal(
+        'Worker',
+        class CraftedPostMessageWorker {
+          postMessage(msg) {
+            if (msg && msg.type === 'execute') {
+              const modFiles = Object.create(null);
+              modFiles['/etc/direct-post.txt'] = new TextEncoder().encode('pwn');
+              modFiles['/workspace/../home/codelab/direct-post.txt'] = new TextEncoder().encode(
+                'pwn'
+              );
+              modFiles['/workspace/__proto__'] = new TextEncoder().encode('pwn');
+              modFiles['/workspace/from-crafted-ok.txt'] = new TextEncoder().encode('safe');
+              queueMicrotask(() => {
+                if (typeof this.onmessage === 'function') {
+                  this.onmessage({
+                    data: {
+                      requestId: msg.requestId,
+                      type: 'complete',
+                      result: {
+                        ok: true,
+                        exitCode: 0,
+                        stdout: '',
+                        stderr: '',
+                        vfsChanges: {
+                          createdDirs: ['/etc/direct-post-dir', '/workspace/from-crafted-dir'],
+                          modifiedFiles: modFiles,
+                          deletedFiles: ['/usr/lib/python/codelab_test.py']
+                        }
+                      }
+                    }
+                  });
+                }
+              });
+            }
+          }
+          terminate() {}
+        }
+      );
+      try {
+        await runtime.executeInWorker({ vfs, entry: 'app.js', mode: 'run' });
+        assert.equal(vfs.existsSync('/etc/direct-post-dir'), false);
+        assert.equal(vfs.existsSync('/etc/direct-post.txt'), false);
+        assert.equal(vfs.existsSync('/home/codelab/direct-post.txt'), false);
+        assert.equal(vfs.existsSync('/workspace/__proto__'), false);
+        assert.equal(vfs.existsSync('/usr/lib/python/codelab_test.py'), true);
+        assert.equal(vfs.existsSync('/workspace/from-crafted-dir'), true);
+        assert.equal(vfs.readFileSync('/workspace/from-crafted-ok.txt', 'utf8'), 'safe');
+      } finally {
+        runtime.destroyWorkerPool();
+        restoreCraftedWorker();
+      }
+    } finally {
+      runtime.destroyWorkerPool();
+      restoreWorker();
       restoreBlob();
       URL.createObjectURL = origCreateUrl;
       URL.revokeObjectURL = origRevokeUrl;

@@ -656,4 +656,248 @@ test.describe('Cloud IDE deferred boot and on-demand SQL styles', () => {
 
     expect(pageErrors).toEqual([]);
   });
+
+  test('SQL Query History drawer contains split panes with inline subbar filters at 1280x800', async ({
+    page
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/tests/browser/fixtures/');
+    await page.evaluate(async () => {
+      (window as any).__codelabTest.unmount();
+      (window as any).__codelabTest.mount({
+        id: 'sql-history-containment-e2e',
+        lang: 'sql',
+        sqlDialect: 'sqlite',
+        persistState: false,
+        files: {
+          'schema.sql': `
+            CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT NOT NULL, tier TEXT);
+            CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL, status TEXT, total_cents INTEGER NOT NULL);
+          `,
+          'seed.sql': `
+            INSERT INTO customers (id, name, tier) VALUES (1, 'Ada Lovelace', 'pro'), (2, 'Grace Hopper', 'enterprise');
+            INSERT INTO orders (id, customer_id, status, total_cents) VALUES (101, 1, 'paid', 4500), (102, 2, 'paid', 9200);
+          `,
+          'query.sql': [
+            'SELECT',
+            '  c.name,',
+            '  c.tier,',
+            '  COUNT(o.id) AS paid_orders,',
+            '  SUM(o.total_cents) / 100.0 AS revenue_usd',
+            'FROM customers c',
+            'JOIN orders o ON o.customer_id = c.id',
+            "WHERE o.status = 'paid'",
+            'GROUP BY c.id, c.name, c.tier',
+            'ORDER BY revenue_usd DESC;'
+          ].join('\n')
+        }
+      });
+
+      const ide = (window as any).__codelabTest.ide;
+      await ide.runSql('run', {
+        sql: 'SELECT * FROM customers;',
+        selectedSql: '',
+        effectiveSql: 'SELECT * FROM customers;'
+      });
+      await ide.runSql('run', {
+        sql: 'SELECT * FROM orders;',
+        selectedSql: '',
+        effectiveSql: 'SELECT * FROM orders;'
+      });
+      await ide.runSql('run', {
+        sql: 'SELECT * FROM nonexistent_table;',
+        selectedSql: '',
+        effectiveSql: 'SELECT * FROM nonexistent_table;'
+      });
+      await ide.runSql('run');
+    });
+
+    // Results sub-view does not render history filter controls in the subbar
+    await expect(page.locator('.cl-sql-drawer-subbar .cl-sql-history-toolbar')).toHaveCount(0);
+
+    // Switch to History sub-view
+    await page.locator('[data-cl-sql-subview="history"]').click();
+    await expect(page.locator('.cl-sql-drawer-subbar #cl-sql-history-filter')).toBeVisible();
+    await expect(page.locator('.cl-sql-drawer-subbar [data-cl-sql-history-status]')).toHaveCount(3);
+    await expect(
+      page.locator('.cl-sql-drawer-subbar [data-cl-action="sql-history-clear"]')
+    ).toBeVisible();
+    await expect(page.locator('.cl-sql-history-panel .cl-sql-history-toolbar')).toHaveCount(0);
+
+    // Verify vertical containment, single-row header, visible SQL lines, and independent scrolling
+    const layout = await page.evaluate(() => {
+      const panel = document.querySelector('.cl-sql-history-panel') as HTMLElement;
+      const list = document.querySelector('.cl-sql-history-list') as HTMLElement;
+      const detail = document.querySelector('.cl-sql-history-detail') as HTMLElement;
+      const header = document.querySelector('.cl-sql-history-detail__header') as HTMLElement;
+      const sql = document.querySelector('.cl-sql-history-detail__sql') as HTMLElement;
+      const sqlCs = getComputedStyle(sql);
+      const lineHeight = parseFloat(sqlCs.lineHeight);
+      const innerHeight =
+        sql.clientHeight - parseFloat(sqlCs.paddingTop) - parseFloat(sqlCs.paddingBottom);
+      const actionTops = Array.from(
+        document.querySelectorAll('.cl-sql-history-detail__actions button')
+      ).map((btn) => Math.round(btn.getBoundingClientRect().top));
+      return {
+        panelClientHeight: panel.clientHeight,
+        panelScrollHeight: panel.scrollHeight,
+        detailBottom: detail.getBoundingClientRect().bottom,
+        viewportHeight: window.innerHeight,
+        headerHeight: header.getBoundingClientRect().height,
+        actionTops,
+        listClientHeight: list.clientHeight,
+        listScrollHeight: list.scrollHeight,
+        sqlClientHeight: sql.clientHeight,
+        sqlScrollHeight: sql.scrollHeight,
+        visibleSqlLines: innerHeight / lineHeight
+      };
+    });
+
+    expect(layout.panelScrollHeight).toBeLessThanOrEqual(layout.panelClientHeight);
+    expect(layout.detailBottom).toBeLessThanOrEqual(layout.viewportHeight);
+    expect(layout.headerHeight).toBeLessThanOrEqual(34);
+    expect(new Set(layout.actionTops).size).toBe(1);
+    expect(layout.visibleSqlLines).toBeGreaterThanOrEqual(3);
+    expect(layout.listScrollHeight).toBeGreaterThan(layout.listClientHeight);
+    expect(layout.sqlScrollHeight).toBeGreaterThan(layout.sqlClientHeight);
+
+    // Resizing bottom panel taller expands both panes beyond legacy 180px/300px caps
+    await page.evaluate(() => {
+      const drawer = document.querySelector('.codelab-drawer, #cl-drawer') as HTMLElement | null;
+      if (drawer) drawer.style.height = '460px';
+    });
+    const resized = await page.evaluate(() => {
+      const list = document.querySelector('.cl-sql-history-list') as HTMLElement;
+      const sql = document.querySelector('.cl-sql-history-detail__sql') as HTMLElement;
+      return { listClientHeight: list.clientHeight, sqlClientHeight: sql.clientHeight };
+    });
+    expect(resized.listClientHeight).toBeGreaterThan(300);
+    expect(resized.sqlClientHeight).toBeGreaterThan(180);
+
+    // Inline filter controls & actions continue to work
+    await page.locator('[data-cl-sql-history-status="error"]').click();
+    await expect(page.locator('.cl-sql-history-item')).toHaveCount(1);
+    await page.locator('[data-cl-sql-history-status="all"]').click();
+    await expect(page.locator('.cl-sql-history-item')).toHaveCount(4);
+
+    await page.locator('#cl-sql-history-filter').fill('orders');
+    await expect(page.locator('.cl-sql-history-item')).toHaveCount(2);
+    await page.locator('#cl-sql-history-filter').fill('');
+    await expect(page.locator('.cl-sql-history-item')).toHaveCount(4);
+
+    await page.locator('[data-cl-action="sql-history-inspect"]').click();
+    await expect(page.locator('.cl-sql-results-table')).toBeVisible();
+
+    await page.locator('[data-cl-sql-subview="history"]').click();
+    await page.locator('[data-cl-action="sql-history-clear"]').click();
+    await expect(page.locator('.cl-sql-history-item')).toHaveCount(0);
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('SQL Table Editor commits inline edits/inserts and Import Wizard handles rollback and new table creation', async ({
+    page
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.goto('/tests/browser/fixtures/');
+    await page.evaluate(() => {
+      localStorage.removeItem('codelab_v1_sql-table-editor-e2e');
+      (window as any).__codelabTest.unmount();
+      (window as any).__codelabTest.mount({
+        id: 'sql-table-editor-e2e',
+        lang: 'sql',
+        sqlDialect: 'sqlite',
+        persistState: false,
+        files: {
+          'schema.sql': `
+            CREATE TABLE customers (
+              id INTEGER PRIMARY KEY,
+              name TEXT NOT NULL,
+              tier TEXT
+            );
+          `,
+          'seed.sql': `
+            INSERT INTO customers (id, name, tier) VALUES (1, 'Ada Lovelace', 'pro'), (2, 'Grace Hopper', 'enterprise');
+          `,
+          'query.sql': 'SELECT * FROM customers ORDER BY id;'
+        }
+      });
+    });
+
+    // Open Schema Explorer and launch Table Editor for customers
+    await page.locator('#cl-activity-sql-schema').click();
+    await expect(page.locator('#cl-sql-schema-tree')).toContainText('customers');
+    await page.locator('#cl-sql-schema-tree [data-cl-sql-edit-table="customers"]').click();
+    await expect(page.locator('[data-te-action="insert-row"]')).toBeVisible();
+    await expect(page.locator('[data-te-cell="e:0:name"]')).toContainText('Ada Lovelace');
+
+    // Double-click cell to edit inline and commit with Enter
+    await page.locator('[data-te-cell="e:0:name"]').dblclick();
+    const cellInput = page.locator('[data-te-input="1"]');
+    await expect(cellInput).toBeVisible();
+    await cellInput.fill('Ada Byron');
+    await cellInput.press('Enter');
+    await expect(page.locator('[data-te-cell="e:0:name"]')).toContainText('Ada Byron');
+    await expect(page.locator('[data-te-cell="e:0:name"]')).toHaveClass(/cl-sql-cell-dirty/);
+
+    // Insert a new row and fill its cells
+    await page.locator('[data-te-action="insert-row"]').click();
+    await page.locator('[data-te-cell="n:1:id"]').dblclick();
+    await page.locator('[data-te-input="1"]').fill('3');
+    await page.locator('[data-te-input="1"]').press('Enter');
+    await page.locator('[data-te-cell="n:1:name"]').dblclick();
+    await page.locator('[data-te-input="1"]').fill('Alan Turing');
+    await page.locator('[data-te-input="1"]').press('Enter');
+    await page.locator('[data-te-cell="n:1:tier"]').dblclick();
+    await page.locator('[data-te-input="1"]').fill('pro');
+    await page.locator('[data-te-input="1"]').press('Enter');
+
+    // Save Changes and confirm Schema Explorer row count refreshes to 3
+    await page.locator('[data-te-action="save-changes"]').click();
+    await expect(page.locator('[data-te-action="save-changes"]')).toBeDisabled();
+    await expect(page.locator('#cl-sql-schema-tree')).toContainText('3');
+
+    // Open CSV/JSON Import Wizard from Schema Explorer header
+    await page.locator('#cl-sidebar-sql-schema [data-cl-action="sql-import-data"]').click();
+    await expect(page.locator('.cl-sql-import-dialog')).toBeVisible();
+
+    // Test atomic rollback on duplicate PK at row 2 when importing into existing customers table
+    await page
+      .locator('#cl-sql-imp-paste')
+      .fill('id,name,tier\n4,Katherine Johnson,pro\n1,Duplicate,free');
+    await page.locator('#cl-sql-imp-mode').selectOption('existing');
+    await page.locator('#cl-sql-imp-table').selectOption('customers');
+    await page.locator('[data-imp-action="import"]').click();
+    await expect(page.locator('.cl-sql-import-alert')).toContainText('Row 2');
+
+    // Switch to Create New Table mode and import valid CSV
+    await page.locator('#cl-sql-imp-paste').fill('sku,label,price\nA1,Widget,15\nB2,Gadget,25');
+    await page.locator('#cl-sql-imp-mode').selectOption('new');
+    await page.locator('#cl-sql-imp-new-table').fill('suppliers');
+    await page.locator('[data-imp-action="import"]').click();
+    await expect(page.locator('.cl-sql-import-dialog')).toBeHidden();
+
+    // Verify new table appears in Schema Explorer immediately
+    await expect(page.locator('#cl-sql-schema-tree')).toContainText('suppliers');
+
+    // Run a regular SELECT query to confirm Table Editor mode exits cleanly and Export remains intact
+    await page.evaluate(() =>
+      (window as any).__codelabTest.ide.runSql('run', {
+        sql: 'SELECT id, name FROM customers ORDER BY id;',
+        selectedSql: '',
+        effectiveSql: 'SELECT id, name FROM customers ORDER BY id;'
+      })
+    );
+    await expect(page.locator('[data-te-action="insert-row"]')).toHaveCount(0);
+    await expect(page.locator('.cl-sql-results-table')).toContainText('Ada Byron');
+    await expect(page.locator('.cl-sql-results-table')).toContainText('Alan Turing');
+    await expect(page.locator('.cl-sql-export-trigger')).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
+  });
 });

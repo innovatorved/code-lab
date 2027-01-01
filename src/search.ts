@@ -162,6 +162,44 @@ export function applyPreserveCase(matchText: string, replacement: string): strin
   return setFirstLetterCase(replacement.toLowerCase(), true);
 }
 
+function expandRegexReplacement(
+  replacement: string,
+  matched: RegExpExecArray,
+  lineText: string,
+  matchIndex: number
+): string {
+  if (!replacement.includes('$')) return replacement;
+  const maxGroup = matched.length - 1;
+  const groups = matched.groups;
+  return replacement.replace(
+    /\$(?:\$|&|`|'|<([^>]+)>|(\d{1,2}))/g,
+    (token: string, namedGroup?: string, numGroup?: string): string => {
+      if (token === '$$') return '$';
+      if (token === '$&') return matched[0];
+      if (token === '$`') return lineText.slice(0, matchIndex);
+      if (token === "$'") return lineText.slice(matchIndex + matched[0].length);
+      if (namedGroup !== undefined) {
+        if (!groups) return token;
+        return Object.hasOwn(groups, namedGroup) ? (groups[namedGroup] ?? '') : '';
+      }
+      if (numGroup !== undefined) {
+        const n = Number(numGroup);
+        if (n >= 1 && n <= maxGroup) {
+          return matched[n] ?? '';
+        }
+        if (numGroup.length === 2) {
+          const first = Number(numGroup[0]);
+          if (first >= 1 && first <= maxGroup) {
+            return (matched[first] ?? '') + numGroup[1];
+          }
+        }
+        return token;
+      }
+      return token;
+    }
+  );
+}
+
 /**
  * Computes the exact replacement text for a single matched slice, supporting regex
  * capture groups and Preserve Case. Pure and side-effect free so sidebar previews
@@ -171,7 +209,9 @@ export function computeMatchReplacement(
   matchText: string,
   query: string,
   replacement: string,
-  options?: SearchOptions
+  options?: SearchOptions,
+  contextOrRegex?: { lineText: string; matchIndex: number } | RegExp | null,
+  compiledRegex?: RegExp | null
 ): string {
   const opts = options || {};
   const isRegex = Boolean(opts.regex || opts.isRegex);
@@ -179,12 +219,39 @@ export function computeMatchReplacement(
   const isWholeWord = Boolean(opts.wholeWord);
   const preserveCase = Boolean(opts.preserveCase);
 
+  const context = contextOrRegex && !(contextOrRegex instanceof RegExp) ? contextOrRegex : null;
+  const providedRegex = compiledRegex || (contextOrRegex instanceof RegExp ? contextOrRegex : null);
+
   let rawReplacement = replacement;
   if (isRegex && query) {
     try {
-      const patternStr = isWholeWord ? `\\b${query}\\b` : query;
-      const singleRx = new RegExp(patternStr, isCaseSensitive ? '' : 'i');
-      rawReplacement = matchText.replace(singleRx, replacement);
+      const patternStr = isWholeWord ? `\\b(?:${query})\\b` : query;
+      if (
+        context &&
+        typeof context.lineText === 'string' &&
+        typeof context.matchIndex === 'number' &&
+        context.matchIndex >= 0 &&
+        context.matchIndex <= context.lineText.length
+      ) {
+        const { lineText, matchIndex } = context;
+        const stickyRx =
+          providedRegex && providedRegex.sticky
+            ? providedRegex
+            : new RegExp(patternStr, isCaseSensitive ? 'y' : 'iy');
+        stickyRx.lastIndex = matchIndex;
+        const matched = stickyRx.exec(lineText);
+        if (matched && matched.index === matchIndex && matched[0] === matchText) {
+          rawReplacement = expandRegexReplacement(replacement, matched, lineText, matchIndex);
+        } else {
+          return matchText;
+        }
+      } else {
+        const singleRx =
+          providedRegex && !providedRegex.sticky
+            ? providedRegex
+            : new RegExp(patternStr, isCaseSensitive ? '' : 'i');
+        rawReplacement = matchText.replace(singleRx, replacement);
+      }
     } catch (err) {
       void err;
       rawReplacement = replacement;
@@ -367,7 +434,7 @@ function __createSearchRunner(
 
     let patternStr = isRegex ? query : escRx(query);
     if (isWholeWord) {
-      patternStr = `\\b${patternStr}\\b`;
+      patternStr = `\\b(?:${patternStr})\\b`;
     }
 
     let regex: RegExp = /(?:)/;
@@ -566,12 +633,21 @@ export function replaceInFiles(
 
   let patternStr = isRegex ? query : escapeRegex(query);
   if (isWholeWord) {
-    patternStr = `\\b${patternStr}\\b`;
+    patternStr = `\\b(?:${patternStr})\\b`;
   }
 
   let regex: RegExp = /(?:)/;
+  let preCheckRegex: RegExp | null = null;
+  let singleReplaceRegex: RegExp | null = null;
+  const useIndexOfPreCheck = !isRegex && !isWholeWord && isCaseSensitive;
   try {
     regex = new RegExp(patternStr, isCaseSensitive ? 'g' : 'gi');
+    if (!useIndexOfPreCheck && !(isRegex && patternStr.includes('(?<'))) {
+      preCheckRegex = new RegExp(patternStr, isCaseSensitive ? 'm' : 'im');
+    }
+    if (isRegex) {
+      singleReplaceRegex = new RegExp(patternStr, isCaseSensitive ? 'y' : 'iy');
+    }
   } catch (err) {
     void err;
     const copy = { ...files };
@@ -584,6 +660,13 @@ export function replaceInFiles(
     };
   }
 
+  const replaceOpts: SearchOptions = {
+    regex: isRegex,
+    caseSensitive: isCaseSensitive,
+    wholeWord: isWholeWord,
+    preserveCase
+  };
+
   const updatedFiles: Record<string, string> = { ...files };
   const filesAffected: string[] = [];
   let replacedCount = 0;
@@ -594,6 +677,12 @@ export function replaceInFiles(
       const normPath = normalizeSearchPath(filePath);
       if (includeFilter && !matchesCompiledFilter(normPath, includeFilter)) continue;
       if (excludeFilter && matchesCompiledFilter(normPath, excludeFilter)) continue;
+    }
+
+    if (useIndexOfPreCheck) {
+      if (content.indexOf(query) === -1) continue;
+    } else if (preCheckRegex && !preCheckRegex.test(content)) {
+      continue;
     }
 
     const lines = content.split('\n');
@@ -617,15 +706,19 @@ export function replaceInFiles(
           excludeMatchSet !== null && excludeMatchSet.has(`${filePath}\0${lineIdx + 1}\0${col}`);
 
         if (!isExcluded) {
-          const rep = computeMatchReplacement(matchText, query, replacement, {
-            regex: isRegex,
-            caseSensitive: isCaseSensitive,
-            wholeWord: isWholeWord,
-            preserveCase
-          });
-          rebuilt += lineText.slice(lastPos, matchStart) + rep;
-          lastPos = matchEnd;
-          lineReplaced++;
+          const rep = computeMatchReplacement(
+            matchText,
+            query,
+            replacement,
+            replaceOpts,
+            { lineText, matchIndex: matchStart },
+            singleReplaceRegex
+          );
+          if (rep !== matchText) {
+            rebuilt += lineText.slice(lastPos, matchStart) + rep;
+            lastPos = matchEnd;
+            lineReplaced++;
+          }
         }
 
         if (matchText.length === 0) {

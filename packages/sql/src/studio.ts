@@ -9,6 +9,7 @@
  *  - Query Results & History bottom drawer rendering
  */
 
+import { escapeSqlHtml as escapeHtml } from './tokenizer';
 import type {
   SqlDialect,
   SqlSchema,
@@ -56,29 +57,6 @@ export interface SqlSchemaRenderOptions {
   readonly sourceLabel?: string;
 }
 
-export interface SqlDrawerRenderOptions {
-  readonly instanceId: string;
-  readonly dialect: SqlDialect;
-  readonly subView: 'results' | 'history';
-  readonly lastResult: SqlResultSnapshot | null;
-  readonly history: readonly SqlHistoryEntry[];
-  readonly snapshots: ReadonlyMap<string, SqlResultSnapshot>;
-  readonly selectedHistoryId: string | null;
-  readonly inspectedHistoryId: string | null;
-  readonly historyFilter: string;
-  readonly historyStatusFilter: 'all' | 'success' | 'error';
-  readonly runQueryShortcut?: string;
-  readonly icons?: {
-    readonly database?: string;
-    readonly clock?: string;
-    readonly play?: string;
-    readonly discard?: string;
-    readonly trash?: string;
-    readonly chevronDown?: string;
-    readonly chevronRight?: string;
-  };
-}
-
 interface SqliteStatementLike {
   all(): Record<string, unknown>[];
 }
@@ -110,23 +88,10 @@ export interface SqliteDatabaseLike {
 
 export type SqliteDatabaseCtor = new (filename?: string) => SqliteDatabaseLike;
 
-function escapeHtml(value: unknown): string {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-export function formatSqlIdentifier(name: string, dialect: SqlDialect = 'sqlite'): string {
+export function formatSqlIdentifier(name: string, _dialect: SqlDialect = 'sqlite'): string {
   const clean = String(name ?? '').trim();
   if (!clean) return '';
-  if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(clean)) return clean;
-  if (dialect === 'postgres') {
-    return `"${clean.replace(/"/g, '""')}"`;
-  }
-  return `"${clean.replace(/"/g, '""')}"`;
+  return /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(clean) ? clean : `"${clean.replace(/"/g, '""')}"`;
 }
 
 export function buildQuickPreviewQuery(tableName: string, dialect: SqlDialect = 'sqlite'): string {
@@ -208,37 +173,62 @@ function findWorkspaceSqlFile(files: Record<string, string>, targetName: string)
   return '';
 }
 
+export interface IntrospectSqliteSchemaOptions {
+  readonly includeSeed?: boolean;
+  readonly existingDb?: SqliteDatabaseLike | null;
+}
+
 export function introspectSqliteSchema(
   SqliteDbCtor: SqliteDatabaseCtor | null | undefined,
   files: Record<string, string>,
-  dialect: SqlDialect = 'sqlite'
+  dialect: SqlDialect = 'sqlite',
+  optionsOrDb?: IntrospectSqliteSchemaOptions | SqliteDatabaseLike | null
 ): SqlSchema | null {
-  if (typeof SqliteDbCtor !== 'function' || !files) return null;
-  const schemaSql = findWorkspaceSqlFile(files, 'schema.sql');
-  const seedSql = findWorkspaceSqlFile(files, 'seed.sql');
-  if (!schemaSql.trim() && !seedSql.trim()) return null;
+  const isExistingDb =
+    optionsOrDb &&
+    typeof optionsOrDb === 'object' &&
+    'tables' in optionsOrDb &&
+    (optionsOrDb as SqliteDatabaseLike).tables instanceof Map;
+  const existingDb: SqliteDatabaseLike | null = isExistingDb
+    ? (optionsOrDb as SqliteDatabaseLike)
+    : optionsOrDb && typeof optionsOrDb === 'object' && 'existingDb' in optionsOrDb
+      ? ((optionsOrDb as IntrospectSqliteSchemaOptions).existingDb ?? null)
+      : null;
+  const includeSeed =
+    !isExistingDb && optionsOrDb && typeof optionsOrDb === 'object' && 'includeSeed' in optionsOrDb
+      ? (optionsOrDb as IntrospectSqliteSchemaOptions).includeSeed !== false
+      : true;
 
   let db: SqliteDatabaseLike;
-  try {
-    db = new SqliteDbCtor(':memory:');
-  } catch (_err) {
-    return null;
-  }
+  if (existingDb && existingDb.tables instanceof Map) {
+    db = existingDb;
+  } else {
+    if (typeof SqliteDbCtor !== 'function' || !files) return null;
+    const schemaSql = findWorkspaceSqlFile(files, 'schema.sql');
+    const seedSql = includeSeed ? findWorkspaceSqlFile(files, 'seed.sql') : '';
+    if (!schemaSql.trim() && !seedSql.trim()) return null;
 
-  if (schemaSql.trim()) {
     try {
-      db.exec(schemaSql);
+      db = new SqliteDbCtor(':memory:');
     } catch (_err) {
-      // Allow partial schema introspection if later statements in schema.sql fail during live editing.
-      void _err;
+      return null;
     }
-  }
-  if (seedSql.trim()) {
-    try {
-      db.exec(seedSql);
-    } catch (_err) {
-      // Seed errors should not prevent introspecting tables already created by schema.sql.
-      void _err;
+
+    if (schemaSql.trim()) {
+      try {
+        db.exec(schemaSql);
+      } catch (_err) {
+        // Allow partial schema introspection if later statements in schema.sql fail during live editing.
+        void _err;
+      }
+    }
+    if (includeSeed && seedSql.trim()) {
+      try {
+        db.exec(seedSql);
+      } catch (_err) {
+        // Seed errors should not prevent introspecting tables already created by schema.sql.
+        void _err;
+      }
     }
   }
 
@@ -272,40 +262,31 @@ export function introspectSqliteSchema(
       pragmaCols = [];
     }
 
-    if (pragmaCols.length > 0) {
-      for (const row of pragmaCols) {
-        const name = String(row.name ?? '').trim();
-        if (!name) continue;
-        const isPk = Number(row.pk || 0) > 0;
-        const notNull = isPk || Number(row.notnull || 0) > 0;
-        const fk = fkByColumn.get(name.toLowerCase());
-        columns.push({
-          name,
-          type: String(row.type || 'TEXT'),
-          pk: isPk || undefined,
-          primaryKey: isPk || undefined,
-          fk,
-          references: fk,
-          nullable: !notNull
-        });
-      }
-    } else if (Array.isArray(meta?.columns)) {
-      for (const c of meta.columns) {
-        const name = String(c.name ?? '').trim();
-        if (!name) continue;
-        const isPk = Boolean(c.isPk);
-        const notNull = isPk || Boolean(c.notNull);
-        const fk = c.fk || fkByColumn.get(name.toLowerCase());
-        columns.push({
-          name,
-          type: String(c.type || 'TEXT'),
-          pk: isPk || undefined,
-          primaryKey: isPk || undefined,
-          fk,
-          references: fk,
-          nullable: !notNull
-        });
-      }
+    const rawCols: Array<{
+      name?: unknown;
+      type?: unknown;
+      pk?: unknown;
+      isPk?: unknown;
+      notnull?: unknown;
+      notNull?: unknown;
+      fk?: string;
+    }> = pragmaCols.length > 0 ? pragmaCols : Array.isArray(meta?.columns) ? meta.columns : [];
+    for (const row of rawCols) {
+      const name = String(row.name ?? '').trim();
+      if (!name) continue;
+      const isPk = pragmaCols.length > 0 ? Number(row.pk || 0) > 0 : Boolean(row.isPk);
+      const notNull =
+        isPk || (pragmaCols.length > 0 ? Number(row.notnull || 0) > 0 : Boolean(row.notNull));
+      const fk = row.fk || fkByColumn.get(name.toLowerCase());
+      columns.push({
+        name,
+        type: String(row.type || 'TEXT'),
+        pk: isPk || undefined,
+        primaryKey: isPk || undefined,
+        fk,
+        references: fk,
+        nullable: !notNull
+      });
     }
 
     const indexes: SqlIndexSchema[] = [];
@@ -344,13 +325,19 @@ export function introspectSqliteSchema(
       }
     }
 
-    const rowCount = Array.isArray(meta?.rows) ? meta.rows.length : 0;
-    tables.push({
-      name: tableName,
-      rowCount,
-      columns,
-      indexes: indexes.length > 0 ? indexes : undefined
-    });
+    const tableSchema: SqlTableSchema = includeSeed
+      ? {
+          name: tableName,
+          rowCount: Array.isArray(meta?.rows) ? meta.rows.length : 0,
+          columns,
+          indexes: indexes.length > 0 ? indexes : undefined
+        }
+      : {
+          name: tableName,
+          columns,
+          indexes: indexes.length > 0 ? indexes : undefined
+        };
+    tables.push(tableSchema);
   }
 
   return {
@@ -518,6 +505,8 @@ export function renderSqlSchemaTreeHtml(
             <span class="cl-sql-schema-table__name">${escapeHtml(table.name)}</span>
             ${rowCountLabel}
             <span class="cl-sql-schema-table__actions">
+              <button type="button" class="cl-sql-schema-action-btn" data-cl-sql-edit-table="${escapeHtml(table.name)}" title="Edit table '${escapeHtml(table.name)}' in grid" aria-label="Edit table ${escapeHtml(table.name)}">&#9998;</button>
+              <button type="button" class="cl-sql-schema-action-btn" data-cl-sql-import-table="${escapeHtml(table.name)}" title="Import CSV/JSON into '${escapeHtml(table.name)}'" aria-label="Import data into ${escapeHtml(table.name)}">&#8679;</button>
               <button type="button" class="cl-sql-schema-action-btn" data-cl-sql-insert="${escapeHtml(table.name)}" title="Insert table name '${escapeHtml(table.name)}' at cursor" aria-label="Insert table ${escapeHtml(table.name)}">+</button>
               <button type="button" class="cl-sql-schema-action-btn" data-cl-sql-preview-table="${escapeHtml(table.name)}" title="Preview rows: SELECT * FROM ${escapeHtml(table.name)} LIMIT 20" aria-label="Preview table ${escapeHtml(table.name)}">&#9654;</button>
             </span>
@@ -540,6 +529,38 @@ export function renderSqlSchemaTreeHtml(
   `;
 }
 
+function normalizeHistoryEntry(
+  input: Partial<SqlHistoryEntry>,
+  fallbackId: string,
+  capLimits: boolean
+): SqlHistoryEntry {
+  const ts =
+    typeof input.timestamp === 'number' && Number.isFinite(input.timestamp)
+      ? input.timestamp
+      : Date.now();
+  const rawSql = String(input.sql || '').trim();
+  const errStr = input.error ? String(input.error) : null;
+  return {
+    id: String(input.id || fallbackId),
+    sql:
+      capLimits && rawSql.length > MAX_PERSISTED_SQL_LENGTH
+        ? rawSql.slice(0, MAX_PERSISTED_SQL_LENGTH)
+        : rawSql,
+    dialect: input.dialect === 'sqlite' ? 'sqlite' : 'postgres',
+    mode: input.mode === 'explain' || input.mode === 'verify' ? input.mode : 'run',
+    timestamp: ts,
+    durationMs:
+      typeof input.durationMs === 'number' && Number.isFinite(input.durationMs)
+        ? Math.max(0, input.durationMs)
+        : 0,
+    rowCount:
+      typeof input.rowCount === 'number' && Number.isFinite(input.rowCount)
+        ? Math.max(0, Math.floor(input.rowCount))
+        : 0,
+    error: errStr ? (capLimits ? errStr.slice(0, MAX_PERSISTED_ERROR_LENGTH) : errStr) : null
+  };
+}
+
 export function createSqlHistoryEntry(input: {
   sql: string;
   dialect: SqlDialect;
@@ -553,23 +574,11 @@ export function createSqlHistoryEntry(input: {
     typeof input.timestamp === 'number' && Number.isFinite(input.timestamp)
       ? input.timestamp
       : Date.now();
-  const id = `sqlh_${ts.toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-  return {
-    id,
-    sql: String(input.sql || '').trim(),
-    dialect: input.dialect === 'sqlite' ? 'sqlite' : 'postgres',
-    mode: input.mode === 'explain' || input.mode === 'verify' ? input.mode : 'run',
-    timestamp: ts,
-    durationMs:
-      typeof input.durationMs === 'number' && Number.isFinite(input.durationMs)
-        ? Math.max(0, input.durationMs)
-        : 0,
-    rowCount:
-      typeof input.rowCount === 'number' && Number.isFinite(input.rowCount)
-        ? Math.max(0, Math.floor(input.rowCount))
-        : 0,
-    error: input.error ? String(input.error) : null
-  };
+  return normalizeHistoryEntry(
+    input,
+    `sqlh_${ts.toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+    false
+  );
 }
 
 export function appendSqlHistoryEntry(
@@ -580,15 +589,11 @@ export function appendSqlHistoryEntry(
 ): SqlHistoryEntry[] {
   const next = [entry, ...history];
   const kept = next.slice(0, MAX_SQL_HISTORY_ENTRIES);
-  if (snapshot) {
-    snapshots.set(entry.id, snapshot);
-  }
+  if (snapshot) snapshots.set(entry.id, snapshot);
   if (next.length > MAX_SQL_HISTORY_ENTRIES) {
     const keepIds = new Set(kept.map((item) => item.id));
     for (const key of snapshots.keys()) {
-      if (!keepIds.has(key)) {
-        snapshots.delete(key);
-      }
+      if (!keepIds.has(key)) snapshots.delete(key);
     }
   }
   return kept;
@@ -597,34 +602,11 @@ export function appendSqlHistoryEntry(
 export function serializeSqlHistoryForStorage(
   history: readonly SqlHistoryEntry[] | null | undefined
 ): SqlHistoryEntry[] {
-  if (!Array.isArray(history) || history.length === 0) return [];
+  if (!Array.isArray(history) || !history.length) return [];
   const out: SqlHistoryEntry[] = [];
   for (const item of history.slice(0, MAX_SQL_HISTORY_ENTRIES)) {
-    if (!item || typeof item !== 'object') continue;
-    const rawSql = String(item.sql || '').trim();
-    if (!rawSql) continue;
-    out.push({
-      id: String(item.id || `sqlh_${out.length}`),
-      sql:
-        rawSql.length > MAX_PERSISTED_SQL_LENGTH
-          ? rawSql.slice(0, MAX_PERSISTED_SQL_LENGTH)
-          : rawSql,
-      dialect: item.dialect === 'sqlite' ? 'sqlite' : 'postgres',
-      mode: item.mode === 'explain' || item.mode === 'verify' ? item.mode : 'run',
-      timestamp:
-        typeof item.timestamp === 'number' && Number.isFinite(item.timestamp)
-          ? item.timestamp
-          : Date.now(),
-      durationMs:
-        typeof item.durationMs === 'number' && Number.isFinite(item.durationMs)
-          ? Math.max(0, item.durationMs)
-          : 0,
-      rowCount:
-        typeof item.rowCount === 'number' && Number.isFinite(item.rowCount)
-          ? Math.max(0, Math.floor(item.rowCount))
-          : 0,
-      error: item.error ? String(item.error).slice(0, MAX_PERSISTED_ERROR_LENGTH) : null
-    });
+    if (!item || typeof item !== 'object' || !String(item.sql || '').trim()) continue;
+    out.push(normalizeHistoryEntry(item, `sqlh_${out.length}`, true));
   }
   return out;
 }
@@ -632,320 +614,6 @@ export function serializeSqlHistoryForStorage(
 export function hydrateSqlHistoryFromStorage(raw: unknown): SqlHistoryEntry[] {
   if (!Array.isArray(raw)) return [];
   return serializeSqlHistoryForStorage(raw as SqlHistoryEntry[]);
-}
-
-function formatHistoryTimestamp(ts: number): string {
-  try {
-    const d = new Date(ts);
-    if (Number.isNaN(d.getTime())) return '';
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  } catch (_err) {
-    return '';
-  }
-}
-
-function renderSqlResultBodyHtml(
-  res: SqlResultSnapshot | null,
-  opts: {
-    instanceId: string;
-    dialect: SqlDialect;
-    runQueryShortcut?: string;
-    inspectedEntry?: SqlHistoryEntry | null;
-  }
-): string {
-  if (!res) {
-    const shortcut = opts.runQueryShortcut
-      ? ` (<strong>${escapeHtml(opts.runQueryShortcut)}</strong>)`
-      : '';
-    return `
-      <div style="color:var(--cl-fg-muted);padding:16px;">
-        Run Query${shortcut} to preview results, or click <strong>Explain Plan</strong> to inspect index usage (${opts.dialect === 'sqlite' ? 'SQLite 3' : 'PostgreSQL 18'}).
-      </div>
-    `;
-  }
-
-  const inspectedBanner = opts.inspectedEntry
-    ? `<div class="cl-sql-history-banner" role="status">
-         <span>Viewing snapshot from <strong>${escapeHtml(formatHistoryTimestamp(opts.inspectedEntry.timestamp))}</strong> (${escapeHtml(opts.inspectedEntry.mode.toUpperCase())})</span>
-         <button type="button" class="codelab-btn codelab-btn--subtle" data-cl-action="sql-history-view-latest">Back to Latest</button>
-       </div>`
-    : '';
-
-  const duration =
-    typeof res.durationMs === 'number'
-      ? res.durationMs
-      : typeof res.execMs === 'number'
-        ? res.execMs
-        : undefined;
-
-  const verificationHtml = res.verification
-    ? `<div class="codelab-test-summary ${res.verification.passed ? 'all-pass' : 'has-fail'}" style="margin-bottom:10px;">
-         <div>
-           <strong>${res.verification.passed ? '✓ Step Verification Passed' : '✖ Step Verification Failed'}</strong>
-           ${res.verification.message ? `<span class="cl-ui-meta-inline">${escapeHtml(res.verification.message)}</span>` : ''}
-         </div>
-         <span class="cl-ui-metric">${typeof duration === 'number' ? `${duration.toFixed(1)} ms` : ''}</span>
-       </div>`
-    : '';
-
-  const errHtml = res.error
-    ? `<div role="alert" class="cl-ui-alert-error">${escapeHtml(res.error)}</div>`
-    : '';
-
-  const cols = Array.isArray(res.columns) ? res.columns : [];
-  const rows = Array.isArray(res.rows) ? res.rows : [];
-  const captionId = `cl-sql-cap-${escapeHtml(opts.instanceId)}`;
-  const rowSummary = `${rows.length} row${rows.length === 1 ? '' : 's'}${typeof duration === 'number' ? ` · ${duration.toFixed(1)} ms` : ''}`;
-
-  const tableHtml =
-    cols.length > 0
-      ? `<div tabindex="0" role="region" aria-labelledby="${captionId}" class="cl-sql-results-wrapper">
-           <table class="cl-sql-results-table">
-             <caption id="${captionId}" class="cl-sql-results-caption">Query Result (${escapeHtml(rowSummary)})</caption>
-             <thead>
-               <tr>
-                 ${cols.map((c) => `<th scope="col">${escapeHtml(String(c))}</th>`).join('')}
-               </tr>
-             </thead>
-             <tbody>
-               ${
-                 rows.length === 0
-                   ? `<tr><td colspan="${cols.length}" style="color:var(--cl-fg-muted);font-style:italic;">0 rows returned</td></tr>`
-                   : rows
-                       .map((row) => {
-                         const cells = Array.isArray(row)
-                           ? cols.map((_, idx) => row[idx])
-                           : cols.map((c) =>
-                               row && typeof row === 'object'
-                                 ? (row as Record<string, unknown>)[c]
-                                 : undefined
-                             );
-                         return `<tr>${cells
-                           .map((val, idx) => {
-                             const colLabel = String(cols[idx] ?? '').replace(
-                               /[\r\n\f\u0000-\u001f]+/g,
-                               ' '
-                             );
-                             const display =
-                               val === null || val === undefined
-                                 ? '<span style="opacity:0.5;font-style:italic;">NULL</span>'
-                                 : escapeHtml(
-                                     typeof val === 'object' ? JSON.stringify(val) : String(val)
-                                   );
-                             return `<td data-col-label="${escapeHtml(colLabel)}">${display}</td>`;
-                           })
-                           .join('')}</tr>`;
-                       })
-                       .join('')
-               }
-             </tbody>
-           </table>
-         </div>`
-      : !res.error
-        ? `<div class="cl-ui-muted-note" style="padding:8px 2px;">Statement executed (${escapeHtml(rowSummary)}).</div>`
-        : '';
-
-  const planHtml = res.plan
-    ? `<div style="margin-top:10px;">
-         <div class="cl-ui-section-label">Query Execution Plan</div>
-         <pre class="cl-ui-code-box">${escapeHtml(res.plan)}</pre>
-       </div>`
-    : '';
-
-  return `<div style="padding:10px;">${inspectedBanner}${verificationHtml}${errHtml}${tableHtml}${planHtml}</div>`;
-}
-
-function renderSqlHistorySubViewHtml(opts: SqlDrawerRenderOptions): string {
-  const filterQuery = String(opts.historyFilter || '')
-    .trim()
-    .toLowerCase();
-  const statusFilter = opts.historyStatusFilter || 'all';
-  const filtered = opts.history.filter((entry) => {
-    if (statusFilter === 'error' && !entry.error) return false;
-    if (statusFilter === 'success' && entry.error) return false;
-    if (!filterQuery) return true;
-    return (
-      entry.sql.toLowerCase().includes(filterQuery) ||
-      entry.dialect.toLowerCase().includes(filterQuery) ||
-      entry.mode.toLowerCase().includes(filterQuery) ||
-      (entry.error ? entry.error.toLowerCase().includes(filterQuery) : false)
-    );
-  });
-
-  const selectedEntry =
-    filtered.find((e) => e.id === opts.selectedHistoryId) || filtered[0] || null;
-
-  const toolbarHtml = `
-    <div class="cl-sql-history-toolbar">
-      <input
-        type="search"
-        id="cl-sql-history-filter"
-        class="codelab-sidebar-input cl-sql-history-filter-input"
-        placeholder="Filter query history..."
-        value="${escapeHtml(opts.historyFilter || '')}"
-        aria-label="Filter query history"
-        autocomplete="off"
-        spellcheck="false"
-      />
-      <div class="cl-sql-history-status-filters" role="group" aria-label="Filter by status">
-        <button type="button" class="cl-sql-subtab-chip ${statusFilter === 'all' ? 'active' : ''}" data-cl-sql-history-status="all" aria-pressed="${statusFilter === 'all'}">All</button>
-        <button type="button" class="cl-sql-subtab-chip ${statusFilter === 'success' ? 'active' : ''}" data-cl-sql-history-status="success" aria-pressed="${statusFilter === 'success'}">OK</button>
-        <button type="button" class="cl-sql-subtab-chip ${statusFilter === 'error' ? 'active' : ''}" data-cl-sql-history-status="error" aria-pressed="${statusFilter === 'error'}">Errors</button>
-      </div>
-      ${
-        opts.history.length > 0
-          ? `<button type="button" class="codelab-btn codelab-btn--subtle cl-sql-history-clear-btn" data-cl-action="sql-history-clear" title="Clear query history" aria-label="Clear query history">Clear</button>`
-          : ''
-      }
-    </div>
-  `;
-
-  if (opts.history.length === 0) {
-    return `
-      <div class="cl-sql-history-panel">
-        ${toolbarHtml}
-        <div class="codelab-sidebar-empty" role="status">
-          No SQL queries executed yet. Run a query to record execution timing, row counts, and errors here.
-        </div>
-      </div>
-    `;
-  }
-
-  if (filtered.length === 0) {
-    return `
-      <div class="cl-sql-history-panel">
-        ${toolbarHtml}
-        <div class="codelab-sidebar-empty" role="status">
-          No history entries match the current filter.
-        </div>
-      </div>
-    `;
-  }
-
-  const listHtml = filtered
-    .map((entry) => {
-      const isSelected = Boolean(selectedEntry && selectedEntry.id === entry.id);
-      const snippet = entry.sql.replace(/\s+/g, ' ').slice(0, 120);
-      const statusBadge = entry.error
-        ? '<span class="cl-sql-history-status cl-sql-history-status--error">Error</span>'
-        : `<span class="cl-sql-history-status cl-sql-history-status--ok">${entry.rowCount} row${entry.rowCount === 1 ? '' : 's'}</span>`;
-      const modeBadge =
-        entry.mode !== 'run'
-          ? `<span class="cl-sql-badge cl-sql-badge--mode">${escapeHtml(entry.mode.toUpperCase())}</span>`
-          : '';
-      return `
-        <button
-          type="button"
-          class="cl-sql-history-item ${isSelected ? 'active' : ''} ${entry.error ? 'has-error' : ''}"
-          role="option"
-          aria-selected="${isSelected ? 'true' : 'false'}"
-          data-cl-sql-history-select="${escapeHtml(entry.id)}"
-        >
-          <span class="cl-sql-history-item__sql">${escapeHtml(snippet)}</span>
-          <span class="cl-sql-history-item__meta">
-            ${modeBadge}
-            ${statusBadge}
-            <span class="cl-sql-history-metric">${entry.durationMs.toFixed(1)} ms</span>
-            <span class="cl-sql-history-time">${escapeHtml(formatHistoryTimestamp(entry.timestamp))}</span>
-          </span>
-        </button>
-      `;
-    })
-    .join('');
-
-  const hasSnapshot = Boolean(selectedEntry && opts.snapshots.has(selectedEntry.id));
-  const detailHtml = selectedEntry
-    ? `
-      <div class="cl-sql-history-detail" aria-label="Selected query details">
-        <div class="cl-sql-history-detail__header">
-          <div class="cl-sql-history-detail__meta">
-            <span class="cl-sql-badge cl-sql-badge--mode">${escapeHtml(selectedEntry.dialect.toUpperCase())}</span>
-            <span class="cl-sql-badge cl-sql-badge--mode">${escapeHtml(selectedEntry.mode.toUpperCase())}</span>
-            <span>${selectedEntry.durationMs.toFixed(1)} ms</span>
-            <span>${selectedEntry.error ? 'Failed' : `${selectedEntry.rowCount} row${selectedEntry.rowCount === 1 ? '' : 's'}`}</span>
-            <span>${escapeHtml(formatHistoryTimestamp(selectedEntry.timestamp))}</span>
-          </div>
-          <div class="cl-sql-history-detail__actions">
-            <button type="button" class="codelab-btn codelab-btn--subtle" data-cl-action="sql-history-restore" data-cl-sql-history-id="${escapeHtml(selectedEntry.id)}" title="Load this SQL into the active editor">Restore to Editor</button>
-            <button type="button" class="codelab-btn codelab-btn--primary" data-cl-action="sql-history-rerun" data-cl-sql-history-id="${escapeHtml(selectedEntry.id)}" title="Re-run this query immediately">Re-run</button>
-            ${
-              hasSnapshot
-                ? `<button type="button" class="codelab-btn codelab-btn--subtle" data-cl-action="sql-history-inspect" data-cl-sql-history-id="${escapeHtml(selectedEntry.id)}" title="View cached result snapshot from this session">View Result</button>`
-                : ''
-            }
-          </div>
-        </div>
-        ${
-          selectedEntry.error
-            ? `<div role="alert" class="cl-ui-alert-error cl-sql-history-detail__error">${escapeHtml(selectedEntry.error)}</div>`
-            : ''
-        }
-        <pre class="cl-ui-code-box cl-sql-history-detail__sql">${escapeHtml(selectedEntry.sql)}</pre>
-      </div>
-    `
-    : '';
-
-  return `
-    <div class="cl-sql-history-panel">
-      ${toolbarHtml}
-      <div class="cl-sql-history-split">
-        <div class="cl-sql-history-list" role="listbox" aria-label="Executed SQL queries">
-          ${listHtml}
-        </div>
-        ${detailHtml}
-      </div>
-    </div>
-  `;
-}
-
-export function renderSqlResultsDrawerHtml(opts: SqlDrawerRenderOptions): string {
-  const subView = opts.subView === 'history' ? 'history' : 'results';
-  const count = opts.history.length;
-  const inspectedEntry = opts.inspectedHistoryId
-    ? opts.history.find((e) => e.id === opts.inspectedHistoryId) || null
-    : null;
-  const activeResult =
-    inspectedEntry && opts.snapshots.has(inspectedEntry.id)
-      ? opts.snapshots.get(inspectedEntry.id) || opts.lastResult
-      : opts.lastResult;
-
-  const headerHtml = `
-    <div class="cl-sql-drawer-subbar" role="tablist" aria-label="SQL Results View">
-      <button
-        type="button"
-        role="tab"
-        id="cl-sql-subtab-results-${escapeHtml(opts.instanceId)}"
-        class="cl-sql-drawer-subtab ${subView === 'results' ? 'active' : ''}"
-        aria-selected="${subView === 'results' ? 'true' : 'false'}"
-        data-cl-sql-subview="results"
-      >
-        Results
-      </button>
-      <button
-        type="button"
-        role="tab"
-        id="cl-sql-subtab-history-${escapeHtml(opts.instanceId)}"
-        class="cl-sql-drawer-subtab ${subView === 'history' ? 'active' : ''}"
-        aria-selected="${subView === 'history' ? 'true' : 'false'}"
-        data-cl-sql-subview="history"
-      >
-        History <span class="cl-sql-drawer-subtab__count" id="cl-sql-history-count">${count}</span>
-      </button>
-    </div>
-  `;
-
-  const bodyHtml =
-    subView === 'history'
-      ? renderSqlHistorySubViewHtml(opts)
-      : renderSqlResultBodyHtml(activeResult, {
-          instanceId: opts.instanceId,
-          dialect: opts.dialect,
-          runQueryShortcut: opts.runQueryShortcut,
-          inspectedEntry:
-            inspectedEntry && opts.snapshots.has(inspectedEntry.id) ? inspectedEntry : null
-        });
-
-  return `<div class="cl-sql-drawer-root">${headerHtml}<div class="cl-sql-drawer-content" role="tabpanel">${bodyHtml}</div></div>`;
 }
 
 export function handleSqlSchemaTreeKeydown(opts: {
@@ -996,6 +664,20 @@ export function handleSqlSchemaTreeKeydown(opts: {
   return false;
 }
 
+export interface SqlDrawerRenderOptions {
+  readonly instanceId: string;
+  readonly dialect: SqlDialect;
+  readonly subView: 'results' | 'history';
+  readonly lastResult: SqlResultSnapshot | null;
+  readonly history: readonly SqlHistoryEntry[];
+  readonly snapshots: ReadonlyMap<string, SqlResultSnapshot>;
+  readonly selectedHistoryId: string | null;
+  readonly inspectedHistoryId: string | null;
+  readonly historyFilter: string;
+  readonly historyStatusFilter: 'all' | 'success' | 'error';
+  readonly runQueryShortcut?: string;
+}
+
 export interface SqlStudioHost {
   sqlDialect: SqlDialect;
   sqlHistory: SqlHistoryEntry[];
@@ -1020,6 +702,121 @@ export interface SqlStudioHost {
     mode: string,
     payload: { sql: string; selectedSql: string; effectiveSql: string }
   ) => Promise<unknown>;
+  openSqlTableEditor?: (tableName: string) => Promise<unknown> | void;
+  openSqlImportWizard?: (tableName: string | null) => Promise<unknown> | void;
+}
+
+function formatHistoryTimestamp(ts: number): string {
+  try {
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  } catch (_err) {
+    return '';
+  }
+}
+
+function renderSqlResultBodyHtml(
+  res: SqlResultSnapshot | null,
+  opts: {
+    instanceId: string;
+    dialect: SqlDialect;
+    runQueryShortcut?: string;
+    inspectedEntry?: SqlHistoryEntry | null;
+  }
+): string {
+  if (!res) {
+    const shortcut = opts.runQueryShortcut
+      ? ` (<strong>${escapeHtml(opts.runQueryShortcut)}</strong>)`
+      : '';
+    return `<div style="color:var(--cl-fg-muted);padding:16px;">Run Query${shortcut} to preview results, or click <strong>Explain Plan</strong> to inspect index usage (${opts.dialect === 'sqlite' ? 'SQLite 3' : 'PostgreSQL 18'}).</div>`;
+  }
+  const inspectedBanner = opts.inspectedEntry
+    ? `<div class="cl-sql-history-banner" role="status"><span>Viewing snapshot from <strong>${escapeHtml(formatHistoryTimestamp(opts.inspectedEntry.timestamp))}</strong> (${escapeHtml(opts.inspectedEntry.mode.toUpperCase())})</span><button type="button" class="codelab-btn codelab-btn--subtle" data-cl-action="sql-history-view-latest">Back to Latest</button></div>`
+    : '';
+  return `<div style="padding:10px;">${inspectedBanner}</div>`;
+}
+
+function renderSqlHistoryToolbarHtml(opts: SqlDrawerRenderOptions): string {
+  const statusFilter = opts.historyStatusFilter || 'all';
+  return `<div class="cl-sql-history-toolbar"><input type="search" id="cl-sql-history-filter" class="codelab-sidebar-input cl-sql-history-filter-input" placeholder="Filter query history..." value="${escapeHtml(opts.historyFilter || '')}" aria-label="Filter query history" autocomplete="off" spellcheck="false" /><div class="cl-sql-history-status-filters" role="group" aria-label="Filter by status"><button type="button" class="cl-sql-subtab-chip ${statusFilter === 'all' ? 'active' : ''}" data-cl-sql-history-status="all" aria-pressed="${statusFilter === 'all'}">All</button><button type="button" class="cl-sql-subtab-chip ${statusFilter === 'success' ? 'active' : ''}" data-cl-sql-history-status="success" aria-pressed="${statusFilter === 'success'}">OK</button><button type="button" class="cl-sql-subtab-chip ${statusFilter === 'error' ? 'active' : ''}" data-cl-sql-history-status="error" aria-pressed="${statusFilter === 'error'}">Errors</button></div>${opts.history.length > 0 ? `<button type="button" class="codelab-btn codelab-btn--subtle cl-sql-history-clear-btn" data-cl-action="sql-history-clear" title="Clear query history" aria-label="Clear query history">Clear</button>` : ''}</div>`;
+}
+
+function renderSqlHistorySubViewHtml(opts: SqlDrawerRenderOptions): string {
+  const filterQuery = String(opts.historyFilter || '')
+    .trim()
+    .toLowerCase();
+  const statusFilter = opts.historyStatusFilter || 'all';
+  const filtered = opts.history.filter((entry) => {
+    if (statusFilter === 'error' && !entry.error) return false;
+    if (statusFilter === 'success' && entry.error) return false;
+    if (!filterQuery) return true;
+    return (
+      entry.sql.toLowerCase().includes(filterQuery) ||
+      entry.dialect.toLowerCase().includes(filterQuery) ||
+      entry.mode.toLowerCase().includes(filterQuery) ||
+      (entry.error ? entry.error.toLowerCase().includes(filterQuery) : false)
+    );
+  });
+
+  const selectedEntry =
+    filtered.find((e) => e.id === opts.selectedHistoryId) || filtered[0] || null;
+
+  if (opts.history.length === 0) {
+    return `<div class="cl-sql-history-panel"><div class="codelab-sidebar-empty" role="status">No SQL queries executed yet. Run a query to record execution timing, row counts, and errors here.</div></div>`;
+  }
+  if (filtered.length === 0) {
+    return `<div class="cl-sql-history-panel"><div class="codelab-sidebar-empty" role="status">No history entries match the current filter.</div></div>`;
+  }
+
+  const listHtml = filtered
+    .map((entry) => {
+      const isSelected = Boolean(selectedEntry && selectedEntry.id === entry.id);
+      const snippet = entry.sql.replace(/\s+/g, ' ').slice(0, 120);
+      const statusBadge = entry.error
+        ? '<span class="cl-sql-history-status cl-sql-history-status--error">Error</span>'
+        : `<span class="cl-sql-history-status cl-sql-history-status--ok">${entry.rowCount} row${entry.rowCount === 1 ? '' : 's'}</span>`;
+      const modeBadge =
+        entry.mode !== 'run'
+          ? `<span class="cl-sql-badge cl-sql-badge--mode">${escapeHtml(entry.mode.toUpperCase())}</span>`
+          : '';
+      return `<button type="button" class="cl-sql-history-item ${isSelected ? 'active' : ''} ${entry.error ? 'has-error' : ''}" role="option" aria-selected="${isSelected ? 'true' : 'false'}" data-cl-sql-history-select="${escapeHtml(entry.id)}"><span class="cl-sql-history-item__sql">${escapeHtml(snippet)}</span><span class="cl-sql-history-item__meta">${modeBadge}${statusBadge}<span class="cl-sql-history-metric">${entry.durationMs.toFixed(1)} ms</span><span class="cl-sql-history-time">${escapeHtml(formatHistoryTimestamp(entry.timestamp))}</span></span></button>`;
+    })
+    .join('');
+
+  const hasSnapshot = Boolean(selectedEntry && opts.snapshots.has(selectedEntry.id));
+  const detailHtml = selectedEntry
+    ? `<div class="cl-sql-history-detail" aria-label="Selected query details"><div class="cl-sql-history-detail__header"><div class="cl-sql-history-detail__meta"><span class="cl-sql-badge cl-sql-badge--mode">${escapeHtml(selectedEntry.dialect.toUpperCase())}</span><span class="cl-sql-badge cl-sql-badge--mode">${escapeHtml(selectedEntry.mode.toUpperCase())}</span><span>${selectedEntry.durationMs.toFixed(1)} ms</span><span>${selectedEntry.error ? 'Failed' : `${selectedEntry.rowCount} row${selectedEntry.rowCount === 1 ? '' : 's'}`}</span><span>${escapeHtml(formatHistoryTimestamp(selectedEntry.timestamp))}</span></div><div class="cl-sql-history-detail__actions"><button type="button" class="codelab-btn codelab-btn--subtle" data-cl-action="sql-history-restore" data-cl-sql-history-id="${escapeHtml(selectedEntry.id)}" title="Load this SQL into the active editor">Restore to Editor</button><button type="button" class="codelab-btn codelab-btn--primary" data-cl-action="sql-history-rerun" data-cl-sql-history-id="${escapeHtml(selectedEntry.id)}" title="Re-run this query immediately">Re-run</button>${hasSnapshot ? `<button type="button" class="codelab-btn codelab-btn--subtle" data-cl-action="sql-history-inspect" data-cl-sql-history-id="${escapeHtml(selectedEntry.id)}" title="View cached result snapshot from this session">View Result</button>` : ''}</div></div>${selectedEntry.error ? `<div role="alert" class="cl-ui-alert-error cl-sql-history-detail__error">${escapeHtml(selectedEntry.error)}</div>` : ''}<pre class="cl-ui-code-box cl-sql-history-detail__sql">${escapeHtml(selectedEntry.sql)}</pre></div>`
+    : '';
+
+  return `<div class="cl-sql-history-panel"><div class="cl-sql-history-split"><div class="cl-sql-history-list" role="listbox" aria-label="Executed SQL queries">${listHtml}</div>${detailHtml}</div></div>`;
+}
+
+export function renderSqlResultsDrawerHtml(opts: SqlDrawerRenderOptions): string {
+  const subView = opts.subView === 'history' ? 'history' : 'results';
+  const count = opts.history.length;
+  const inspectedEntry = opts.inspectedHistoryId
+    ? opts.history.find((e) => e.id === opts.inspectedHistoryId) || null
+    : null;
+  const activeResult =
+    inspectedEntry && opts.snapshots.has(inspectedEntry.id)
+      ? opts.snapshots.get(inspectedEntry.id) || opts.lastResult
+      : opts.lastResult;
+
+  const headerHtml = `<div class="cl-sql-drawer-subbar"><div class="cl-sql-drawer-subtabs" role="tablist" aria-label="SQL Results View"><button type="button" role="tab" id="cl-sql-subtab-results-${escapeHtml(opts.instanceId)}" class="cl-sql-drawer-subtab ${subView === 'results' ? 'active' : ''}" aria-selected="${subView === 'results' ? 'true' : 'false'}" data-cl-sql-subview="results">Results</button><button type="button" role="tab" id="cl-sql-subtab-history-${escapeHtml(opts.instanceId)}" class="cl-sql-drawer-subtab ${subView === 'history' ? 'active' : ''}" aria-selected="${subView === 'history' ? 'true' : 'false'}" data-cl-sql-subview="history">History <span class="cl-sql-drawer-subtab__count" id="cl-sql-history-count">${count}</span></button></div>${subView === 'history' ? renderSqlHistoryToolbarHtml(opts) : ''}</div>`;
+
+  const bodyHtml =
+    subView === 'history'
+      ? renderSqlHistorySubViewHtml(opts)
+      : renderSqlResultBodyHtml(activeResult, {
+          instanceId: opts.instanceId,
+          dialect: opts.dialect,
+          runQueryShortcut: opts.runQueryShortcut,
+          inspectedEntry:
+            inspectedEntry && opts.snapshots.has(inspectedEntry.id) ? inspectedEntry : null
+        });
+
+  return `<div class="cl-sql-drawer-root">${headerHtml}<div class="cl-sql-drawer-content" role="tabpanel">${bodyHtml}</div></div>`;
 }
 
 export function dispatchSqlStudioClick(
@@ -1042,6 +839,18 @@ export function dispatchSqlStudioClick(
   if (d.clSqlHistorySelect) {
     host._selectedSqlHistoryId = d.clSqlHistorySelect || null;
     host._renderDrawerBody();
+    return true;
+  }
+  if (d.clSqlEditTable) {
+    stopProp();
+    void host.openSqlTableEditor?.(d.clSqlEditTable);
+    if (host._isNarrowLayout) host._closeMobileDrawers();
+    return true;
+  }
+  if (d.clSqlImportTable) {
+    stopProp();
+    void host.openSqlImportWizard?.(d.clSqlImportTable);
+    if (host._isNarrowLayout) host._closeMobileDrawers();
     return true;
   }
   if (d.clSqlPreviewTable) {
@@ -1072,6 +881,10 @@ export function dispatchSqlStudioAction(
   action: string,
   histId: string | null
 ): boolean {
+  if (action === 'sql-import-data') {
+    void host.openSqlImportWizard?.(null);
+    return true;
+  }
   if (action === 'sql-schema-refresh') {
     host._refreshIntrospectedSqlSchema({ forceOverride: !host._sqlSchemaExplicit });
     return true;

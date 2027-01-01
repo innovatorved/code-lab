@@ -19,6 +19,7 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const esbuild = require('esbuild');
+const { createUmbrellaExternalsPlugin, assertNoUmbrellaDuplication } = require('./chunk-externals');
 
 const PKG_DIR = path.resolve(__dirname, '..');
 const SRC_DIR = path.join(PKG_DIR, 'src');
@@ -56,8 +57,16 @@ const INLINE_CSS_TARGETS = [
     constName: 'SQL_EDITOR_CSS'
   },
   {
+    relPath: path.join('packages', 'sql', 'src', 'styles.ts'),
+    constName: 'SQL_STUDIO_CSS'
+  },
+  {
     relPath: path.join('packages', 'ui', 'src', 'settings-dialog.ts'),
     constName: 'SETTINGS_COMPONENT_CSS'
+  },
+  {
+    relPath: path.join('packages', 'ui', 'src', 'keybindings-editor.ts'),
+    constName: 'KEYBINDINGS_COMPONENT_CSS'
   }
 ];
 
@@ -104,6 +113,24 @@ function replaceInlineCssInBundle(bundleCode, targetNames) {
   return out;
 }
 
+function stripInlineCssInBundle(bundleCode, targetNames) {
+  let out = bundleCode;
+  for (const name of targetNames) {
+    const entry = MINIFIED_INLINE_CSS_MAP.find((item) => item.constName === name);
+    if (!entry) {
+      throw new Error(`Unknown inline CSS target: ${name}`);
+    }
+    if (out.includes(entry.emittedLiteral)) {
+      out = out.split(entry.emittedLiteral).join('""');
+    } else if (out.includes('`' + entry.raw + '`')) {
+      out = out.split('`' + entry.raw + '`').join('""');
+    } else {
+      throw new Error(`Expected built bundle to contain inline CSS literal for ${name}`);
+    }
+  }
+  return out;
+}
+
 function bundleIifeWithMinifiedCss(entry, globalName, cssTargetNames, extraOpts = {}) {
   const result = esbuild.buildSync({
     entryPoints: [path.join(PKG_DIR, entry)],
@@ -116,6 +143,20 @@ function bundleIifeWithMinifiedCss(entry, globalName, cssTargetNames, extraOpts 
     ...extraOpts
   });
   return replaceInlineCssInBundle(result.outputFiles[0].text, cssTargetNames);
+}
+
+function bundleIifeWithStrippedCss(entry, globalName, cssTargetNames, extraOpts = {}) {
+  const result = esbuild.buildSync({
+    entryPoints: [path.join(PKG_DIR, entry)],
+    bundle: true,
+    minify: true,
+    format: 'iife',
+    globalName,
+    write: false,
+    absWorkingDir: PKG_DIR,
+    ...extraOpts
+  });
+  return stripInlineCssInBundle(result.outputFiles[0].text, cssTargetNames);
 }
 
 function bundleIife(entry, globalName, extraArgs = []) {
@@ -171,17 +212,35 @@ const scmCode = bundleIife('src/scm.ts', 'CodeLabScm');
 const workbenchComponentsCode = bundleIife('src/workbench/index.ts', 'CodeLabWorkbenchComponents');
 const umbrellaExtCode = bundleIife('src/extensions/umbrella.ts', 'CodeLabUmbrellaExt');
 const modularKernelCode = bundleIife('src/modular-kernel.ts', 'CodeLabModular');
-const sqlIifeMinCode = bundleIifeWithMinifiedCss('packages/sql/src/index.ts', 'CodeLabSqlCore', [
+const sqlIifeMinCode = bundleIifeWithStrippedCss('packages/sql/src/index.ts', 'CodeLabSqlCore', [
   'SQL_EDITOR_CSS'
 ]);
 
 const LAZY_BRIDGES_SNIPPET = esbuild
   .transformSync(
     `
-  const _UI_DIALOG_EXPORTS = [
+  const _SETTINGS_DIALOG_EXPORTS = [
     'SettingsDialogController',
-    'KeybindingsEditorController',
     'SETTINGS_COMPONENT_CSS',
+    'ensureSettingsStylesInjected'
+  ];
+  for (let _i = 0; _i < _SETTINGS_DIALOG_EXPORTS.length; _i++) {
+    const _key = _SETTINGS_DIALOG_EXPORTS[_i];
+    if (!Object.hasOwn(CodeLabModular, _key)) {
+      Object.defineProperty(CodeLabModular, _key, {
+        enumerable: true,
+        configurable: true,
+        get: function () {
+          const _settings = CodeLabModular.getSettingsDialogSync();
+          return _settings ? _settings[_key] : undefined;
+        }
+      });
+    }
+  }
+  const _KEYBINDINGS_EDITOR_EXPORTS = [
+    'KeybindingsEditorController',
+    'KEYBINDINGS_COMPONENT_CSS',
+    'ensureKeybindingsStylesInjected',
     'isLoneModifierKey',
     'formatPortableChord',
     'parseKeybindingsJsonc',
@@ -192,17 +251,27 @@ const LAZY_BRIDGES_SNIPPET = esbuild
     'filterKeybindingRows',
     'applyKeybindingRebind',
     'applyKeybindingUnbind',
-    'applyKeybindingReset'
+    'applyKeybindingReset',
+    'MAX_SQL_IMPORT_BYTES',
+    'DEFAULT_SQL_IMPORT_BATCH_SIZE',
+    'detectCsvDelimiter',
+    'parseCsvData',
+    'parseJsonData',
+    'inferSqlColumnTypes',
+    'buildCreateTableSql',
+    'coerceImportValue',
+    'buildImportInsertBatches',
+    'SqlImportWizardController'
   ];
-  for (let _i = 0; _i < _UI_DIALOG_EXPORTS.length; _i++) {
-    const _key = _UI_DIALOG_EXPORTS[_i];
+  for (let _i = 0; _i < _KEYBINDINGS_EDITOR_EXPORTS.length; _i++) {
+    const _key = _KEYBINDINGS_EDITOR_EXPORTS[_i];
     if (!Object.hasOwn(CodeLabModular, _key)) {
       Object.defineProperty(CodeLabModular, _key, {
         enumerable: true,
         configurable: true,
         get: function () {
-          const _dialogs = CodeLabModular.getUiDialogsSync();
-          return _dialogs ? _dialogs[_key] : undefined;
+          const _kb = CodeLabModular.getKeybindingsEditorSync();
+          return _kb ? _kb[_key] : undefined;
         }
       });
     }
@@ -306,7 +375,6 @@ const LAZY_BRIDGES_SNIPPET = esbuild
   );
   _defineLazyWorkbenchExports(
     [
-      'registerCodeLabMonacoThemes',
       'fromWorkspaceModelUri',
       'parseJsoncSafe',
       'syncTsConfigToMonaco',
@@ -324,7 +392,112 @@ const LAZY_BRIDGES_SNIPPET = esbuild
         ? CodeLabWorkbenchComponents.getIntellisenseChunkSync()
         : null;
     }
-  );`,
+  );
+  const _CL_UNSET = {};
+  let _clCspOverride = _CL_UNSET;
+  let _clScmOverride = _CL_UNSET;
+  const _getLazyCspMod = function () {
+    if (_clCspOverride !== _CL_UNSET) return _clCspOverride;
+    const _chunk =
+      CodeLabWorkbenchComponents &&
+      typeof CodeLabWorkbenchComponents.getWebPreviewChunkSync === 'function'
+        ? CodeLabWorkbenchComponents.getWebPreviewChunkSync()
+        : null;
+    return _chunk && _chunk.CodeLabCsp ? _chunk.CodeLabCsp : null;
+  };
+  const _scmIsoGitFallback = {
+    registerIsoGitRuntime: function (rt) {
+      if (
+        CodeLabWorkbenchComponents &&
+        typeof CodeLabWorkbenchComponents.registerIsoGitRuntimeFacade === 'function'
+      ) {
+        CodeLabWorkbenchComponents.registerIsoGitRuntimeFacade(rt);
+      }
+    },
+    configureIsoGitRuntimeUrl: function (url) {
+      if (
+        CodeLabWorkbenchComponents &&
+        typeof CodeLabWorkbenchComponents.configureIsoGitRuntimeUrlFacade === 'function'
+      ) {
+        CodeLabWorkbenchComponents.configureIsoGitRuntimeUrlFacade(url);
+      }
+    },
+    loadIsoGitRuntime: function (explicitUrl) {
+      if (
+        CodeLabWorkbenchComponents &&
+        typeof CodeLabWorkbenchComponents.loadIsoGitRuntimeFacade === 'function'
+      ) {
+        return CodeLabWorkbenchComponents.loadIsoGitRuntimeFacade(explicitUrl);
+      }
+      return Promise.resolve(null);
+    }
+  };
+  const _getLazyScmMod = function () {
+    if (_clScmOverride !== _CL_UNSET) return _clScmOverride;
+    const _chunk =
+      CodeLabWorkbenchComponents &&
+      typeof CodeLabWorkbenchComponents.getScmPanelChunkSync === 'function'
+        ? CodeLabWorkbenchComponents.getScmPanelChunkSync()
+        : null;
+    return _chunk && _chunk.CodeLabScm ? _chunk.CodeLabScm : _scmIsoGitFallback;
+  };
+  const _makeLazyModuleProxy = function (_getter) {
+    return new Proxy(
+      {},
+      {
+        get: function (_t, _prop) {
+          const _m = _getter();
+          return _m ? _m[_prop] : undefined;
+        },
+        has: function (_t, _prop) {
+          const _m = _getter();
+          return _m ? _prop in _m : false;
+        },
+        ownKeys: function () {
+          const _m = _getter();
+          return _m ? Reflect.ownKeys(_m) : [];
+        },
+        getOwnPropertyDescriptor: function (_t, _prop) {
+          const _m = _getter();
+          const _d = _m ? Object.getOwnPropertyDescriptor(_m, _prop) : undefined;
+          return _d ? Object.assign({}, _d, { configurable: true }) : undefined;
+        }
+      }
+    );
+  };
+  const CodeLabCsp = _makeLazyModuleProxy(_getLazyCspMod);
+  const CodeLabScm = _makeLazyModuleProxy(_getLazyScmMod);
+  const _makeLazyScmMethod = function (_method) {
+    return function () {
+      const _m = _getLazyScmMod();
+      if (_m && typeof _m[_method] === 'function') {
+        return _m[_method].apply(_m, arguments);
+      }
+      throw new Error(
+        '[CodeLab] ' +
+          _method +
+          '() is lazy-loaded in browsers. Call await CodeLabWorkbenchComponents.ensureScmPanelChunk() first.'
+      );
+    };
+  };
+  const _lazyCreateGitState = _makeLazyScmMethod('createGitState');
+  const _lazyComputeGitStatus = _makeLazyScmMethod('computeGitStatus');
+  const _lazyStageFile = _makeLazyScmMethod('stageFile');
+  const _lazyUnstageFile = _makeLazyScmMethod('unstageFile');
+  const _lazyCommitChanges = _makeLazyScmMethod('commitChanges');
+  const _lazyComputeShortCommitHash = _makeLazyScmMethod('computeShortCommitHash');
+  const _defineLazyGlobal = function (_host, _key, _getter, _setter) {
+    try {
+      Object.defineProperty(_host, _key, {
+        enumerable: true,
+        configurable: true,
+        get: _getter,
+        set: _setter
+      });
+    } catch (_err) {
+      void _err;
+    }
+  };`,
     { loader: 'js', minify: true }
   )
   .code.trim();
@@ -350,8 +523,7 @@ const BANNER = `/**
 const IIFE_BUNDLE = `${BANNER}(function (root) {
   'use strict';
 
-  // --- Module 0: Preview CSP, Structured Logger, Safe HTML & Leaf Engines ---
-${cspCode}
+  // --- Module 0: Structured Logger, Safe HTML & Leaf Engines ---
 ${loggerCode}
 ${pathCode}
 ${terminalLineControllerCode}
@@ -360,14 +532,12 @@ ${zipCode}
 ${storageCode}
 ${searchCode}
 ${diagnosticsCode}
-${scmCode}
 ${workbenchComponentsCode}
   root.CodeLabPath = CodeLabPath;
   root.CodeLabZip = CodeLabZip;
   root.CodeLabStorage = CodeLabStorage;
   root.CodeLabSearch = CodeLabSearch;
   root.CodeLabDiagnostics = CodeLabDiagnostics;
-  root.CodeLabScm = CodeLabScm;
   root.CodeLabWorkbenchComponents = CodeLabWorkbenchComponents;
 
   // --- Module 1: Runtime Engine ---
@@ -396,9 +566,11 @@ ${terminalCode}
   root.ansiToHtml = CodeLabTerminal.ansiToHtml;
   root.parseAnsiToHtml = CodeLabTerminal.parseAnsiToHtml;
 
-  // --- Module 3.5: Modular Packages (@code-lab/*) & Lazy SQL/UI Bridges ---
+  // --- Module 3.5: Modular Packages (@code-lab/*) & Lazy SQL/UI/Preview/SCM Bridges ---
 ${modularKernelCode}
 ${LAZY_BRIDGES_SNIPPET}
+  _defineLazyGlobal(root, 'CodeLabCsp', _getLazyCspMod, function (v) { _clCspOverride = v; });
+  _defineLazyGlobal(root, 'CodeLabScm', _getLazyScmMod, function (v) { _clScmOverride = v; });
   root.CodeLabModular = CodeLabModular;
   root.CodeLabNpmSpec = CodeLabModular;
   root.CodeLabSql = CodeLabSql;
@@ -428,6 +600,9 @@ ${umbrellaExtCode}
     CodeLab.sql = CodeLabSql;
     CodeLab.CodeLabSql = CodeLabSql;
     CodeLab.ensureSqlPack = CodeLabModular.ensureSqlPack;
+    CodeLab.ensureSqlStudioPack = CodeLabModular.ensureSqlStudioPack;
+    CodeLab.ensureSettingsDialog = CodeLabModular.ensureSettingsDialog;
+    CodeLab.ensureKeybindingsEditor = CodeLabModular.ensureKeybindingsEditor;
     CodeLab.ensureUiDialogs = CodeLabModular.ensureUiDialogs;
     CodeLab.createSqlEditor = CodeLabSql.createSqlEditor;
     CodeLab.formatSql = CodeLabSql.formatSql;
@@ -460,6 +635,9 @@ ${umbrellaExtCode}
       sql: CodeLabSql,
       modular: CodeLabModular,
       ensureSqlPack: CodeLabModular.ensureSqlPack,
+      ensureSqlStudioPack: CodeLabModular.ensureSqlStudioPack,
+      ensureSettingsDialog: CodeLabModular.ensureSettingsDialog,
+      ensureKeybindingsEditor: CodeLabModular.ensureKeybindingsEditor,
       ensureUiDialogs: CodeLabModular.ensureUiDialogs,
       createSqlEditor: CodeLabSql.createSqlEditor,
       formatSql: CodeLabSql.formatSql,
@@ -548,12 +726,12 @@ ${umbrellaExtCode}
       createDiagnosticsStore: CodeLabDiagnostics.createDiagnosticsStore,
       CodeLabScm: CodeLabScm,
       scm: CodeLabScm,
-      createGitState: CodeLabScm.createGitState,
-      computeGitStatus: CodeLabScm.computeGitStatus,
-      stageFile: CodeLabScm.stageFile,
-      unstageFile: CodeLabScm.unstageFile,
-      commitChanges: CodeLabScm.commitChanges,
-      computeShortCommitHash: CodeLabScm.computeShortCommitHash,
+      createGitState: _lazyCreateGitState,
+      computeGitStatus: _lazyComputeGitStatus,
+      stageFile: _lazyStageFile,
+      unstageFile: _lazyUnstageFile,
+      commitChanges: _lazyCommitChanges,
+      computeShortCommitHash: _lazyComputeShortCommitHash,
       CodeLabWorkbenchComponents: CodeLabWorkbenchComponents,
       default: CodeLab
     });
@@ -563,8 +741,7 @@ ${umbrellaExtCode}
 
 const ESM_BUNDLE = `${BANNER}const _root = typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : {};
 
-// --- Module 0: Preview CSP, Structured Logger, Safe HTML & Leaf Engines ---
-${cspCode}
+// --- Module 0: Structured Logger, Safe HTML & Leaf Engines ---
 ${loggerCode}
 ${pathCode}
 ${terminalLineControllerCode}
@@ -573,14 +750,12 @@ ${zipCode}
 ${storageCode}
 ${searchCode}
 ${diagnosticsCode}
-${scmCode}
 ${workbenchComponentsCode}
 _root.CodeLabPath = CodeLabPath;
 _root.CodeLabZip = CodeLabZip;
 _root.CodeLabStorage = CodeLabStorage;
 _root.CodeLabSearch = CodeLabSearch;
 _root.CodeLabDiagnostics = CodeLabDiagnostics;
-_root.CodeLabScm = CodeLabScm;
 _root.CodeLabWorkbenchComponents = CodeLabWorkbenchComponents;
 
 // --- Module 1: Runtime Engine ---
@@ -609,9 +784,11 @@ _root.createTerminal = CodeLabTerminal.createTerminal;
 _root.ansiToHtml = CodeLabTerminal.ansiToHtml;
 _root.parseAnsiToHtml = CodeLabTerminal.parseAnsiToHtml;
 
-// --- Module 3.5: Modular Packages (@code-lab/*) & Lazy SQL/UI Bridges ---
+// --- Module 3.5: Modular Packages (@code-lab/*) & Lazy SQL/UI/Preview/SCM Bridges ---
 ${modularKernelCode}
 ${LAZY_BRIDGES_SNIPPET}
+_defineLazyGlobal(_root, 'CodeLabCsp', _getLazyCspMod, function (v) { _clCspOverride = v; });
+_defineLazyGlobal(_root, 'CodeLabScm', _getLazyScmMod, function (v) { _clScmOverride = v; });
 _root.CodeLabModular = CodeLabModular;
 _root.CodeLabNpmSpec = CodeLabModular;
 _root.CodeLabSql = CodeLabSql;
@@ -641,6 +818,9 @@ if (CodeLab) {
   CodeLab.sql = CodeLabSql;
   CodeLab.CodeLabSql = CodeLabSql;
   CodeLab.ensureSqlPack = CodeLabModular.ensureSqlPack;
+  CodeLab.ensureSqlStudioPack = CodeLabModular.ensureSqlStudioPack;
+  CodeLab.ensureSettingsDialog = CodeLabModular.ensureSettingsDialog;
+  CodeLab.ensureKeybindingsEditor = CodeLabModular.ensureKeybindingsEditor;
   CodeLab.ensureUiDialogs = CodeLabModular.ensureUiDialogs;
   CodeLab.createSqlEditor = CodeLabSql.createSqlEditor;
   CodeLab.formatSql = CodeLabSql.formatSql;
@@ -661,6 +841,9 @@ if (CodeLab) {
 const sql = CodeLabSql;
 const modular = CodeLabModular;
 const ensureSqlPack = CodeLabModular.ensureSqlPack;
+const ensureSqlStudioPack = CodeLabModular.ensureSqlStudioPack;
+const ensureSettingsDialog = CodeLabModular.ensureSettingsDialog;
+const ensureKeybindingsEditor = CodeLabModular.ensureKeybindingsEditor;
 const ensureUiDialogs = CodeLabModular.ensureUiDialogs;
 const createSqlEditor = CodeLabSql.createSqlEditor;
 const formatSql = CodeLabSql.formatSql;
@@ -756,12 +939,12 @@ const diagnostics = CodeLabDiagnostics;
 const DiagnosticsStore = CodeLabDiagnostics.DiagnosticsStore;
 const createDiagnosticsStore = CodeLabDiagnostics.createDiagnosticsStore;
 const scm = CodeLabScm;
-const createGitState = CodeLabScm.createGitState;
-const computeGitStatus = CodeLabScm.computeGitStatus;
-const stageFile = CodeLabScm.stageFile;
-const unstageFile = CodeLabScm.unstageFile;
-const commitChanges = CodeLabScm.commitChanges;
-const computeShortCommitHash = CodeLabScm.computeShortCommitHash;
+const createGitState = _lazyCreateGitState;
+const computeGitStatus = _lazyComputeGitStatus;
+const stageFile = _lazyStageFile;
+const unstageFile = _lazyUnstageFile;
+const commitChanges = _lazyCommitChanges;
+const computeShortCommitHash = _lazyComputeShortCommitHash;
 
 export {
   CodeLab,
@@ -865,6 +1048,9 @@ export {
   sql,
   modular,
   ensureSqlPack,
+  ensureSqlStudioPack,
+  ensureSettingsDialog,
+  ensureKeybindingsEditor,
   ensureUiDialogs,
   createSqlEditor,
   formatSql,
@@ -1432,6 +1618,35 @@ export interface WorkspaceProjectSummary {
   fileCount: number;
 }
 
+export interface LocalHistoryEntry {
+  id: string;
+  workspaceId: string;
+  filePath: string;
+  content: string;
+  timestamp: number;
+  label?: string;
+  source?: 'save' | 'autosave' | 'restore';
+  size: number;
+}
+
+export interface SaveLocalHistoryInput {
+  id?: string;
+  workspaceId: string;
+  filePath: string;
+  content: string;
+  timestamp?: number;
+  label?: string;
+  source?: 'save' | 'autosave' | 'restore';
+}
+
+export interface SaveLocalHistoryResult {
+  ok: boolean;
+  recorded: boolean;
+  entry?: LocalHistoryEntry;
+  backend: 'indexeddb' | 'memory';
+  reason?: string;
+}
+
 export declare class WorkspaceStorage {
   constructor(options?: Record<string, unknown>);
   getBackendType(): 'indexeddb' | 'localstorage' | 'memory';
@@ -1439,9 +1654,14 @@ export declare class WorkspaceStorage {
   loadProject(id: string): Promise<WorkspaceProjectData | null>;
   listProjects(): Promise<WorkspaceProjectSummary[]>;
   deleteProject(id: string): Promise<boolean>;
+  listLocalHistory(workspaceId: string, filePath: string): Promise<LocalHistoryEntry[]>;
+  saveLocalHistoryEntry(input: SaveLocalHistoryInput): Promise<SaveLocalHistoryResult>;
+  clearLocalHistory(workspaceId: string, filePath: string): Promise<boolean>;
 }
 export declare function createWorkspaceStorage(options?: Record<string, unknown>): WorkspaceStorage;
 export declare const CodeLabStorage: {
+  LOCAL_HISTORY_MAX_ENTRIES: number;
+  LOCAL_HISTORY_MAX_BYTES: number;
   WorkspaceStorage: typeof WorkspaceStorage;
   createWorkspaceStorage: typeof createWorkspaceStorage;
 };
@@ -1463,7 +1683,7 @@ export declare function replaceInFiles(files: Record<string, string>, options: S
 export declare function matchesGlob(filePath: string, globPattern?: string): boolean;
 export declare function escapeRegex(literal: string): string;
 export declare function applyPreserveCase(matchText: string, replacement: string): string;
-export declare function computeMatchReplacement(matchText: string, query: string, replacement: string, options?: SearchOptions): string;
+export declare function computeMatchReplacement(matchText: string, query: string, replacement: string, options?: SearchOptions, context?: { lineText: string; matchIndex: number }): string;
 export declare function normalizeSearchPath(rawPath: string): string;
 export declare const CodeLabSearch: {
   searchInFiles: typeof searchInFiles;
@@ -1954,6 +2174,9 @@ export interface CodeLabStatic {
   sql: typeof CodeLabSql;
   CodeLabSql: typeof CodeLabSql;
   ensureSqlPack: typeof ensureSqlPack;
+  ensureSqlStudioPack: typeof ensureSqlStudioPack;
+  ensureSettingsDialog: typeof ensureSettingsDialog;
+  ensureKeybindingsEditor: typeof ensureKeybindingsEditor;
   ensureUiDialogs: typeof ensureUiDialogs;
   createSqlEditor: typeof createSqlEditor;
   formatSql: typeof formatSql;
@@ -1987,6 +2210,9 @@ export declare function filterWelcomeTemplates<T extends Partial<WelcomeTemplate
 ): T[];
 
 export declare function ensureSqlPack(explicitUrl?: string): Promise<typeof CodeLabSql | null>;
+export declare function ensureSqlStudioPack(explicitUrl?: string): Promise<Record<string, any> | null>;
+export declare function ensureSettingsDialog(explicitUrl?: string): Promise<Record<string, any> | null>;
+export declare function ensureKeybindingsEditor(explicitUrl?: string): Promise<Record<string, any> | null>;
 export declare function ensureUiDialogs(explicitUrl?: string): Promise<Record<string, any> | null>;
 export declare function createSqlEditor(containerEl: HTMLElement, options?: Record<string, any>): any;
 export declare function formatSql(sql: string, options?: { dialect?: 'postgres' | 'sqlite'; indent?: number; keywordCase?: 'upper' | 'lower' | 'preserve' }): string;
@@ -2092,20 +2318,14 @@ const serializeSqlResultToMarkdown = CodeLabSqlCore.serializeSqlResultToMarkdown
 const createSqlResultsViewer = CodeLabSqlCore.createSqlResultsViewer;
 const SQL_EDITOR_CSS = CodeLabSqlCore.SQL_EDITOR_CSS;
 const ensureSqlStylesInjected = CodeLabSqlCore.ensureSqlStylesInjected;
-const MAX_SQL_HISTORY_ENTRIES = CodeLabSqlCore.MAX_SQL_HISTORY_ENTRIES;
-const formatSqlIdentifier = CodeLabSqlCore.formatSqlIdentifier;
-const buildQuickPreviewQuery = CodeLabSqlCore.buildQuickPreviewQuery;
-const normalizeSqlSchema = CodeLabSqlCore.normalizeSqlSchema;
-const introspectSqliteSchema = CodeLabSqlCore.introspectSqliteSchema;
-const renderSqlSchemaTreeHtml = CodeLabSqlCore.renderSqlSchemaTreeHtml;
-const createSqlHistoryEntry = CodeLabSqlCore.createSqlHistoryEntry;
-const appendSqlHistoryEntry = CodeLabSqlCore.appendSqlHistoryEntry;
-const serializeSqlHistoryForStorage = CodeLabSqlCore.serializeSqlHistoryForStorage;
-const hydrateSqlHistoryFromStorage = CodeLabSqlCore.hydrateSqlHistoryFromStorage;
-const renderSqlResultsDrawerHtml = CodeLabSqlCore.renderSqlResultsDrawerHtml;
-const handleSqlSchemaTreeKeydown = CodeLabSqlCore.handleSqlSchemaTreeKeydown;
-const dispatchSqlStudioClick = CodeLabSqlCore.dispatchSqlStudioClick;
-const dispatchSqlStudioAction = CodeLabSqlCore.dispatchSqlStudioAction;
+const quoteSqlIdentifier = CodeLabSqlCore.quoteSqlIdentifier;
+const resolveTableRowKey = CodeLabSqlCore.resolveTableRowKey;
+const isIntegerSqlType = CodeLabSqlCore.isIntegerSqlType;
+const isNumericSqlType = CodeLabSqlCore.isNumericSqlType;
+const isBooleanSqlType = CodeLabSqlCore.isBooleanSqlType;
+const validateCellValue = CodeLabSqlCore.validateCellValue;
+const buildTableSelectQuery = CodeLabSqlCore.buildTableSelectQuery;
+const buildTableDmlBatch = CodeLabSqlCore.buildTableDmlBatch;
 if (typeof globalThis !== 'undefined') {
   globalThis.CodeLabSql = CodeLabSql;
   if (globalThis.CodeLab) {
@@ -2133,20 +2353,14 @@ export {
   createSqlResultsViewer,
   SQL_EDITOR_CSS,
   ensureSqlStylesInjected,
-  MAX_SQL_HISTORY_ENTRIES,
-  formatSqlIdentifier,
-  buildQuickPreviewQuery,
-  normalizeSqlSchema,
-  introspectSqliteSchema,
-  renderSqlSchemaTreeHtml,
-  createSqlHistoryEntry,
-  appendSqlHistoryEntry,
-  serializeSqlHistoryForStorage,
-  hydrateSqlHistoryFromStorage,
-  renderSqlResultsDrawerHtml,
-  handleSqlSchemaTreeKeydown,
-  dispatchSqlStudioClick,
-  dispatchSqlStudioAction
+  quoteSqlIdentifier,
+  resolveTableRowKey,
+  isIntegerSqlType,
+  isNumericSqlType,
+  isBooleanSqlType,
+  validateCellValue,
+  buildTableSelectQuery,
+  buildTableDmlBatch
 };
 export default CodeLabSql;
 `;
@@ -2337,165 +2551,259 @@ try {
   process.exit(1);
 }
 
-// 3c. Build lazy runtime chunks (@xterm/xterm + adapter + CSS, isomorphic-git + buffer, UI dialogs, diff-editor, intellisense)
-const CHUNKS_DIR = path.join(DIST_DIR, 'chunks');
-fs.mkdirSync(CHUNKS_DIR, { recursive: true });
-try {
-  const xtermCssPath = path.join(PKG_DIR, 'node_modules', '@xterm', 'xterm', 'css', 'xterm.css');
-  const minXtermCss = fs.existsSync(xtermCssPath)
-    ? minifyCss(fs.readFileSync(xtermCssPath, 'utf8'))
-    : '';
-  const chunkFooterJs = (globalName) =>
-    `if(typeof module!=="undefined"&&module.exports)module.exports=${globalName};if(typeof globalThis!=="undefined")globalThis.${globalName}=${globalName};`;
-  // @xterm/xterm and @xterm/addon-search check `typeof globalThis.postMessage === "function"`
-  // at module evaluation time and register `globalThis.addEventListener("message", ...)`.
-  // In Bun, `globalThis.postMessage` exists and adding a `message` listener refs the event
-  // loop indefinitely, causing Bun test processes to hang on exit. Temporarily hiding
-  // `globalThis.postMessage` during chunk evaluation makes xterm fall back to `setTimeout`
-  // (matching Node.js) with zero effect in browsers or Node.js.
-  const xtermBunBannerJs =
-    'var __clSavedPostMessage;var __clHideBunPostMessage=typeof process!=="undefined"&&!!(process.versions&&process.versions.bun)&&typeof globalThis!=="undefined"&&typeof globalThis.postMessage==="function";if(__clHideBunPostMessage){__clSavedPostMessage=globalThis.postMessage;try{globalThis.postMessage=undefined;}catch(_e){void _e;}}try{';
-  const xtermBunFooterJs =
-    '}finally{if(__clHideBunPostMessage){try{globalThis.postMessage=__clSavedPostMessage;}catch(_e){void _e;}}}' +
-    chunkFooterJs('CodeLabXtermRuntime');
-  const CHUNKS = [
-    [
-      'xterm-runtime',
-      'CodeLabXtermRuntime',
-      null,
-      [`--define:__CODELAB_XTERM_CSS__=${JSON.stringify(minXtermCss)}`],
-      xtermBunBannerJs,
-      xtermBunFooterJs
-    ],
-    ['isogit-runtime', 'CodeLabIsoGitRuntime', null, [], null, null],
-    ['ui-dialogs', 'CodeLabUiDialogs', ['SETTINGS_COMPONENT_CSS'], [], null, null],
-    ['diff-editor', 'CodeLabDiffEditor', null, [], null, null],
-    ['intellisense', 'CodeLabIntellisense', null, [], null, null]
-  ];
-  for (const [chunkName, globalName, cssTargets, extraArgs, bannerJs, footerJs] of CHUNKS) {
-    if (cssTargets) {
-      const code = bundleIifeWithMinifiedCss(`src/chunks/${chunkName}.ts`, globalName, cssTargets, {
-        footer: { js: footerJs || chunkFooterJs(globalName) }
-      });
-      fs.writeFileSync(path.join(CHUNKS_DIR, `${chunkName}.js`), code, 'utf8');
-    } else {
-      const esbuildArgs = [
-        `src/chunks/${chunkName}.ts`,
-        '--bundle',
-        '--minify',
-        '--format=iife',
-        `--global-name=${globalName}`,
-        ...extraArgs
-      ];
-      if (bannerJs) {
-        esbuildArgs.push(`--banner:js=${bannerJs}`);
+// 3c. Build lazy runtime chunks (@xterm/xterm + adapter + CSS, isomorphic-git + buffer, split UI dialogs, diff-editor, intellisense, python-runtime, sql-studio, web-preview, scm-panel)
+(async () => {
+  const CHUNKS_DIR = path.join(DIST_DIR, 'chunks');
+  fs.mkdirSync(CHUNKS_DIR, { recursive: true });
+  try {
+    const xtermCssPath = path.join(PKG_DIR, 'node_modules', '@xterm', 'xterm', 'css', 'xterm.css');
+    const minXtermCss = fs.existsSync(xtermCssPath)
+      ? minifyCss(fs.readFileSync(xtermCssPath, 'utf8'))
+      : '';
+    const webPreviewCssPath = path.join(SRC_DIR, 'workbench', 'web-preview.css');
+    const minWebPreviewCss = fs.existsSync(webPreviewCssPath)
+      ? minifyCss(fs.readFileSync(webPreviewCssPath, 'utf8')).replace(
+          /\[data-cl-theme=(light|dark|high-contrast)\]/g,
+          '[data-cl-theme="$1"]'
+        )
+      : '';
+    const chunkFooterJs = (globalName) =>
+      `if(typeof module!=="undefined"&&module.exports)module.exports=${globalName};if(typeof globalThis!=="undefined")globalThis.${globalName}=${globalName};`;
+    // @xterm/xterm and @xterm/addon-search check `typeof globalThis.postMessage === "function"`
+    // at module evaluation time and register `globalThis.addEventListener("message", ...)`.
+    // In Bun, `globalThis.postMessage` exists and adding a `message` listener refs the event
+    // loop indefinitely, causing Bun test processes to hang on exit. Temporarily hiding
+    // `globalThis.postMessage` during chunk evaluation makes xterm fall back to `setTimeout`
+    // (matching Node.js) with zero effect in browsers or Node.js.
+    const xtermBunBannerJs =
+      'var __clSavedPostMessage;var __clHideBunPostMessage=typeof process!=="undefined"&&!!(process.versions&&process.versions.bun)&&typeof globalThis!=="undefined"&&typeof globalThis.postMessage==="function";if(__clHideBunPostMessage){__clSavedPostMessage=globalThis.postMessage;try{globalThis.postMessage=undefined;}catch(_e){void _e;}}try{';
+    const xtermBunFooterJs =
+      '}finally{if(__clHideBunPostMessage){try{globalThis.postMessage=__clSavedPostMessage;}catch(_e){void _e;}}}' +
+      chunkFooterJs('CodeLabXtermRuntime');
+    const umbrellaExternalsPlugin = createUmbrellaExternalsPlugin(PKG_DIR);
+    const CHUNKS = [
+      {
+        chunkName: 'xterm-runtime',
+        globalName: 'CodeLabXtermRuntime',
+        cssTargets: null,
+        define: { __CODELAB_XTERM_CSS__: JSON.stringify(minXtermCss) },
+        bannerJs: xtermBunBannerJs,
+        footerJs: xtermBunFooterJs
+      },
+      {
+        chunkName: 'isogit-runtime',
+        globalName: 'CodeLabIsoGitRuntime',
+        cssTargets: null,
+        define: null,
+        bannerJs: null,
+        footerJs: null
+      },
+      {
+        chunkName: 'settings-dialog',
+        globalName: 'CodeLabSettingsDialog',
+        cssTargets: ['SETTINGS_COMPONENT_CSS'],
+        define: null,
+        bannerJs: null,
+        footerJs: null
+      },
+      {
+        chunkName: 'keybindings-editor',
+        globalName: 'CodeLabKeybindingsEditor',
+        cssTargets: ['KEYBINDINGS_COMPONENT_CSS'],
+        define: null,
+        bannerJs: null,
+        footerJs: null
+      },
+      {
+        chunkName: 'diff-editor',
+        globalName: 'CodeLabDiffEditor',
+        cssTargets: null,
+        define: null,
+        bannerJs: null,
+        footerJs: null
+      },
+      {
+        chunkName: 'intellisense',
+        globalName: 'CodeLabIntellisense',
+        cssTargets: null,
+        define: null,
+        bannerJs: null,
+        footerJs: null
+      },
+      {
+        chunkName: 'python-runtime',
+        globalName: 'CodeLabPythonRuntime',
+        cssTargets: null,
+        define: null,
+        bannerJs: null,
+        footerJs: null
+      },
+      {
+        chunkName: 'sql-studio',
+        globalName: 'CodeLabSqlStudio',
+        cssTargets: ['SQL_EDITOR_CSS', 'SQL_STUDIO_CSS'],
+        define: null,
+        bannerJs: null,
+        footerJs: null,
+        entryOverride: 'packages/sql/src/studio-entry.ts'
+      },
+      {
+        chunkName: 'web-preview',
+        globalName: 'CodeLabWebPreview',
+        cssTargets: null,
+        define: { __CODELAB_WEB_PREVIEW_CSS__: JSON.stringify(minWebPreviewCss) },
+        bannerJs: null,
+        footerJs: null
+      },
+      {
+        chunkName: 'scm-panel',
+        globalName: 'CodeLabScmPanel',
+        cssTargets: null,
+        define: null,
+        bannerJs: null,
+        footerJs: null
       }
-      esbuildArgs.push(
-        `--footer:js=${footerJs || chunkFooterJs(globalName)}`,
-        `--outfile=dist/chunks/${chunkName}.js`
-      );
-      execFileSync(localBin('esbuild'), esbuildArgs, { stdio: 'inherit', cwd: PKG_DIR });
+    ];
+    const chunkMetafiles = [];
+    for (const {
+      chunkName,
+      globalName,
+      cssTargets,
+      define,
+      bannerJs,
+      footerJs,
+      entryOverride
+    } of CHUNKS) {
+      const buildOpts = {
+        entryPoints: [path.join(PKG_DIR, entryOverride || `src/chunks/${chunkName}.ts`)],
+        bundle: true,
+        minify: true,
+        format: 'iife',
+        globalName,
+        write: false,
+        metafile: true,
+        absWorkingDir: PKG_DIR,
+        plugins: [umbrellaExternalsPlugin],
+        footer: { js: footerJs || chunkFooterJs(globalName) }
+      };
+      if (define) {
+        buildOpts.define = define;
+      }
+      if (bannerJs) {
+        buildOpts.banner = { js: bannerJs };
+      }
+      const result = await esbuild.build(buildOpts);
+      chunkMetafiles.push({ chunkName, metafile: result.metafile });
+      let code = result.outputFiles[0].text;
+      if (cssTargets && cssTargets.length > 0) {
+        code = replaceInlineCssInBundle(code, cssTargets);
+      }
+      fs.writeFileSync(path.join(CHUNKS_DIR, `${chunkName}.js`), code, 'utf8');
     }
+    assertNoUmbrellaDuplication(chunkMetafiles);
+    console.log(
+      '✓ Built dist/chunks/{xterm-runtime,isogit-runtime,settings-dialog,keybindings-editor,diff-editor,intellisense,python-runtime,sql-studio,web-preview,scm-panel}.js (0 B umbrella duplication)'
+    );
+  } catch (e) {
+    console.error('Failed to bundle lazy runtime chunks:', e.message);
+    process.exit(1);
   }
-  console.log(
-    '✓ Built dist/chunks/{xterm-runtime,isogit-runtime,ui-dialogs,diff-editor,intellisense}.js'
-  );
-} catch (e) {
-  console.error('Failed to bundle lazy runtime chunks:', e.message);
-  process.exit(1);
-}
 
-// 4. Emit TypeScript Declarations (.d.ts)
-try {
-  execFileSync(localBin('tsc'), ['--emitDeclarationOnly'], { stdio: 'inherit', cwd: PKG_DIR });
-  // Because `src/modular-kernel.ts` imports workspace `packages/*/src`, `tsc`
-  // infers common rootDir `.` and emits `src/*` declarations into `dist/src/*`.
-  // Hoist `dist/src/**` up to `dist/**` so every `package.json#exports` `.d.ts`
-  // target (`dist/runtime.d.ts`, `dist/extensions/*.d.ts`, etc.) resolves cleanly.
-  const emittedSrcDir = path.join(DIST_DIR, 'src');
-  if (fs.existsSync(emittedSrcDir)) {
-    const hoistDir = (fromDir, toDir, depth) => {
-      fs.mkdirSync(toDir, { recursive: true });
-      for (const entry of fs.readdirSync(fromDir, { withFileTypes: true })) {
-        const srcEntry = path.join(fromDir, entry.name);
-        const dstEntry = path.join(toDir, entry.name);
-        if (entry.isDirectory()) {
-          hoistDir(srcEntry, dstEntry, depth + 1);
-        } else if (entry.name.endsWith('.d.ts')) {
-          let content = fs.readFileSync(srcEntry, 'utf8');
-          const oldPrefix = '../'.repeat(depth + 1);
-          const newPrefix = depth === 0 ? './' : '../'.repeat(depth);
-          content = content
-            .split(`'${oldPrefix}packages/`)
-            .join(`'${newPrefix}packages/`)
-            .split(`"${oldPrefix}packages/`)
-            .join(`"${newPrefix}packages/`)
-            .split(`'${oldPrefix}apps/`)
-            .join(`'${newPrefix}apps/`)
-            .split(`"${oldPrefix}apps/`)
-            .join(`"${newPrefix}apps/`);
-          fs.writeFileSync(dstEntry, content, 'utf8');
-        } else {
-          fs.copyFileSync(srcEntry, dstEntry);
+  // 4. Emit TypeScript Declarations (.d.ts)
+  try {
+    execFileSync(localBin('tsc'), ['--emitDeclarationOnly'], { stdio: 'inherit', cwd: PKG_DIR });
+    // Because `src/modular-kernel.ts` imports workspace `packages/*/src`, `tsc`
+    // infers common rootDir `.` and emits `src/*` declarations into `dist/src/*`.
+    // Hoist `dist/src/**` up to `dist/**` so every `package.json#exports` `.d.ts`
+    // target (`dist/runtime.d.ts`, `dist/extensions/*.d.ts`, etc.) resolves cleanly.
+    const emittedSrcDir = path.join(DIST_DIR, 'src');
+    if (fs.existsSync(emittedSrcDir)) {
+      const hoistDir = (fromDir, toDir, depth) => {
+        fs.mkdirSync(toDir, { recursive: true });
+        for (const entry of fs.readdirSync(fromDir, { withFileTypes: true })) {
+          const srcEntry = path.join(fromDir, entry.name);
+          const dstEntry = path.join(toDir, entry.name);
+          if (entry.isDirectory()) {
+            hoistDir(srcEntry, dstEntry, depth + 1);
+          } else if (entry.name.endsWith('.d.ts')) {
+            let content = fs.readFileSync(srcEntry, 'utf8');
+            const oldPrefix = '../'.repeat(depth + 1);
+            const newPrefix = depth === 0 ? './' : '../'.repeat(depth);
+            content = content
+              .split(`'${oldPrefix}packages/`)
+              .join(`'${newPrefix}packages/`)
+              .split(`"${oldPrefix}packages/`)
+              .join(`"${newPrefix}packages/`)
+              .split(`'${oldPrefix}apps/`)
+              .join(`'${newPrefix}apps/`)
+              .split(`"${oldPrefix}apps/`)
+              .join(`"${newPrefix}apps/`);
+            fs.writeFileSync(dstEntry, content, 'utf8');
+          } else {
+            fs.copyFileSync(srcEntry, dstEntry);
+          }
+        }
+      };
+      hoistDir(emittedSrcDir, DIST_DIR, 0);
+      fs.rmSync(emittedSrcDir, { recursive: true, force: true });
+    }
+    console.log('✓ Generated TypeScript declaration files in dist/');
+  } catch (e) {
+    console.error('tsc declaration emit failed:', e.message);
+    process.exit(1);
+  }
+
+  // 5. Sync only the runtime assets Cloud IDE actually serves into examples/cloud-ide/public/dist
+  const CLOUD_IDE_PUBLIC_ROOT = path.join(PKG_DIR, 'examples/cloud-ide/public');
+  const CLOUD_IDE_PUBLIC_DIST = path.join(CLOUD_IDE_PUBLIC_ROOT, 'dist');
+  if (fs.existsSync(CLOUD_IDE_PUBLIC_ROOT)) {
+    fs.rmSync(CLOUD_IDE_PUBLIC_DIST, { recursive: true, force: true });
+    fs.mkdirSync(CLOUD_IDE_PUBLIC_DIST, { recursive: true });
+    const cloudIdeAssets = ['code-lab.js', 'code-lab.css', 'code-lab-sql.umd.js', 'preview-sw.js'];
+    for (const asset of cloudIdeAssets) {
+      const srcAsset = path.join(DIST_DIR, asset);
+      if (fs.existsSync(srcAsset)) {
+        fs.copyFileSync(srcAsset, path.join(CLOUD_IDE_PUBLIC_DIST, asset));
+      }
+    }
+    // Sync lazy/opt-in extensions (cpp, python, linux) into /dist/extensions/
+    fs.mkdirSync(path.join(CLOUD_IDE_PUBLIC_DIST, 'extensions'), { recursive: true });
+    for (const extFile of ['cpp.js', 'python.js', 'linux.js']) {
+      const srcExt = path.join(DIST_DIR, 'extensions', extFile);
+      if (fs.existsSync(srcExt)) {
+        fs.copyFileSync(srcExt, path.join(CLOUD_IDE_PUBLIC_DIST, 'extensions', extFile));
+      }
+    }
+    // Sync lazy runtime chunks (@xterm/xterm, isomorphic-git, split UI dialogs, diff-editor, intellisense) into /dist/chunks/
+    const srcChunksDir = path.join(DIST_DIR, 'chunks');
+    if (fs.existsSync(srcChunksDir)) {
+      const dstChunksDir = path.join(CLOUD_IDE_PUBLIC_DIST, 'chunks');
+      fs.mkdirSync(dstChunksDir, { recursive: true });
+      for (const chunkFile of fs.readdirSync(srcChunksDir)) {
+        const srcChunk = path.join(srcChunksDir, chunkFile);
+        if (fs.statSync(srcChunk).isFile()) {
+          fs.copyFileSync(srcChunk, path.join(dstChunksDir, chunkFile));
         }
       }
-    };
-    hoistDir(emittedSrcDir, DIST_DIR, 0);
-    fs.rmSync(emittedSrcDir, { recursive: true, force: true });
+    }
+    console.log('✓ Synced runtime assets into examples/cloud-ide/public/dist/');
   }
-  console.log('✓ Generated TypeScript declaration files in dist/');
-} catch (e) {
-  console.error('tsc declaration emit failed:', e.message);
+
+  console.log(
+    '✓ Built dist/code-lab.js (UMD/IIFE, ' +
+      (Buffer.byteLength(IIFE_BUNDLE) / 1024).toFixed(1) +
+      ' KB)'
+  );
+  console.log('✓ Built dist/code-lab-sql.{umd.js,esm.js,css,d.ts}');
+  console.log('✓ Built dist/code-lab.esm.js (ESM)');
+  console.log('✓ Built dist/runtime.js & runtime.esm.js');
+  console.log('✓ Built dist/shell.js & shell.esm.js');
+  console.log('✓ Built dist/terminal.js & terminal.esm.js');
+  console.log('✓ Built dist/code-lab.d.ts');
+  console.log('✓ Synced dist/code-lab.css');
+  console.log('✓ Synced dist/sample.html');
+  console.log('✓ Synced dist/preview-sw.js (Web Preview virtual loopback Service Worker)');
+})().catch((err) => {
+  console.error('Build failed:', err && err.message ? err.message : err);
   process.exit(1);
-}
-
-// 5. Sync only the runtime assets Cloud IDE actually serves into examples/cloud-ide/public/dist
-const CLOUD_IDE_PUBLIC_ROOT = path.join(PKG_DIR, 'examples/cloud-ide/public');
-const CLOUD_IDE_PUBLIC_DIST = path.join(CLOUD_IDE_PUBLIC_ROOT, 'dist');
-if (fs.existsSync(CLOUD_IDE_PUBLIC_ROOT)) {
-  fs.rmSync(CLOUD_IDE_PUBLIC_DIST, { recursive: true, force: true });
-  fs.mkdirSync(CLOUD_IDE_PUBLIC_DIST, { recursive: true });
-  const cloudIdeAssets = ['code-lab.js', 'code-lab.css', 'code-lab-sql.umd.js', 'preview-sw.js'];
-  for (const asset of cloudIdeAssets) {
-    const srcAsset = path.join(DIST_DIR, asset);
-    if (fs.existsSync(srcAsset)) {
-      fs.copyFileSync(srcAsset, path.join(CLOUD_IDE_PUBLIC_DIST, asset));
-    }
-  }
-  // Sync lazy/opt-in extensions (cpp, python, linux) into /dist/extensions/
-  fs.mkdirSync(path.join(CLOUD_IDE_PUBLIC_DIST, 'extensions'), { recursive: true });
-  for (const extFile of ['cpp.js', 'python.js', 'linux.js']) {
-    const srcExt = path.join(DIST_DIR, 'extensions', extFile);
-    if (fs.existsSync(srcExt)) {
-      fs.copyFileSync(srcExt, path.join(CLOUD_IDE_PUBLIC_DIST, 'extensions', extFile));
-    }
-  }
-  // Sync lazy runtime chunks (@xterm/xterm, isomorphic-git, ui-dialogs) into /dist/chunks/
-  const srcChunksDir = path.join(DIST_DIR, 'chunks');
-  if (fs.existsSync(srcChunksDir)) {
-    const dstChunksDir = path.join(CLOUD_IDE_PUBLIC_DIST, 'chunks');
-    fs.mkdirSync(dstChunksDir, { recursive: true });
-    for (const chunkFile of fs.readdirSync(srcChunksDir)) {
-      const srcChunk = path.join(srcChunksDir, chunkFile);
-      if (fs.statSync(srcChunk).isFile()) {
-        fs.copyFileSync(srcChunk, path.join(dstChunksDir, chunkFile));
-      }
-    }
-  }
-  console.log('✓ Synced runtime assets into examples/cloud-ide/public/dist/');
-}
-
-console.log(
-  '✓ Built dist/code-lab.js (UMD/IIFE, ' +
-    (Buffer.byteLength(IIFE_BUNDLE) / 1024).toFixed(1) +
-    ' KB)'
-);
-console.log('✓ Built dist/code-lab-sql.{umd.js,esm.js,css,d.ts}');
-console.log('✓ Built dist/code-lab.esm.js (ESM)');
-console.log('✓ Built dist/runtime.js & runtime.esm.js');
-console.log('✓ Built dist/shell.js & shell.esm.js');
-console.log('✓ Built dist/terminal.js & terminal.esm.js');
-console.log('✓ Built dist/code-lab.d.ts');
-console.log('✓ Synced dist/code-lab.css');
-console.log('✓ Synced dist/sample.html');
-console.log('✓ Synced dist/preview-sw.js (Web Preview virtual loopback Service Worker)');
+});

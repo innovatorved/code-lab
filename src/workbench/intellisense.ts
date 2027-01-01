@@ -39,8 +39,10 @@ import {
   getLanguageDisplayLabel,
   getLanguageDisplayLabelById,
   getMonacoLanguageForFile,
+  getMonacoThemeName,
   MONACO_LANGUAGE_LABELS,
   normalizeWorkspaceRelPath,
+  registerCodeLabMonacoThemes,
   SUPPORTED_MONACO_LANGUAGES,
   toWorkspaceModelUri,
   type MonacoChangeEventLike,
@@ -53,15 +55,46 @@ import {
   type MonacoTsDefaultsLike,
   type MonacoUriLike
 } from './intellisense-meta';
+import {
+  expandEmmetAbbreviation,
+  formatSnippetPreview,
+  getEmmetCompletionAtPosition,
+  type EmmetExpansionResult,
+  type EmmetSyntax
+} from './emmet-adapter';
+import {
+  BUILTIN_SNIPPETS,
+  createWorkspaceSnippetLoader,
+  getBuiltinSnippetsForLanguage,
+  isWorkspaceSnippetFile,
+  matchesSnippetScope,
+  parseWorkspaceCodeSnippets,
+  type ResolvedSnippet,
+  type SnippetDefinition,
+  type WorkspaceSnippetCache
+} from './snippets';
 
 export {
+  BUILTIN_SNIPPETS,
+  createWorkspaceSnippetLoader,
+  expandEmmetAbbreviation,
+  formatSnippetPreview,
+  getBuiltinSnippetsForLanguage,
+  getEmmetCompletionAtPosition,
   getLanguageDisplayLabel,
   getLanguageDisplayLabelById,
   getMonacoLanguageForFile,
+  getMonacoThemeName,
+  isWorkspaceSnippetFile,
+  matchesSnippetScope,
+  registerCodeLabMonacoThemes,
   MONACO_LANGUAGE_LABELS,
   normalizeWorkspaceRelPath,
+  parseWorkspaceCodeSnippets,
   SUPPORTED_MONACO_LANGUAGES,
   toWorkspaceModelUri,
+  type EmmetExpansionResult,
+  type EmmetSyntax,
   type MonacoChangeEventLike,
   type MonacoEditorLike,
   type MonacoLanguageEntry,
@@ -70,7 +103,10 @@ export {
   type MonacoRangeLike,
   type MonacoTextModelLike,
   type MonacoTsDefaultsLike,
-  type MonacoUriLike
+  type MonacoUriLike,
+  type ResolvedSnippet,
+  type SnippetDefinition,
+  type WorkspaceSnippetCache
 };
 
 export interface WorkspaceFilesGetter {
@@ -475,175 +511,6 @@ const TSCONFIG_JSON_SCHEMA = {
 };
 
 const registeredMonacoInstances = new WeakSet<object>();
-
-/**
- * Registers Charcoal Ink (Dark), Warm Paper (Light), and High Contrast themes on Monaco.
- */
-export function registerCodeLabMonacoThemes(
-  monaco: MonacoNamespaceLike | null | undefined
-): boolean {
-  if (!monaco || !monaco.editor || typeof monaco.editor.defineTheme !== 'function') {
-    return false;
-  }
-  try {
-    monaco.editor.defineTheme('codelab-dark-modern', {
-      base: 'vs-dark',
-      inherit: true,
-      rules: [
-        { token: 'comment', foreground: '8E8E98', fontStyle: 'italic' },
-        { token: 'keyword', foreground: 'C084FC' },
-        { token: 'keyword.control', foreground: 'C084FC' },
-        { token: 'keyword.operator', foreground: 'A1A1AA' },
-        { token: 'storage', foreground: 'C084FC' },
-        { token: 'type', foreground: '2DD4BF' },
-        { token: 'type.identifier', foreground: '2DD4BF' },
-        { token: 'class', foreground: '2DD4BF' },
-        { token: 'interface', foreground: '2DD4BF' },
-        { token: 'function', foreground: 'FCD34D' },
-        { token: 'identifier.function', foreground: 'FCD34D' },
-        { token: 'variable', foreground: 'E4E4E7' },
-        { token: 'variable.predefined', foreground: '2DD4BF' },
-        { token: 'constant', foreground: 'FB923C' },
-        { token: 'string', foreground: '86EFAC' },
-        { token: 'string.key.json', foreground: 'E4E4E7' },
-        { token: 'string.value.json', foreground: '86EFAC' },
-        { token: 'number', foreground: 'FB923C' },
-        { token: 'regexp', foreground: 'FB923C' },
-        { token: 'tag', foreground: 'C084FC' },
-        { token: 'attribute.name', foreground: 'FCD34D' },
-        { token: 'attribute.value', foreground: '86EFAC' },
-        { token: 'delimiter', foreground: 'A1A1AA' }
-      ],
-      colors: {
-        'editor.background': '#0f0f10',
-        'editor.foreground': '#f4f4f5',
-        'editorLineNumber.foreground': '#8e8e97',
-        'editorLineNumber.dimmedForeground': '#808089',
-        'editorLineNumber.activeForeground': '#f4f4f5',
-        'editorCursor.foreground': '#f4f4f5',
-        'editor.selectionBackground': '#28282b',
-        'editor.inactiveSelectionBackground': '#1f1f22',
-        'editor.lineHighlightBackground': '#18181a99',
-        'editor.lineHighlightBorder': '#00000000',
-        'editorGutter.background': '#0f0f10',
-        'editorGutter.modifiedBackground': '#fbbf24',
-        'editorGutter.addedBackground': '#34d399',
-        'editorGutter.deletedBackground': '#f87171',
-        'editorWidget.background': '#18181a',
-        'editorWidget.border': '#686870',
-        'editorSuggestWidget.background': '#18181a',
-        'editorSuggestWidget.border': '#686870',
-        'editorSuggestWidget.selectedBackground': '#28282b',
-        'editorSuggestWidget.highlightForeground': '#ffffff',
-        'editorHoverWidget.background': '#18181a',
-        'editorHoverWidget.border': '#686870',
-        'editorIndentGuide.background1': '#1d1d20',
-        'editorIndentGuide.activeBackground1': '#3a3a3e',
-        'editorBracketMatch.background': '#28282b80',
-        'editorBracketMatch.border': '#a1a1aa',
-        focusBorder: '#a1a1aa',
-        'scrollbarSlider.background': '#3a3a3e66',
-        'scrollbarSlider.hoverBackground': '#52525b99',
-        'scrollbarSlider.activeBackground': '#71717acc',
-        'diffEditor.insertedTextBackground': '#10b9811c',
-        'diffEditor.removedTextBackground': '#ef44441c'
-      }
-    });
-
-    monaco.editor.defineTheme('codelab-light-modern', {
-      base: 'vs',
-      inherit: true,
-      rules: [
-        { token: 'comment', foreground: '5E5E5E', fontStyle: 'italic' },
-        { token: 'keyword', foreground: '7E22CE' },
-        { token: 'keyword.control', foreground: '7E22CE' },
-        { token: 'keyword.operator', foreground: '5C5C5C' },
-        { token: 'storage', foreground: '7E22CE' },
-        { token: 'type', foreground: '0F766E' },
-        { token: 'type.identifier', foreground: '0F766E' },
-        { token: 'class', foreground: '0F766E' },
-        { token: 'interface', foreground: '0F766E' },
-        { token: 'function', foreground: '854D0E' },
-        { token: 'identifier.function', foreground: '854D0E' },
-        { token: 'variable', foreground: '171717' },
-        { token: 'variable.predefined', foreground: '0F766E' },
-        { token: 'constant', foreground: 'C2410C' },
-        { token: 'string', foreground: '0F6B32' },
-        { token: 'string.key.json', foreground: '171717' },
-        { token: 'string.value.json', foreground: '0F6B32' },
-        { token: 'number', foreground: 'C2410C' },
-        { token: 'regexp', foreground: 'C2410C' },
-        { token: 'tag', foreground: '7E22CE' },
-        { token: 'attribute.name', foreground: '854D0E' },
-        { token: 'attribute.value', foreground: '0F6B32' },
-        { token: 'delimiter', foreground: '5C5C5C' }
-      ],
-      colors: {
-        'editor.background': '#ffffff',
-        'editor.foreground': '#171717',
-        'editorLineNumber.foreground': '#666666',
-        'editorLineNumber.dimmedForeground': '#6e6e6e',
-        'editorLineNumber.activeForeground': '#171717',
-        'editorCursor.foreground': '#171717',
-        'editor.selectionBackground': '#dde3ea',
-        'editor.inactiveSelectionBackground': '#f0f0f0',
-        'editor.lineHighlightBackground': '#f7f7f7',
-        'editor.lineHighlightBorder': '#00000000',
-        'editorGutter.background': '#ffffff',
-        'editorGutter.modifiedBackground': '#9a3b04',
-        'editorGutter.addedBackground': '#067647',
-        'editorGutter.deletedBackground': '#b42318',
-        'editorWidget.background': '#ffffff',
-        'editorWidget.border': '#8a8a8a',
-        'editorSuggestWidget.background': '#ffffff',
-        'editorSuggestWidget.border': '#8a8a8a',
-        'editorSuggestWidget.selectedBackground': '#e6e6e6',
-        'editorSuggestWidget.highlightForeground': '#171717',
-        'editorHoverWidget.background': '#ffffff',
-        'editorHoverWidget.border': '#8a8a8a',
-        'editorIndentGuide.background1': '#ededed',
-        'editorIndentGuide.activeBackground1': '#d4d4d4',
-        'editorBracketMatch.background': '#e6e6e6',
-        'editorBracketMatch.border': '#404040',
-        focusBorder: '#404040',
-        'scrollbarSlider.background': '#d4d4d480',
-        'scrollbarSlider.hoverBackground': '#a3a3a399',
-        'scrollbarSlider.activeBackground': '#6b6b6bb3',
-        'diffEditor.insertedTextBackground': '#0676471a',
-        'diffEditor.removedTextBackground': '#b423181a'
-      }
-    });
-
-    monaco.editor.defineTheme('codelab-hc-black', {
-      base: 'hc-black',
-      inherit: true,
-      rules: [],
-      colors: {
-        'editor.background': '#000000',
-        'editor.foreground': '#ffffff',
-        'editor.selectionBackground': '#3f3f46',
-        contrastBorder: '#ffffff'
-      }
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function getMonacoThemeName(
-  resolvedTheme: string,
-  monaco?: MonacoNamespaceLike | null
-): string {
-  const hasCustomThemes = monaco ? registerCodeLabMonacoThemes(monaco) : false;
-  if (resolvedTheme === 'light') {
-    return hasCustomThemes ? 'codelab-light-modern' : 'vs';
-  }
-  if (resolvedTheme === 'high-contrast') {
-    return hasCustomThemes ? 'codelab-hc-black' : 'hc-black';
-  }
-  return hasCustomThemes ? 'codelab-dark-modern' : 'vs-dark';
-}
 
 export function fromWorkspaceModelUri(
   uri: MonacoUriLike | string | null | undefined,
@@ -1317,53 +1184,49 @@ async function fetchPackageDtsFromCdn(
 ): Promise<string | null> {
   if (typeof fetch !== 'function' || parentSignal?.aborted) return null;
 
-  const raceCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const raceCtrl = new AbortController();
   const onParentAbort = () => {
-    raceCtrl?.abort();
+    raceCtrl.abort();
   };
   if (parentSignal) {
     if (parentSignal.aborted) {
-      raceCtrl?.abort();
+      raceCtrl.abort();
       return null;
     }
     parentSignal.addEventListener('abort', onParentAbort, { once: true });
   }
 
-  const activeSignal = raceCtrl?.signal ?? parentSignal;
+  const activeSignal = raceCtrl.signal;
 
   const fetchWithTimeout = async (
     url: string,
     method: 'GET' | 'HEAD' = 'GET'
   ): Promise<Response | null> => {
-    if (activeSignal?.aborted) return null;
+    if (activeSignal.aborted) return null;
 
     if (limiter) {
       const acquired = await limiter.acquire(activeSignal);
       if (!acquired) return null;
     }
 
-    const reqCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const reqCtrl = new AbortController();
     const onRaceAbort = () => {
-      reqCtrl?.abort();
+      reqCtrl.abort();
     };
-    if (activeSignal && reqCtrl) {
-      if (activeSignal.aborted) {
-        limiter?.release();
-        return null;
-      }
-      activeSignal.addEventListener('abort', onRaceAbort, { once: true });
+    if (activeSignal.aborted) {
+      limiter?.release();
+      return null;
     }
-    const timer = setTimeout(() => reqCtrl?.abort(), ATA_FETCH_TIMEOUT_MS);
+    activeSignal.addEventListener('abort', onRaceAbort, { once: true });
+    const timer = setTimeout(() => reqCtrl.abort(), ATA_FETCH_TIMEOUT_MS);
     try {
-      const res = await fetch(url, { method, signal: reqCtrl?.signal });
+      const res = await fetch(url, { method, signal: reqCtrl.signal });
       return res;
     } catch {
       return null;
     } finally {
       clearTimeout(timer);
-      if (activeSignal && reqCtrl) {
-        activeSignal.removeEventListener('abort', onRaceAbort);
-      }
+      activeSignal.removeEventListener('abort', onRaceAbort);
       limiter?.release();
     }
   };
@@ -1371,13 +1234,13 @@ async function fetchPackageDtsFromCdn(
   // Strategy 1: esm.sh X-TypeScript-Types header
   const probeEsmSh = async (): Promise<string | null> => {
     const esmHead = await fetchWithTimeout(`${ESM_SH_ORIGIN}/${pkgName}`, 'HEAD');
-    if (!esmHead || activeSignal?.aborted) return null;
+    if (!esmHead || activeSignal.aborted) return null;
     const typesUrl =
       esmHead.headers?.get?.('x-typescript-types') || esmHead.headers?.get?.('X-TypeScript-Types');
     const resolvedUrl = resolveEsmShTypesUrl(typesUrl);
     if (!resolvedUrl) return null;
     const dtsRes = await fetchWithTimeout(resolvedUrl, 'GET');
-    if (!dtsRes || !dtsRes.ok || activeSignal?.aborted) return null;
+    if (!dtsRes || !dtsRes.ok || activeSignal.aborted) return null;
     const text = await dtsRes.text().catch(() => '');
     if (text && text.length < ATA_MAX_DTS_CHARS) return text;
     return null;
@@ -1389,14 +1252,14 @@ async function fetchPackageDtsFromCdn(
       `${JSDELIVR_ORIGIN}/npm/${targetPkg}/package.json`,
       'GET'
     );
-    if (!pkgJsonRes || !pkgJsonRes.ok || activeSignal?.aborted) return null;
+    if (!pkgJsonRes || !pkgJsonRes.ok || activeSignal.aborted) return null;
     const meta = await pkgJsonRes.json().catch(() => null);
-    if (!meta || typeof meta !== 'object' || activeSignal?.aborted) return null;
+    if (!meta || typeof meta !== 'object' || activeSignal.aborted) return null;
     const metaObj = meta as Record<string, unknown>;
     const resolvedUrl = resolveJsDelivrTypesUrl(targetPkg, metaObj);
     if (!resolvedUrl) return null;
     const dtsRes = await fetchWithTimeout(resolvedUrl, 'GET');
-    if (!dtsRes || !dtsRes.ok || activeSignal?.aborted) return null;
+    if (!dtsRes || !dtsRes.ok || activeSignal.aborted) return null;
     const text = await dtsRes.text().catch(() => '');
     if (text && text.length < ATA_MAX_DTS_CHARS) return text;
     return null;
@@ -1419,7 +1282,7 @@ async function fetchPackageDtsFromCdn(
           if (settled) return;
           if (result) {
             settled = true;
-            raceCtrl?.abort();
+            raceCtrl.abort();
             resolve(result);
             return;
           }
@@ -1457,7 +1320,7 @@ export class WorkspaceAtaController {
   private readonly maxConcurrency: number;
   private readonly negativeCacheTtlMs: number;
   private readonly fetchLimiter: AtaFetchLimiter;
-  private readonly abortController: AbortController | null;
+  private readonly abortController: AbortController;
 
   constructor(
     monaco: MonacoNamespaceLike | null | undefined,
@@ -1470,7 +1333,7 @@ export class WorkspaceAtaController {
       options?.negativeCacheTtlMs ?? DEFAULT_ATA_NEGATIVE_CACHE_TTL_MS
     );
     this.fetchLimiter = new AtaFetchLimiter(this.maxConcurrency);
-    this.abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    this.abortController = new AbortController();
     activeAtaControllers.add(this);
   }
 
@@ -1587,7 +1450,7 @@ export class WorkspaceAtaController {
       this.negativeCache.set(pkgName, cached.expiresAt);
       return;
     }
-    const signal = this.abortController?.signal;
+    const signal = this.abortController.signal;
     const fetched = await fetchPackageDtsFromCdn(pkgName, signal, this.fetchLimiter);
     if (this.disposed || this.acquired.has(pkgName)) return;
     if (fetched) {
@@ -1597,7 +1460,7 @@ export class WorkspaceAtaController {
       this.injectExtraLib(pkgName, fetched);
       return;
     }
-    if (!signal?.aborted && this.negativeCacheTtlMs > 0) {
+    if (!signal.aborted && this.negativeCacheTtlMs > 0) {
       const expiresAt = Date.now() + this.negativeCacheTtlMs;
       this.negativeCache.set(pkgName, expiresAt);
       await writeAtaNegativeCache(pkgName, expiresAt);
@@ -1612,7 +1475,7 @@ export class WorkspaceAtaController {
     }
     this.queue.length = 0;
     this.queued.clear();
-    this.abortController?.abort();
+    this.abortController.abort();
     for (const d of this.disposables) {
       try {
         d?.dispose?.();
@@ -1655,6 +1518,62 @@ export function registerCrossFileEditorOpener(
   });
 }
 
+function isJsxModelUri(uri: MonacoUriLike | string | null | undefined): boolean {
+  if (!uri) return false;
+  const raw = typeof uri === 'string' ? uri : String(uri.path || uri.toString?.() || '');
+  if (!raw) return false;
+  const normalized = raw
+    .replace(/\\/g, '/')
+    .replace(/[?#].*$/, '')
+    .trim()
+    .toLowerCase();
+  return normalized.endsWith('.jsx') || normalized.endsWith('.tsx');
+}
+
+function stripQuotedAndBracedSegments(text: string): string {
+  let out = '';
+  let quote: string | null = null;
+  let braceDepth = 0;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote !== null) {
+      if (ch === '\\') {
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (ch === '"' || ch === "'" || ch === '`') {
+      if (braceDepth === 0) out += ' ';
+      quote = ch;
+    } else if (ch === '{') {
+      if (braceDepth === 0) out += ' ';
+      braceDepth++;
+    } else if (ch === '}' && braceDepth > 0) {
+      braceDepth--;
+    } else if (braceDepth === 0) {
+      out += ch;
+    }
+  }
+
+  return out;
+}
+
+function isLikelyJsxOpeningTagContext(linePrefix: string, tagMatch: RegExpMatchArray): boolean {
+  const beforeOpen = linePrefix.slice(0, tagMatch.index ?? 0);
+  if (/[A-Za-z0-9_$)\]]$/.test(beforeOpen)) return false;
+
+  const innerText = tagMatch[0].slice(1, -1);
+  const bareText = stripQuotedAndBracedSegments(innerText);
+  if (bareText.includes('&&') || bareText.includes('||') || /\bextends\b/.test(bareText)) {
+    return false;
+  }
+  return true;
+}
+
 /**
  * Attaches HTML / JSX / TSX auto-closing tag insertion (`<div>` -> `<div>|</div>`) to a Monaco editor instance.
  */
@@ -1675,8 +1594,9 @@ export function attachAutoCloseTagBehavior(
     const model = editor.getModel?.();
     if (!model) return;
     const langId = typeof model.getLanguageId === 'function' ? model.getLanguageId() : '';
-    if (langId !== 'html' && langId !== 'javascript' && langId !== 'typescript' && langId !== 'xml')
-      return;
+    const isJsOrTs = langId === 'javascript' || langId === 'typescript';
+    if (langId !== 'html' && langId !== 'xml' && !isJsOrTs) return;
+    if (isJsOrTs && !isJsxModelUri(model.uri)) return;
 
     const lineNumber = change.range.startLineNumber;
     const afterCol = change.range.startColumn + 1;
@@ -1687,6 +1607,7 @@ export function attachAutoCloseTagBehavior(
       return;
     const tagMatch = linePrefix.match(/<([A-Za-z][A-Za-z0-9._:-]*)(?:\s+[^<>]*?)?>$/);
     if (!tagMatch) return;
+    if (isJsOrTs && !isLikelyJsxOpeningTagContext(linePrefix, tagMatch)) return;
     const tagName = tagMatch[1];
     if (VOID_HTML_TAGS.has(tagName.toLowerCase())) return;
 
@@ -1717,127 +1638,268 @@ export function attachAutoCloseTagBehavior(
   return sub || { dispose: () => {} };
 }
 
-function expandSimpleEmmet(abbr: string): string | null {
-  const clean = abbr.trim();
-  if (clean === '!' || clean === 'html:5') {
-    return [
-      '<!DOCTYPE html>',
-      '<html lang="en">',
-      '<head>',
-      '  <meta charset="UTF-8" />',
-      '  <meta name="viewport" content="width=device-width, initial-scale=1.0" />',
-      '  <title>${1:Document}</title>',
-      '</head>',
-      '<body>',
-      '  $0',
-      '</body>',
-      '</html>'
-    ].join('\n');
-  }
-  // Support tag#id.class1.class2*count and parent>child*count
-  const parts = clean.split('>');
-  if (parts.length > 3) return null;
-
-  const parseSegment = (
-    seg: string
-  ): { tag: string; id: string; classes: string[]; count: number } | null => {
-    const m = seg.match(
-      /^([a-zA-Z][a-zA-Z0-9-]*)?(?:#([a-zA-Z0-9_-]+))?((?:\.[a-zA-Z0-9_-]+)*)(?:\*(\d+))?$/
-    );
-    if (!m) return null;
-    const tag = m[1] || (m[2] || m[3] ? 'div' : '');
-    if (!tag) return null;
-    const id = m[2] || '';
-    const classes = m[3] ? m[3].slice(1).split('.').filter(Boolean) : [];
-    const count = Math.min(12, Math.max(1, Number(m[4] || 1)));
-    if (parts.length === 1 && !m[2] && classes.length === 0 && !m[4]) return null;
-    return { tag, id, classes, count };
-  };
-
-  const parsed = parts.map(parseSegment);
-  if (parsed.some((p) => !p)) return null;
-
-  const renderNode = (idx: number, indent: string, tabStopRef: { n: number }): string => {
-    const node = parsed[idx]!;
-    const attrs = [
-      node.id ? ` id="${node.id}"` : '',
-      node.classes.length ? ` class="${node.classes.join(' ')}"` : ''
-    ].join('');
-    const lines: string[] = [];
-    for (let i = 0; i < node.count; i++) {
-      if (VOID_HTML_TAGS.has(node.tag.toLowerCase())) {
-        lines.push(`${indent}<${node.tag}${attrs} />`);
-      } else if (idx < parsed.length - 1) {
-        lines.push(
-          `${indent}<${node.tag}${attrs}>\n${renderNode(idx + 1, indent + '  ', tabStopRef)}\n${indent}</${node.tag}>`
-        );
-      } else {
-        const stop = `\${${tabStopRef.n}}`;
-        tabStopRef.n++;
-        lines.push(`${indent}<${node.tag}${attrs}>${stop}</${node.tag}>`);
-      }
-    }
-    return lines.join('\n');
-  };
-
-  return renderNode(0, '', { n: 1 });
+interface CssVarInfo {
+  value: string;
+  file: string;
 }
 
-function collectCssVariables(
-  files: Record<string, string>
-): Map<string, { value: string; file: string }> {
-  const vars = new Map<string, { value: string; file: string }>();
-  const re = /(--[a-zA-Z0-9_-]+)\s*:\s*([^;}\n]+)/g;
-  for (const [file, content] of Object.entries(files || {})) {
-    if (!/\.(?:css|scss|less|html)$/i.test(file)) continue;
-    re.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(String(content || ''))) !== null) {
-      if (!vars.has(m[1])) {
-        vars.set(m[1], { value: m[2].trim(), file });
-      }
+interface CssFileCacheEntry {
+  content: string;
+  vars: Map<string, string>;
+}
+
+interface SqlColumnInfo {
+  name: string;
+  type: string;
+}
+
+interface SqlTableInfo {
+  table: string;
+  columns: SqlColumnInfo[];
+}
+
+interface SqlFileCacheEntry {
+  content: string;
+  tables: Map<string, SqlColumnInfo[]>;
+}
+
+interface SqlMergedSnapshot {
+  tables: SqlTableInfo[];
+  byLowerName: Map<string, SqlTableInfo>;
+}
+
+interface MonacoIntellisenseCache {
+  cssFiles: Map<string, CssFileCacheEntry>;
+  cssMerged: Map<string, CssVarInfo>;
+  cssDirty: boolean;
+  cssOrder: string[];
+  sqlFiles: Map<string, SqlFileCacheEntry>;
+  sqlCurrentContent: string | null;
+  sqlCurrentTables: Map<string, SqlColumnInfo[]>;
+  sqlMerged: SqlMergedSnapshot;
+  sqlDirty: boolean;
+  sqlOrder: string[];
+}
+
+const monacoIntellisenseCaches = new WeakMap<object, MonacoIntellisenseCache>();
+
+function getMonacoIntellisenseCache(monaco: object): MonacoIntellisenseCache {
+  let cache = monacoIntellisenseCaches.get(monaco);
+  if (!cache) {
+    cache = {
+      cssFiles: new Map(),
+      cssMerged: new Map(),
+      cssDirty: true,
+      cssOrder: [],
+      sqlFiles: new Map(),
+      sqlCurrentContent: null,
+      sqlCurrentTables: new Map(),
+      sqlMerged: { tables: [], byLowerName: new Map() },
+      sqlDirty: true,
+      sqlOrder: []
+    };
+    monacoIntellisenseCaches.set(monaco, cache);
+  }
+  return cache;
+}
+
+const CSS_VAR_FILE_RE = /\.(?:css|scss|less|html)$/i;
+const CSS_VAR_DECL_RE = /(--[a-zA-Z0-9_-]+)\s*:\s*([^;}\n]+)/g;
+const SQL_FILE_RE = /\.sql$/i;
+const SQL_CREATE_TABLE_RE =
+  /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?\s*\(([\s\S]*?)\)\s*;/gi;
+const SQL_CONSTRAINT_PREFIX_RE = /^(?:PRIMARY|FOREIGN|UNIQUE|CHECK|CONSTRAINT)\b/i;
+const SQL_COLUMN_RE = /^["`[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?\s+([A-Za-z0-9_()]+)/;
+
+function parseCssVariablesFromContent(content: string): Map<string, string> {
+  const vars = new Map<string, string>();
+  if (!content) return vars;
+  CSS_VAR_DECL_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = CSS_VAR_DECL_RE.exec(content)) !== null) {
+    if (!vars.has(m[1])) {
+      vars.set(m[1], m[2].trim());
     }
   }
   return vars;
 }
 
-function collectSqlSchemaTables(
+function collectCssVariables(
   files: Record<string, string>,
-  currentContent = ''
-): Array<{ table: string; columns: Array<{ name: string; type: string }> }> {
-  const tables = new Map<string, Array<{ name: string; type: string }>>();
-  const sources = [
-    ...Object.entries(files || {})
-      .filter(([f]) => /\.sql$/i.test(f))
-      .map(([, c]) => c),
-    currentContent
-  ];
-  const createTableRe =
-    /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?\s*\(([\s\S]*?)\)\s*;/gi;
+  cache: MonacoIntellisenseCache
+): Map<string, CssVarInfo> {
+  const sourceFiles = files || {};
+  const prevOrder = cache.cssOrder;
+  const cssFiles = cache.cssFiles;
+  let dirty = cache.cssDirty;
+  let matchIndex = 0;
+  let nextOrder: string[] | null = null;
 
-  for (const src of sources) {
-    if (!src) continue;
-    createTableRe.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = createTableRe.exec(src)) !== null) {
-      const tableName = m[1];
-      const body = m[2];
-      const cols: Array<{ name: string; type: string }> = [];
-      for (const rawLine of body.split(',')) {
-        const trimmed = rawLine.trim();
-        if (!trimmed || /^(?:PRIMARY|FOREIGN|UNIQUE|CHECK|CONSTRAINT)\b/i.test(trimmed)) continue;
-        const colMatch = trimmed.match(
-          /^["`[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?\s+([A-Za-z0-9_()]+)/
-        );
-        if (colMatch) {
-          cols.push({ name: colMatch[1], type: colMatch[2].toUpperCase() });
-        }
-      }
-      tables.set(tableName, cols);
+  for (const file of Object.keys(sourceFiles)) {
+    if (!CSS_VAR_FILE_RE.test(file)) continue;
+    const raw = sourceFiles[file];
+    const content = typeof raw === 'string' ? raw : String(raw || '');
+    const entry = cssFiles.get(file);
+    if (!entry || entry.content !== content) {
+      cssFiles.set(file, {
+        content,
+        vars: parseCssVariablesFromContent(content)
+      });
+      dirty = true;
     }
+    if (nextOrder !== null) {
+      nextOrder.push(file);
+    } else if (matchIndex >= prevOrder.length || prevOrder[matchIndex] !== file) {
+      nextOrder = prevOrder.slice(0, matchIndex);
+      nextOrder.push(file);
+      dirty = true;
+    }
+    matchIndex++;
   }
 
-  return Array.from(tables.entries()).map(([table, columns]) => ({ table, columns }));
+  if (matchIndex !== prevOrder.length) {
+    if (nextOrder === null) {
+      nextOrder = prevOrder.slice(0, matchIndex);
+    }
+    dirty = true;
+  }
+
+  if (nextOrder !== null) {
+    const activePaths = new Set(nextOrder);
+    for (const cachedPath of cssFiles.keys()) {
+      if (!activePaths.has(cachedPath)) {
+        cssFiles.delete(cachedPath);
+      }
+    }
+    cache.cssOrder = nextOrder;
+  }
+
+  if (dirty) {
+    const merged = new Map<string, CssVarInfo>();
+    for (const file of cache.cssOrder) {
+      const entry = cssFiles.get(file);
+      if (!entry) continue;
+      for (const [name, value] of entry.vars) {
+        if (!merged.has(name)) {
+          merged.set(name, { value, file });
+        }
+      }
+    }
+    cache.cssMerged = merged;
+    cache.cssDirty = false;
+  }
+
+  return cache.cssMerged;
+}
+
+function parseSqlTablesFromContent(content: string): Map<string, SqlColumnInfo[]> {
+  const tables = new Map<string, SqlColumnInfo[]>();
+  if (!content) return tables;
+  SQL_CREATE_TABLE_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = SQL_CREATE_TABLE_RE.exec(content)) !== null) {
+    const tableName = m[1];
+    const body = m[2];
+    const cols: SqlColumnInfo[] = [];
+    for (const rawLine of body.split(',')) {
+      const trimmed = rawLine.trim();
+      if (!trimmed || SQL_CONSTRAINT_PREFIX_RE.test(trimmed)) continue;
+      const colMatch = trimmed.match(SQL_COLUMN_RE);
+      if (colMatch) {
+        cols.push({ name: colMatch[1], type: colMatch[2].toUpperCase() });
+      }
+    }
+    tables.set(tableName, cols);
+  }
+  return tables;
+}
+
+function collectSqlSchemaTables(
+  files: Record<string, string>,
+  currentContent: string,
+  cache: MonacoIntellisenseCache
+): SqlMergedSnapshot {
+  const sourceFiles = files || {};
+  const prevOrder = cache.sqlOrder;
+  const sqlFiles = cache.sqlFiles;
+  let dirty = cache.sqlDirty;
+  let matchIndex = 0;
+  let nextOrder: string[] | null = null;
+
+  for (const file of Object.keys(sourceFiles)) {
+    if (!SQL_FILE_RE.test(file)) continue;
+    const raw = sourceFiles[file];
+    const content = typeof raw === 'string' ? raw : String(raw || '');
+    const entry = sqlFiles.get(file);
+    if (!entry || entry.content !== content) {
+      sqlFiles.set(file, {
+        content,
+        tables: parseSqlTablesFromContent(content)
+      });
+      dirty = true;
+    }
+    if (nextOrder !== null) {
+      nextOrder.push(file);
+    } else if (matchIndex >= prevOrder.length || prevOrder[matchIndex] !== file) {
+      nextOrder = prevOrder.slice(0, matchIndex);
+      nextOrder.push(file);
+      dirty = true;
+    }
+    matchIndex++;
+  }
+
+  if (matchIndex !== prevOrder.length) {
+    if (nextOrder === null) {
+      nextOrder = prevOrder.slice(0, matchIndex);
+    }
+    dirty = true;
+  }
+
+  if (nextOrder !== null) {
+    const activePaths = new Set(nextOrder);
+    for (const cachedPath of sqlFiles.keys()) {
+      if (!activePaths.has(cachedPath)) {
+        sqlFiles.delete(cachedPath);
+      }
+    }
+    cache.sqlOrder = nextOrder;
+  }
+
+  const normalizedCurrent = currentContent || '';
+  if (cache.sqlCurrentContent !== normalizedCurrent) {
+    cache.sqlCurrentContent = normalizedCurrent;
+    cache.sqlCurrentTables = parseSqlTablesFromContent(normalizedCurrent);
+    dirty = true;
+  }
+
+  if (dirty) {
+    const merged = new Map<string, SqlColumnInfo[]>();
+    for (const file of cache.sqlOrder) {
+      const entry = sqlFiles.get(file);
+      if (!entry) continue;
+      for (const [tableName, cols] of entry.tables) {
+        merged.set(tableName, cols);
+      }
+    }
+    for (const [tableName, cols] of cache.sqlCurrentTables) {
+      merged.set(tableName, cols);
+    }
+
+    const tables: SqlTableInfo[] = [];
+    const byLowerName = new Map<string, SqlTableInfo>();
+    for (const [table, columns] of merged) {
+      const info: SqlTableInfo = { table, columns };
+      tables.push(info);
+      const lower = table.toLowerCase();
+      if (!byLowerName.has(lower)) {
+        byLowerName.set(lower, info);
+      }
+    }
+    cache.sqlMerged = { tables, byLowerName };
+    cache.sqlDirty = false;
+  }
+
+  return cache.sqlMerged;
 }
 
 const SQL_KEYWORDS = [
@@ -1984,43 +2046,143 @@ export function initializeMonacoIntelligence(
   if (!monaco.languages?.registerCompletionItemProvider) return;
   const CIK = monaco.languages.CompletionItemKind || {};
   const CITR = monaco.languages.CompletionItemInsertTextRule || {};
+  const cache = getMonacoIntellisenseCache(monaco);
 
-  // 3. HTML Emmet abbreviation expansion
+  // 3. Emmet 2.0 abbreviation expansion (HTML, JSX/TSX, CSS, SCSS, Less)
+  const buildEmmetSuggestion = (
+    result: EmmetExpansionResult,
+    lineNumber: number,
+    docFence: string
+  ): Record<string, unknown> => ({
+    label: result.abbreviation,
+    kind: CIK.Snippet ?? 27,
+    detail: 'Emmet Abbreviation',
+    documentation: {
+      value: `\`\`\`${docFence}\n${result.preview}\n\`\`\``
+    },
+    insertText: result.expanded,
+    insertTextRules: CITR.InsertAsSnippet ?? 4,
+    sortText: `!0_${result.abbreviation}`,
+    range: {
+      startLineNumber: lineNumber,
+      startColumn: result.startColumn,
+      endLineNumber: lineNumber,
+      endColumn: result.endColumn
+    }
+  });
+
   monaco.languages.registerCompletionItemProvider('html', {
-    triggerCharacters: ['!', '.', '#', '*', '>'],
+    triggerCharacters: ['!', '.', '#', '*', '>', '+', ']', '}', ')'],
     provideCompletionItems(model: MonacoTextModelLike, position: MonacoPositionLike) {
-      const linePrefix = String(model.getLineContent(position.lineNumber) || '').slice(
-        0,
-        position.column - 1
-      );
-      const abbrMatch = linePrefix.match(/(?:^|\s)(!|html:5|[a-zA-Z.#][a-zA-Z0-9.#*>-]*)$/);
-      if (!abbrMatch) return { suggestions: [] };
-      const abbr = abbrMatch[1];
-      const expanded = expandSimpleEmmet(abbr);
-      if (!expanded) return { suggestions: [] };
-      const startCol = position.column - abbr.length;
+      const result = getEmmetCompletionAtPosition(model, position, 'html');
+      if (!result) return { suggestions: [] };
       return {
-        suggestions: [
-          {
-            label: `${abbr} (Emmet)`,
-            kind: CIK.Snippet ?? 27,
-            detail: 'Emmet Abbreviation',
-            documentation: {
-              value: '```html\n' + expanded.replace(/\$\{\d+:?([^}]*)\}|\$0/g, '$1') + '\n```'
-            },
-            insertText: expanded,
-            insertTextRules: CITR.InsertAsSnippet ?? 4,
-            range: {
-              startLineNumber: position.lineNumber,
-              startColumn: startCol,
-              endLineNumber: position.lineNumber,
-              endColumn: position.column
-            }
-          }
-        ]
+        suggestions: [buildEmmetSuggestion(result, position.lineNumber, 'html')]
       };
     }
   });
+
+  for (const scriptLang of ['javascript', 'typescript'] as const) {
+    monaco.languages.registerCompletionItemProvider(scriptLang, {
+      triggerCharacters: ['.', '#', '*', '>', '+', ']', '}', ')'],
+      provideCompletionItems(model: MonacoTextModelLike, position: MonacoPositionLike) {
+        const relPath = fromWorkspaceModelUri(model.uri);
+        if (!relPath || !/\.(?:jsx|tsx)$/i.test(relPath)) {
+          return { suggestions: [] };
+        }
+        const result = getEmmetCompletionAtPosition(model, position, 'jsx');
+        if (!result) return { suggestions: [] };
+        const fence = relPath.toLowerCase().endsWith('.tsx') ? 'tsx' : 'jsx';
+        return {
+          suggestions: [buildEmmetSuggestion(result, position.lineNumber, fence)]
+        };
+      }
+    });
+  }
+
+  for (const cssLang of ['css', 'scss', 'less'] as const) {
+    monaco.languages.registerCompletionItemProvider(cssLang, {
+      triggerCharacters: ['-', '+', '!', '#'],
+      provideCompletionItems(model: MonacoTextModelLike, position: MonacoPositionLike) {
+        const result = getEmmetCompletionAtPosition(model, position, cssLang);
+        if (!result) return { suggestions: [] };
+        return {
+          suggestions: [buildEmmetSuggestion(result, position.lineNumber, cssLang)]
+        };
+      }
+    });
+  }
+
+  // 3b. Built-in & Workspace `.vscode/*.code-snippets` Completion Providers
+  const workspaceSnippetLoader = createWorkspaceSnippetLoader(parseJsoncSafe);
+  const SNIPPET_LANGUAGES = [
+    'html',
+    'css',
+    'scss',
+    'less',
+    'javascript',
+    'typescript',
+    'json',
+    'markdown',
+    'python',
+    'cpp',
+    'sql'
+  ] as const;
+
+  for (const snipLang of SNIPPET_LANGUAGES) {
+    monaco.languages.registerCompletionItemProvider(snipLang, {
+      provideCompletionItems(model: MonacoTextModelLike, position: MonacoPositionLike) {
+        const linePrefix = String(model.getLineContent(position.lineNumber) || '').slice(
+          0,
+          position.column - 1
+        );
+        // Avoid cluttering CSS `--var` custom property suggestions
+        if (
+          (snipLang === 'css' || snipLang === 'scss' || snipLang === 'less') &&
+          /(?:var\(\s*|--)[a-zA-Z0-9_-]*$/.test(linePrefix)
+        ) {
+          return { suggestions: [] };
+        }
+
+        const relPath = fromWorkspaceModelUri(model.uri);
+        const word = model.getWordUntilPosition(position);
+        const range = {
+          startLineNumber: position.lineNumber,
+          startColumn: word.startColumn,
+          endLineNumber: position.lineNumber,
+          endColumn: word.endColumn
+        };
+        const docFence =
+          relPath && relPath.toLowerCase().endsWith('.tsx')
+            ? 'tsx'
+            : relPath && relPath.toLowerCase().endsWith('.jsx')
+              ? 'jsx'
+              : snipLang;
+
+        const builtins = getBuiltinSnippetsForLanguage(snipLang, relPath);
+        const workspaceSnips = workspaceSnippetLoader
+          .getSnippets(getCurrentFiles())
+          .filter((s) => matchesSnippetScope(s.scopes, snipLang, relPath));
+
+        const suggestions: Array<Record<string, unknown>> = [];
+        for (const snip of [...workspaceSnips, ...builtins]) {
+          const isWorkspace = snip.source !== 'Built-in Snippet';
+          suggestions.push({
+            label: snip.prefix,
+            kind: CIK.Snippet ?? 27,
+            detail: isWorkspace ? `${snip.description} (${snip.source})` : snip.description,
+            documentation: {
+              value: `${snip.description}\n\n\`\`\`${docFence}\n${snip.preview}\n\`\`\``
+            },
+            insertText: snip.body,
+            insertTextRules: CITR.InsertAsSnippet ?? 4,
+            range
+          });
+        }
+        return { suggestions };
+      }
+    });
+  }
 
   // 4. Cross-file CSS Custom Property (`--var`) completions & hover
   for (const cssLang of ['css', 'scss', 'less']) {
@@ -2032,7 +2194,7 @@ export function initializeMonacoIntelligence(
           position.column - 1
         );
         if (!/(?:var\(\s*|--)[a-zA-Z0-9_-]*$/.test(linePrefix)) return { suggestions: [] };
-        const vars = collectCssVariables(getCurrentFiles());
+        const vars = collectCssVariables(getCurrentFiles(), cache);
         const word = model.getWordUntilPosition(position);
         const startCol = Math.max(1, linePrefix.lastIndexOf('--') + 1 || word.startColumn);
         const range = {
@@ -2063,7 +2225,7 @@ export function initializeMonacoIntelligence(
             const start = m.index + 1;
             const end = start + m[0].length;
             if (position.column >= start && position.column <= end) {
-              const info = collectCssVariables(getCurrentFiles()).get(m[0]);
+              const info = collectCssVariables(getCurrentFiles(), cache).get(m[0]);
               if (!info) return null;
               const hoverRange = monaco.Range
                 ? new monaco.Range(position.lineNumber, start, position.lineNumber, end)
@@ -2099,7 +2261,11 @@ export function initializeMonacoIntelligence(
         endLineNumber: position.lineNumber,
         endColumn: word.endColumn
       };
-      const tables = collectSqlSchemaTables(getCurrentFiles(), model.getValue?.() || '');
+      const { tables, byLowerName } = collectSqlSchemaTables(
+        getCurrentFiles(),
+        model.getValue?.() || '',
+        cache
+      );
       const linePrefix = String(model.getLineContent(position.lineNumber) || '').slice(
         0,
         position.column - 1
@@ -2107,7 +2273,7 @@ export function initializeMonacoIntelligence(
       const dotMatch = linePrefix.match(/([A-Za-z_][A-Za-z0-9_]*)\.[A-Za-z0-9_]*$/);
 
       if (dotMatch) {
-        const tableObj = tables.find((t) => t.table.toLowerCase() === dotMatch[1].toLowerCase());
+        const tableObj = byLowerName.get(dotMatch[1].toLowerCase());
         if (tableObj) {
           return {
             suggestions: tableObj.columns.map((col) => ({
@@ -2190,8 +2356,12 @@ export function initializeMonacoIntelligence(
             contents: [{ value: `\`\`\`sql\n${fn.sig}\n\`\`\`` }, { value: fn.doc }]
           };
         }
-        const tables = collectSqlSchemaTables(getCurrentFiles(), model.getValue?.() || '');
-        const table = tables.find((t) => t.table.toLowerCase() === word.word.toLowerCase());
+        const { byLowerName } = collectSqlSchemaTables(
+          getCurrentFiles(),
+          model.getValue?.() || '',
+          cache
+        );
+        const table = byLowerName.get(word.word.toLowerCase());
         if (table) {
           const cols = table.columns.map((c) => `  ${c.name} ${c.type}`).join(',\n');
           const tblRange = monaco.Range

@@ -55,10 +55,10 @@ const FONT_CDNS = ['https://cdn.jsdelivr.net', 'https://fonts.gstatic.com'];
 const PRESETS: Record<'strict' | 'balanced', PreviewCspSources> = {
   strict: {},
   balanced: {
-    scriptSrc: IMPORT_MAP_CDNS.slice(),
+    scriptSrc: [...IMPORT_MAP_CDNS],
     styleSrc: ['https://cdn.jsdelivr.net', 'https://fonts.googleapis.com'],
-    fontSrc: FONT_CDNS.slice(),
-    connectSrc: IMPORT_MAP_CDNS.slice(),
+    fontSrc: [...FONT_CDNS],
+    connectSrc: [...IMPORT_MAP_CDNS],
     imgSrc: ['https://cdn.jsdelivr.net']
   }
 };
@@ -120,7 +120,7 @@ const SOURCE_PATTERN =
   /^(?:https?:\/\/[A-Za-z0-9._~%-]+(?::\d{1,5})?(?:\/[^\s;,'"]*)?|data:|blob:|filesystem:)$/;
 
 function isSafeSource(source: string): boolean {
-  return ALLOWED_KEYWORDS.indexOf(source) !== -1 || SOURCE_PATTERN.test(source);
+  return ALLOWED_KEYWORDS.includes(source) || SOURCE_PATTERN.test(source);
 }
 
 function cleanSources(raw: unknown): string[] {
@@ -131,7 +131,7 @@ function cleanSources(raw: unknown): string[] {
     const source = value.trim();
     if (!source || source.length > MAX_SOURCE_LENGTH) continue;
     if (!isSafeSource(source)) continue;
-    if (out.indexOf(source) === -1) out.push(source);
+    if (!out.includes(source)) out.push(source);
   }
   return out;
 }
@@ -141,7 +141,7 @@ function unique(...lists: Array<string[] | undefined>): string[] {
   for (const list of lists) {
     if (!list) continue;
     for (const value of list) {
-      if (value && out.indexOf(value) === -1) out.push(value);
+      if (value && !out.includes(value)) out.push(value);
     }
   }
   return out;
@@ -206,14 +206,21 @@ export function buildPreviewPolicy(options: PreviewCspOptions = {}): string {
   // buildHtmlPreviewResponse in src/shell.ts). Without it, any project with
   // local ES modules fails to boot. `'unsafe-inline'` already allows inline
   // script, so this does not widen the practical attack surface.
-  const script = (): string[] =>
-    [self, 'data:', 'blob:', "'unsafe-inline'", "'unsafe-eval'"].concat(
-      sourcesFor(mode, allow, 'scriptSrc')
-    );
-  const style = (): string[] =>
-    [self, "'unsafe-inline'"].concat(sourcesFor(mode, allow, 'styleSrc'));
-  const withData = (key: keyof PreviewCspSources): string[] =>
-    [self, 'data:', 'blob:'].concat(sourcesFor(mode, allow, key));
+  const script = (): string[] => [
+    self,
+    'data:',
+    'blob:',
+    "'unsafe-inline'",
+    "'unsafe-eval'",
+    ...sourcesFor(mode, allow, 'scriptSrc')
+  ];
+  const style = (): string[] => [self, "'unsafe-inline'", ...sourcesFor(mode, allow, 'styleSrc')];
+  const withData = (key: keyof PreviewCspSources): string[] => [
+    self,
+    'data:',
+    'blob:',
+    ...sourcesFor(mode, allow, key)
+  ];
 
   return [
     directive('default-src', [self, 'data:', 'blob:']),
@@ -222,10 +229,10 @@ export function buildPreviewPolicy(options: PreviewCspOptions = {}): string {
     directive('script-src', script()),
     directive('style-src', style()),
     directive('img-src', withData('imgSrc')),
-    directive('font-src', [self, 'data:'].concat(sourcesFor(mode, allow, 'fontSrc'))),
+    directive('font-src', [self, 'data:', ...sourcesFor(mode, allow, 'fontSrc')]),
     directive('connect-src', withData('connectSrc')),
     directive('media-src', withData('mediaSrc')),
-    directive('worker-src', [self, 'blob:'].concat(sourcesFor(mode, allow, 'workerSrc'))),
+    directive('worker-src', [self, 'blob:', ...sourcesFor(mode, allow, 'workerSrc')]),
     directive('frame-src', withData('frameSrc')),
     directive('form-action', [self]),
     directive(
@@ -261,7 +268,7 @@ export function describePreviewNetwork(config: unknown): string[] {
       } catch (_) {
         continue;
       }
-      if (hosts.indexOf(host) === -1) hosts.push(host);
+      if (!hosts.includes(host)) hosts.push(host);
     }
   }
   return hosts;
@@ -283,7 +290,7 @@ export function buildPreviewShims(): string {
 (function () {
   'use strict';
   function memoryStorage() {
-    var data = new Map();
+    const data = new Map();
     return {
       getItem: function (k) { k = String(k); return data.has(k) ? data.get(k) : null; },
       setItem: function (k, v) { data.set(String(k), String(v)); },
@@ -316,9 +323,9 @@ export function buildPreviewShims(): string {
     }
   });
   function describeElement(el) {
-    var tag = el.tagName ? String(el.tagName).toLowerCase() : 'element';
-    var id = el.id ? '#' + String(el.id) : '';
-    var cls = typeof el.className === 'string' && el.className.trim()
+    const tag = el.tagName ? String(el.tagName).toLowerCase() : 'element';
+    const id = el.id ? '#' + String(el.id) : '';
+    const cls = typeof el.className === 'string' && el.className.trim()
       ? '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.')
       : '';
     return '<' + tag + id + cls + '>';
@@ -326,7 +333,7 @@ export function buildPreviewShims(): string {
   function serializeValue(arg, replMode) {
     if (arg === undefined) return 'undefined';
     if (arg === null) return 'null';
-    var t = typeof arg;
+    const t = typeof arg;
     if (t === 'string') return replMode ? JSON.stringify(arg) : arg;
     if (t === 'number' || t === 'boolean' || t === 'symbol') return String(arg);
     if (t === 'bigint') return String(arg) + 'n';
@@ -337,19 +344,17 @@ export function buildPreviewShims(): string {
     if (arg && typeof arg.nodeType === 'number' && arg.nodeType === 1) {
       return describeElement(arg);
     }
-    var seen = typeof WeakSet === 'function' ? new WeakSet() : null;
+    const seen = new WeakSet();
     try {
-      var out = JSON.stringify(arg, function (_key, val) {
+      const out = JSON.stringify(arg, function (_key, val) {
         if (typeof val === 'bigint') return String(val) + 'n';
         if (typeof val === 'function') return '[Function' + (val.name ? ': ' + val.name : '') + ']';
         if (typeof val === 'symbol') return String(val);
         if (val instanceof Error) return String(val.name || 'Error') + ': ' + String(val.message || '');
         if (val && typeof val.nodeType === 'number' && val.nodeType === 1) return describeElement(val);
         if (typeof val === 'object' && val !== null) {
-          if (seen) {
-            if (seen.has(val)) return '[Circular]';
-            seen.add(val);
-          }
+          if (seen.has(val)) return '[Circular]';
+          seen.add(val);
         }
         return val;
       });
@@ -364,10 +369,9 @@ export function buildPreviewShims(): string {
     return serializeValue(arg, false);
   }
   ['log', 'warn', 'error', 'info'].forEach(function (level) {
-    var orig = console[level];
+    const orig = console[level];
     if (typeof orig !== 'function') return;
-    console[level] = function () {
-      var args = Array.prototype.slice.call(arguments);
+    console[level] = function (...args) {
       try {
         parent.postMessage({
           type: 'codelab:preview-console',
@@ -377,53 +381,419 @@ export function buildPreviewShims(): string {
       } catch (err) {
         void err;
       }
-      return orig.apply(console, args);
+      return orig.call(console, ...args);
     };
   });
-  function showPreviewErrorOverlay(msg, stack) {
+  var _sourceMapCache = null;
+  function getPreviewSourceMaps() {
+    if (_sourceMapCache) return _sourceMapCache;
     try {
-      if (!document || !document.body) return;
-      var existing = document.getElementById('codelab-preview-error-overlay');
-      if (!existing) {
-        existing = document.createElement('div');
-        existing.id = 'codelab-preview-error-overlay';
-        existing.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(15,23,42,0.94);color:#f8fafc;font-family:ui-monospace,monospace;padding:24px;overflow:auto;';
-        document.body.appendChild(existing);
+      var el = document && document.getElementById ? document.getElementById('codelab-preview-sourcemaps') : null;
+      if (!el || !el.textContent) return {};
+      var parsed = JSON.parse(el.textContent);
+      if (parsed && typeof parsed === 'object') {
+        _sourceMapCache = parsed;
+        return _sourceMapCache;
       }
-      existing.textContent = '';
-      var topBar = document.createElement('div');
-      topBar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid rgba(248,113,113,0.28);';
-      var header = document.createElement('div');
-      header.style.cssText = 'color:#f87171;font-weight:700;font-size:14px;';
-      header.textContent = 'Runtime Error: ' + String(msg || 'Uncaught Error');
-      var closeBtn = document.createElement('button');
-      closeBtn.type = 'button';
-      closeBtn.textContent = 'Dismiss \u00d7';
-      closeBtn.style.cssText = 'background:rgba(255,255,255,0.08);color:#e2e8f0;border:1px solid rgba(255,255,255,0.16);border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer;font-family:inherit;';
-      closeBtn.onclick = function () { if (existing && existing.parentNode) existing.parentNode.removeChild(existing); };
-      topBar.appendChild(header);
-      topBar.appendChild(closeBtn);
-      var pre = document.createElement('pre');
-      pre.style.cssText = 'white-space:pre-wrap;font-size:12px;color:#cbd5e1;margin:0;line-height:1.55;';
-      pre.textContent = String(stack || msg || '');
-      existing.appendChild(topBar);
-      existing.appendChild(pre);
+    } catch (err) {
+      void err;
+    }
+    return {};
+  }
+  var _importMapCache = null;
+  function getPreviewImportMap() {
+    if (_importMapCache) return _importMapCache;
+    try {
+      var el = document && document.querySelector ? document.querySelector('script[type="importmap"]') : null;
+      if (!el || !el.textContent) return {};
+      var parsed = JSON.parse(el.textContent);
+      if (parsed && parsed.imports && typeof parsed.imports === 'object') {
+        _importMapCache = parsed.imports;
+        return _importMapCache;
+      }
+    } catch (err) {
+      void err;
+    }
+    return {};
+  }
+  function lookupSourceMapEntry(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string') return null;
+    var maps = getPreviewSourceMaps();
+    if (Object.hasOwn(maps, rawUrl)) return maps[rawUrl];
+    var clean = rawUrl.split('?')[0].split('#')[0];
+    if (Object.hasOwn(maps, clean)) return maps[clean];
+    var rel = '';
+    if (clean.indexOf('codelab://workspace/') === 0) {
+      rel = clean.slice('codelab://workspace/'.length);
+    } else if (clean.indexOf('/__preview/') !== -1) {
+      var idx = clean.indexOf('/__preview/');
+      var rest = clean.slice(idx + '/__preview/'.length);
+      var slash = rest.indexOf('/');
+      if (slash !== -1) rel = rest.slice(slash + 1);
+    } else if (rawUrl.indexOf('data:') === 0) {
+      var sm = /sourceURL(?:%3D|=)codelab(?:%3A%2F%2F|:\\/\\/)workspace(?:%2F|\\/)((?:(?!%0[aAdD]|[\\r\\n]).)+)/.exec(rawUrl);
+      if (sm && sm[1]) {
+        try {
+          rel = decodeURIComponent(sm[1]);
+        } catch (err) {
+          void err;
+          rel = sm[1];
+        }
+      }
+      if (!rel) {
+        var imp = getPreviewImportMap();
+        var keys = Object.keys(imp);
+        for (var ki = 0; ki < keys.length; ki++) {
+          var k = keys[ki];
+          var v = imp[k];
+          if (k.indexOf('@codelab-local/') === 0 && typeof v === 'string' && v.indexOf(rawUrl) === 0) {
+            rel = k.slice('@codelab-local/'.length);
+            break;
+          }
+        }
+      }
+    }
+    if (rel) {
+      var canon = 'codelab://workspace/' + rel.replace(/^\\/+/, '');
+      if (Object.hasOwn(maps, canon)) return maps[canon];
+    }
+    return null;
+  }
+  var _VLQ_MAP = {};
+  (function () {
+    var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    for (var i = 0; i < chars.length; i++) _VLQ_MAP[chars.charAt(i)] = i;
+  })();
+  function decodeOriginalPosition(map, genLine1, genCol1) {
+    try {
+      if (!map || typeof map.mappings !== 'string' || !genLine1 || genLine1 < 1) return null;
+      var lines = map.mappings.split(';');
+      var targetLine = genLine1 - 1;
+      if (targetLine >= lines.length) return null;
+      var targetCol = Math.max(0, (genCol1 || 1) - 1);
+      var origLine = 0;
+      var origCol = 0;
+      for (var ln = 0; ln <= targetLine; ln++) {
+        var segStr = lines[ln];
+        if (!segStr) continue;
+        var genCol = 0;
+        var best = null;
+        var first = null;
+        var pos = 0;
+        while (pos < segStr.length) {
+          if (segStr.charAt(pos) === ',') { pos++; continue; }
+          var fields = [];
+          while (pos < segStr.length && segStr.charAt(pos) !== ',') {
+            var res = 0;
+            var shift = 0;
+            var cont = true;
+            while (cont && pos < segStr.length) {
+              var ch = segStr.charAt(pos++);
+              if (!Object.hasOwn(_VLQ_MAP, ch)) return null;
+              var digit = _VLQ_MAP[ch];
+              cont = (digit & 32) !== 0;
+              res += (digit & 31) << shift;
+              shift += 5;
+            }
+            var neg = (res & 1) === 1;
+            var val = res >> 1;
+            fields.push(neg ? -val : val);
+          }
+          if (fields.length >= 4) {
+            genCol += fields[0];
+            origLine += fields[2];
+            origCol += fields[3];
+            if (ln === targetLine) {
+              var cand = { line: origLine + 1, origCol: origCol, genCol: genCol };
+              if (!first) first = cand;
+              if (genCol <= targetCol) best = cand;
+            }
+          }
+        }
+        if (ln === targetLine) {
+          var chosen = best || first;
+          if (!chosen) return null;
+          var colShift = best ? Math.max(0, targetCol - best.genCol) : 0;
+          return { line: chosen.line, col: Math.max(1, chosen.origCol + colShift + 1) };
+        }
+      }
+    } catch (err) {
+      void err;
+    }
+    return null;
+  }
+  function parsePreviewStackFrames(stack, fallbackFile, fallbackLine, fallbackCol) {
+    var rawFrames = [];
+    if (typeof stack === 'string' && stack) {
+      var lines = stack.split('\\n');
+      for (var i = 0; i < lines.length; i++) {
+        var line = lines[i];
+        var m = /^\\s*at\\s+(.+?)\\s+\\((.+?):(\\d+):(\\d+)\\)\\s*$/.exec(line);
+        if (m) {
+          rawFrames.push({ fn: m[1], rawUrl: m[2], genLine: Number(m[3]) || 1, genCol: Number(m[4]) || 1 });
+          continue;
+        }
+        m = /^\\s*at\\s+(.+?):(\\d+):(\\d+)\\s*$/.exec(line);
+        if (m) {
+          rawFrames.push({ fn: '', rawUrl: m[1], genLine: Number(m[2]) || 1, genCol: Number(m[3]) || 1 });
+          continue;
+        }
+        m = /^\\s*([^@]*)@(.+?):(\\d+):(\\d+)\\s*$/.exec(line);
+        if (m) {
+          rawFrames.push({ fn: m[1].trim(), rawUrl: m[2], genLine: Number(m[3]) || 1, genCol: Number(m[4]) || 1 });
+        }
+      }
+    }
+    if (rawFrames.length === 0 && fallbackFile) {
+      rawFrames.push({
+        fn: '',
+        rawUrl: String(fallbackFile),
+        genLine: Number(fallbackLine) || 1,
+        genCol: Number(fallbackCol) || 1
+      });
+    }
+    var workspaceFrames = [];
+    var externalFrames = [];
+    for (var fi = 0; fi < rawFrames.length; fi++) {
+      var rf = rawFrames[fi];
+      var entry = lookupSourceMapEntry(rf.rawUrl);
+      var isCanonical = rf.rawUrl.indexOf('codelab://workspace/') === 0;
+      if (entry || isCanonical) {
+        var filePath = (entry && entry.file) ? String(entry.file) : rf.rawUrl.slice('codelab://workspace/'.length);
+        var mapped = entry && entry.map ? decodeOriginalPosition(entry.map, rf.genLine, rf.genCol) : null;
+        var origLine = mapped ? mapped.line : rf.genLine;
+        var origCol = mapped ? mapped.col : rf.genCol;
+        var srcText = entry && typeof entry.source === 'string'
+          ? entry.source
+          : (entry && entry.map && Array.isArray(entry.map.sourcesContent) && typeof entry.map.sourcesContent[0] === 'string'
+              ? entry.map.sourcesContent[0]
+              : null);
+        workspaceFrames.push({
+          fn: rf.fn || '',
+          file: filePath,
+          line: origLine,
+          col: origCol,
+          mapped: Boolean(mapped),
+          source: srcText
+        });
+      } else {
+        externalFrames.push({
+          fn: rf.fn || '',
+          rawUrl: rf.rawUrl,
+          line: rf.genLine,
+          col: rf.genCol
+        });
+      }
+    }
+    return { workspace: workspaceFrames, external: externalFrames };
+  }
+  function openPreviewSourceInEditor(file, line, col) {
+    try {
+      parent.postMessage({
+        type: 'codelab:preview-open-source',
+        file: String(file || ''),
+        line: Math.max(1, Math.floor(Number(line) || 1)),
+        col: Math.max(1, Math.floor(Number(col) || 1))
+      }, '*');
     } catch (err) {
       void err;
     }
   }
+  function buildCodeSnippetEl(frame) {
+    if (!frame || typeof frame.source !== 'string') return null;
+    var allLines = frame.source.split('\\n');
+    if (allLines.length === 0) return null;
+    var target = Math.max(1, Math.min(allLines.length, frame.line || 1));
+    var start = Math.max(1, target - 3);
+    var end = Math.min(allLines.length, target + 3);
+    var wrap = document.createElement('div');
+    wrap.setAttribute('data-codelab-code-snippet', 'true');
+    wrap.setAttribute('data-codelab-open-source', 'true');
+    wrap.setAttribute('data-file', frame.file);
+    wrap.setAttribute('data-line', String(target));
+    wrap.setAttribute('data-col', String(frame.col || 1));
+    wrap.setAttribute('role', 'button');
+    wrap.setAttribute('tabindex', '0');
+    wrap.title = 'Click to open ' + frame.file + ':' + target + ':' + (frame.col || 1) + ' in editor';
+    wrap.style.cssText = 'background:#0b1220;border:1px solid rgba(148,163,184,0.22);border-radius:8px;overflow:auto;padding:8px 0;margin-top:8px;cursor:pointer;font-size:12px;line-height:1.55;';
+    var onOpen = function () { openPreviewSourceInEditor(frame.file, target, frame.col || 1); };
+    wrap.onclick = onOpen;
+    wrap.onkeydown = function (ev) { if (ev && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); onOpen(); } };
+    for (var ln = start; ln <= end; ln++) {
+      var isFail = ln === target;
+      var row = document.createElement('div');
+      if (isFail) row.setAttribute('data-codelab-failing-line', 'true');
+      row.style.cssText = 'display:flex;align-items:baseline;padding:1px 12px;white-space:pre;' + (isFail ? 'background:rgba(248,113,113,0.18);border-left:3px solid #f87171;padding-left:9px;color:#fff;' : 'color:#cbd5e1;');
+      var marker = document.createElement('span');
+      marker.style.cssText = 'display:inline-block;width:14px;flex:0 0 14px;color:#f87171;font-weight:700;user-select:none;';
+      marker.textContent = isFail ? '>' : ' ';
+      var num = document.createElement('span');
+      num.style.cssText = 'display:inline-block;min-width:34px;padding-right:12px;text-align:right;color:' + (isFail ? '#fca5a5' : '#64748b') + ';user-select:none;';
+      num.textContent = String(ln);
+      var codeSpan = document.createElement('span');
+      codeSpan.textContent = allLines[ln - 1] || '';
+      row.appendChild(marker);
+      row.appendChild(num);
+      row.appendChild(codeSpan);
+      wrap.appendChild(row);
+    }
+    return wrap;
+  }
+  function formatMappedPreviewStack(msg, parsed, rawStack) {
+    if (!parsed || (parsed.workspace.length === 0 && parsed.external.length === 0)) {
+      return rawStack || null;
+    }
+    var out = [String(msg || 'Error')];
+    for (var i = 0; i < parsed.workspace.length; i++) {
+      var wf = parsed.workspace[i];
+      out.push('    at ' + (wf.fn ? wf.fn + ' (' : '') + wf.file + ':' + wf.line + ':' + wf.col + (wf.fn ? ')' : ''));
+    }
+    for (var j = 0; j < parsed.external.length; j++) {
+      var ef = parsed.external[j];
+      out.push('    at ' + (ef.fn ? ef.fn + ' (' : '') + ef.rawUrl + ':' + ef.line + ':' + ef.col + (ef.fn ? ')' : ''));
+    }
+    return out.join('\\n');
+  }
+  function showPreviewErrorOverlay(msg, stack, fallbackFile, fallbackLine, fallbackCol) {
+    var parsed = parsePreviewStackFrames(stack, fallbackFile, fallbackLine, fallbackCol);
+    var topWorkspace = parsed.workspace.length > 0 ? parsed.workspace[0] : null;
+    var mappedStack = formatMappedPreviewStack(msg, parsed, stack);
+    try {
+      if (!document || !document.body) return { top: topWorkspace, stack: mappedStack };
+      var existing = document.getElementById('codelab-preview-error-overlay');
+      if (!existing) {
+        existing = document.createElement('div');
+        existing.id = 'codelab-preview-error-overlay';
+        existing.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(15,23,42,0.96);color:#f8fafc;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;padding:20px 24px;overflow:auto;box-sizing:border-box;';
+        document.body.appendChild(existing);
+      }
+      existing.textContent = '';
+      var topBar = document.createElement('div');
+      topBar.style.cssText = 'display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid rgba(248,113,113,0.32);';
+      var titleWrap = document.createElement('div');
+      titleWrap.style.cssText = 'min-width:0;flex:1;';
+      var badge = document.createElement('div');
+      badge.style.cssText = 'display:inline-block;background:rgba(248,113,113,0.18);color:#fca5a5;border:1px solid rgba(248,113,113,0.38);border-radius:4px;padding:2px 7px;font-size:11px;font-weight:700;margin-bottom:6px;text-transform:uppercase;letter-spacing:0.04em;';
+      badge.textContent = 'Runtime Error';
+      var header = document.createElement('div');
+      header.style.cssText = 'color:#f87171;font-weight:700;font-size:15px;word-break:break-word;';
+      header.textContent = String(msg || 'Uncaught Error');
+      titleWrap.appendChild(badge);
+      titleWrap.appendChild(header);
+      var closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.textContent = 'Dismiss \u00d7';
+      closeBtn.style.cssText = 'background:rgba(255,255,255,0.08);color:#e2e8f0;border:1px solid rgba(255,255,255,0.16);border-radius:6px;padding:5px 10px;font-size:11px;cursor:pointer;font-family:inherit;flex:0 0 auto;';
+      closeBtn.onclick = function () { if (existing && existing.parentNode) existing.parentNode.removeChild(existing); };
+      topBar.appendChild(titleWrap);
+      topBar.appendChild(closeBtn);
+      existing.appendChild(topBar);
+
+      if (parsed.workspace.length > 0) {
+        for (var wi = 0; wi < parsed.workspace.length; wi++) {
+          (function (frame, isPrimary) {
+            var card = document.createElement('div');
+            card.setAttribute('data-codelab-workspace-frame', 'true');
+            card.style.cssText = isPrimary
+              ? 'background:rgba(30,41,59,0.85);border:1px solid rgba(148,163,184,0.22);border-radius:10px;padding:12px 14px;margin-bottom:12px;'
+              : 'margin-bottom:6px;';
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.setAttribute('data-codelab-open-source', 'true');
+            btn.setAttribute('data-file', frame.file);
+            btn.setAttribute('data-line', String(frame.line));
+            btn.setAttribute('data-col', String(frame.col));
+            btn.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;text-align:left;background:' + (isPrimary ? 'transparent' : 'rgba(30,41,59,0.55)') + ';color:#f8fafc;border:' + (isPrimary ? 'none' : '1px solid rgba(148,163,184,0.16)') + ';border-radius:6px;padding:' + (isPrimary ? '0' : '7px 10px') + ';cursor:pointer;font-family:inherit;font-size:12px;';
+            var left = document.createElement('span');
+            left.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+            if (frame.fn) {
+              var fnSpan = document.createElement('span');
+              fnSpan.style.cssText = 'color:#93c5fd;font-weight:600;margin-right:8px;';
+              fnSpan.textContent = frame.fn;
+              left.appendChild(fnSpan);
+            }
+            var locSpan = document.createElement('span');
+            locSpan.style.cssText = 'color:#fde68a;text-decoration:underline;';
+            locSpan.textContent = frame.file + ':' + frame.line + ':' + frame.col;
+            left.appendChild(locSpan);
+            var openHint = document.createElement('span');
+            openHint.style.cssText = 'color:#94a3b8;font-size:11px;flex:0 0 auto;';
+            openHint.textContent = 'Open in editor \u2197';
+            btn.appendChild(left);
+            btn.appendChild(openHint);
+            btn.onclick = function () { openPreviewSourceInEditor(frame.file, frame.line, frame.col); };
+            card.appendChild(btn);
+            if (isPrimary) {
+              var snippetEl = buildCodeSnippetEl(frame);
+              if (snippetEl) card.appendChild(snippetEl);
+            }
+            existing.appendChild(card);
+          })(parsed.workspace[wi], wi === 0);
+        }
+      }
+
+      if (parsed.external.length > 0) {
+        var extSection = document.createElement('div');
+        extSection.style.cssText = 'margin-top:12px;';
+        var collapsedByDefault = parsed.workspace.length > 0;
+        var toggleBtn = document.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.setAttribute('data-codelab-toggle-external', 'true');
+        toggleBtn.setAttribute('aria-expanded', collapsedByDefault ? 'false' : 'true');
+        toggleBtn.style.cssText = 'background:rgba(255,255,255,0.06);color:#94a3b8;border:1px solid rgba(148,163,184,0.18);border-radius:6px;padding:5px 10px;font-size:11px;cursor:pointer;font-family:inherit;';
+        var extLabel = function (isOpen) {
+          return (isOpen ? 'Hide ' : 'Show ') + parsed.external.length + ' external ' + (parsed.external.length === 1 ? 'frame' : 'frames') + (isOpen ? ' \u25be' : ' \u25b8');
+        };
+        toggleBtn.textContent = extLabel(!collapsedByDefault);
+        var extList = document.createElement('div');
+        extList.setAttribute('data-codelab-external-frames', 'true');
+        extList.style.cssText = 'margin-top:8px;padding:8px 10px;background:rgba(15,23,42,0.7);border:1px solid rgba(148,163,184,0.14);border-radius:8px;font-size:11px;color:#94a3b8;display:' + (collapsedByDefault ? 'none' : 'block') + ';';
+        for (var ei = 0; ei < parsed.external.length; ei++) {
+          var ef = parsed.external[ei];
+          var eRow = document.createElement('div');
+          eRow.style.cssText = 'padding:2px 0;word-break:break-all;';
+          eRow.textContent = (ef.fn ? ef.fn + ' (' : '') + ef.rawUrl + ':' + ef.line + ':' + ef.col + (ef.fn ? ')' : '');
+          extList.appendChild(eRow);
+        }
+        toggleBtn.onclick = function () {
+          var isOpen = extList.style.display !== 'none';
+          extList.style.display = isOpen ? 'none' : 'block';
+          toggleBtn.setAttribute('aria-expanded', isOpen ? 'false' : 'true');
+          toggleBtn.textContent = extLabel(!isOpen);
+        };
+        extSection.appendChild(toggleBtn);
+        extSection.appendChild(extList);
+        existing.appendChild(extSection);
+      }
+
+      if (parsed.workspace.length === 0 && parsed.external.length === 0) {
+        var pre = document.createElement('pre');
+        pre.style.cssText = 'white-space:pre-wrap;font-size:12px;color:#cbd5e1;margin:0;line-height:1.55;';
+        pre.textContent = String(stack || msg || '');
+        existing.appendChild(pre);
+      }
+    } catch (err) {
+      void err;
+    }
+    return { top: topWorkspace, stack: mappedStack };
+  }
   window.addEventListener('error', function (event) {
     var msg = (event && event.message) ? event.message : 'Uncaught runtime error';
     var stack = (event && event.error && event.error.stack) ? String(event.error.stack) : '';
-    showPreviewErrorOverlay(msg, stack);
+    var rawFile = (event && event.filename) || null;
+    var rawLine = (event && event.lineno) || null;
+    var rawCol = (event && event.colno) || null;
+    var overlayRes = showPreviewErrorOverlay(msg, stack, rawFile, rawLine, rawCol) || {};
+    var topFrame = overlayRes.top || null;
     try {
       parent.postMessage({
         type: 'codelab:preview-error',
         message: msg,
-        file: (event && event.filename) || null,
-        line: (event && event.lineno) || null,
-        col: (event && event.colno) || null,
-        stack: stack || null
+        file: topFrame ? topFrame.file : rawFile,
+        line: topFrame ? topFrame.line : rawLine,
+        col: topFrame ? topFrame.col : rawCol,
+        mapped: Boolean(topFrame && topFrame.mapped),
+        stack: overlayRes.stack || stack || null
       }, '*');
     } catch (err) {
       void err;
@@ -433,15 +803,17 @@ export function buildPreviewShims(): string {
     var reason = event ? event.reason : null;
     var msg = reason && reason.message ? String(reason.message) : String(reason || 'Unhandled Promise Rejection');
     var stack = reason && reason.stack ? String(reason.stack) : '';
-    showPreviewErrorOverlay(msg, stack);
+    var overlayRes = showPreviewErrorOverlay(msg, stack, null, null, null) || {};
+    var topFrame = overlayRes.top || null;
     try {
       parent.postMessage({
         type: 'codelab:preview-error',
         message: msg,
-        file: null,
-        line: null,
-        col: null,
-        stack: stack || null
+        file: topFrame ? topFrame.file : null,
+        line: topFrame ? topFrame.line : null,
+        col: topFrame ? topFrame.col : null,
+        mapped: Boolean(topFrame && topFrame.mapped),
+        stack: overlayRes.stack || stack || null
       }, '*');
     } catch (err) {
       void err;
@@ -449,26 +821,26 @@ export function buildPreviewShims(): string {
   });
 
   // Virtual loopback bridge for fetch/XHR, link navigation, and SPA history in srcdoc/sandbox mode
-  var pendingFetches = new Map();
-  var fetchSeq = 0;
+  const pendingFetches = new Map();
+  let fetchSeq = 0;
   function parseLoopbackTarget(rawUrl) {
     if (!rawUrl || typeof rawUrl !== 'string') return null;
-    var trimmed = rawUrl.trim();
+    const trimmed = rawUrl.trim();
     if (!trimmed) return null;
-    var lower = trimmed.toLowerCase();
-    if (lower.indexOf('data:') === 0 || lower.indexOf('blob:') === 0 || lower.indexOf('mailto:') === 0 || lower.indexOf('tel:') === 0 || lower.indexOf('javascript:') === 0 || trimmed.charAt(0) === '#') return null;
-    if (lower.indexOf('http://') === 0 || lower.indexOf('https://') === 0) {
+    const lower = trimmed.toLowerCase();
+    if (lower.startsWith('data:') || lower.startsWith('blob:') || lower.startsWith('mailto:') || lower.startsWith('tel:') || lower.startsWith('javascript:') || trimmed.startsWith('#')) return null;
+    if (lower.startsWith('http://') || lower.startsWith('https://')) {
       try {
-        var u = new URL(trimmed);
+        const u = new URL(trimmed);
         if (u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '0.0.0.0') {
           return { port: u.port ? Number(u.port) : null, path: (u.pathname || '/') + (u.search || '') + (u.hash || '') };
         }
-        if (u.pathname && u.pathname.indexOf('/__preview/') === 0) {
-          var rest = u.pathname.slice('/__preview/'.length);
-          var slashIdx = rest.indexOf('/');
-          var portStr = slashIdx === -1 ? rest : rest.slice(0, slashIdx);
-          var subPath = slashIdx === -1 ? '/' : rest.slice(slashIdx);
-          var portNum = Number(portStr);
+        if (u.pathname && u.pathname.startsWith('/__preview/')) {
+          const rest = u.pathname.slice('/__preview/'.length);
+          const slashIdx = rest.indexOf('/');
+          const portStr = slashIdx === -1 ? rest : rest.slice(0, slashIdx);
+          const subPath = slashIdx === -1 ? '/' : rest.slice(slashIdx);
+          const portNum = Number(portStr);
           if (portNum > 0) {
             return { port: portNum, path: (subPath || '/') + (u.search || '') + (u.hash || '') };
           }
@@ -476,25 +848,25 @@ export function buildPreviewShims(): string {
       } catch (e) { void e; }
       return null;
     }
-    if (trimmed.indexOf('/__preview/') === 0) {
-      var restRel = trimmed.slice('/__preview/'.length);
-      var sIdx = restRel.indexOf('/');
-      var pStr = sIdx === -1 ? restRel : restRel.slice(0, sIdx);
-      var sPath = sIdx === -1 ? '/' : restRel.slice(sIdx);
-      var pNum = Number(pStr);
+    if (trimmed.startsWith('/__preview/')) {
+      const restRel = trimmed.slice('/__preview/'.length);
+      const sIdx = restRel.indexOf('/');
+      const pStr = sIdx === -1 ? restRel : restRel.slice(0, sIdx);
+      const sPath = sIdx === -1 ? '/' : restRel.slice(sIdx);
+      const pNum = Number(pStr);
       if (pNum > 0) {
         return { port: pNum, path: sPath || '/' };
       }
     }
-    var cleaned = trimmed.indexOf('./') === 0 ? trimmed.slice(2) : trimmed;
-    var pathPart = cleaned.charAt(0) === '/' ? cleaned : '/' + cleaned;
+    const cleaned = trimmed.startsWith('./') ? trimmed.slice(2) : trimmed;
+    const pathPart = cleaned.startsWith('/') ? cleaned : '/' + cleaned;
     return { port: null, path: pathPart };
   }
 
   function formatEvalError(err) {
     if (err instanceof Error) {
-      var name = err.name ? String(err.name) : 'Error';
-      var message = err.message ? String(err.message) : '';
+      const name = err.name ? String(err.name) : 'Error';
+      const message = err.message ? String(err.message) : '';
       return {
         error: message ? name + ': ' + message : name,
         stack: err.stack ? String(err.stack) : null
@@ -520,31 +892,78 @@ export function buildPreviewShims(): string {
     }
   }
 
+  function normalizeCssPath(raw) {
+    if (typeof raw !== 'string') return '';
+    return raw
+      .trim()
+      .replace(/\\\\/g, '/')
+      .split(/[?#]/)[0]
+      .replace(/^(?:\\.\\/)+/, '')
+      .replace(/^\\/+/, '');
+  }
+  function postCssUpdateAck(reqId, path, matched, count) {
+    try {
+      parent.postMessage({
+        type: 'codelab:preview-css-update-ack',
+        reqId: reqId,
+        path: path,
+        matched: Boolean(matched),
+        count: count
+      }, '*');
+    } catch (err) {
+      void err;
+    }
+  }
+
   window.addEventListener('message', function (event) {
     if (event && event.source && event.source !== window.parent) return;
-    var data = event && event.data;
+    const data = event && event.data;
     if (!data || typeof data !== 'object') return;
     if (data.type === 'codelab:preview-fetch-res' && data.reqId) {
-      var entry = pendingFetches.get(data.reqId);
+      const entry = pendingFetches.get(data.reqId);
       if (!entry) return;
       pendingFetches.delete(data.reqId);
       entry.resolve(data);
+    } else if (data.type === 'codelab:preview-css-update' && data.reqId && typeof data.path === 'string' && typeof data.css === 'string') {
+      var cssReqId = String(data.reqId);
+      var targetPath = normalizeCssPath(data.path);
+      var matchedCount = 0;
+      try {
+        if (targetPath && typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+          var styleNodes = document.querySelectorAll('style[data-codelab-css-path], style[data-codelab-css], style[data-codelab-href]');
+          for (var si = 0; si < styleNodes.length; si++) {
+            var styleEl = styleNodes[si];
+            if (!styleEl || typeof styleEl.getAttribute !== 'function') continue;
+            var attrPath = styleEl.getAttribute('data-codelab-css-path');
+            var candidatePath = attrPath
+              ? normalizeCssPath(attrPath)
+              : normalizeCssPath(styleEl.getAttribute('data-codelab-css') || styleEl.getAttribute('data-codelab-href') || '');
+            if (candidatePath && candidatePath === targetPath) {
+              styleEl.textContent = data.css;
+              matchedCount++;
+            }
+          }
+        }
+      } catch (cssErr) {
+        void cssErr;
+      }
+      postCssUpdateAck(cssReqId, targetPath, matchedCount > 0, matchedCount);
     } else if (data.type === 'codelab:preview-eval' && data.reqId && typeof data.code === 'string') {
-      var reqId = String(data.reqId);
-      var code = data.code;
-      var settled = false;
-      var finish = function (ok, payload) {
+      const reqId = String(data.reqId);
+      const code = data.code;
+      let settled = false;
+      const finish = function (ok, payload) {
         if (settled) return;
         settled = true;
         postEvalResult(reqId, ok, payload);
       };
       try {
-        var result;
+        let result;
         try {
           result = (0, eval)(code);
         } catch (syntaxErr) {
-          var trimmed = code.trim();
-          if (syntaxErr instanceof SyntaxError && trimmed.charAt(0) === '{' && trimmed.charAt(trimmed.length - 1) === '}') {
+          const trimmed = code.trim();
+          if (syntaxErr instanceof SyntaxError && trimmed.startsWith('{') && trimmed.endsWith('}')) {
             result = (0, eval)('(' + code + ')');
           } else {
             throw syntaxErr;
@@ -569,26 +988,26 @@ export function buildPreviewShims(): string {
   });
 
   if (typeof window.fetch === 'function') {
-    var origFetch = window.fetch.bind(window);
+    const origFetch = window.fetch.bind(window);
     window.fetch = function (input, init) {
-      var urlStr = typeof input === 'string' ? input : (input && typeof input.url === 'string' ? input.url : String(input || ''));
-      var target = parseLoopbackTarget(urlStr);
+      const urlStr = typeof input === 'string' ? input : (input && typeof input.url === 'string' ? input.url : String(input || ''));
+      const target = parseLoopbackTarget(urlStr);
       // Only bridge via postMessage when running inside a sandboxed/srcdoc document or targeting localhost
-      var isOpaque = false;
+      let isOpaque = false;
       try {
-        var lowerUrl = urlStr.toLowerCase();
-        var isLocalTarget = lowerUrl.indexOf('http://localhost') === 0 || lowerUrl.indexOf('http://127.0.0.1') === 0 || lowerUrl.indexOf('http://0.0.0.0') === 0;
+        const lowerUrl = urlStr.toLowerCase();
+        const isLocalTarget = lowerUrl.startsWith('http://localhost') || lowerUrl.startsWith('http://127.0.0.1') || lowerUrl.startsWith('http://0.0.0.0');
         isOpaque = (window.location.origin === 'null' || window.location.protocol === 'about:' || isLocalTarget);
       } catch (e) { isOpaque = true; void e; }
       if (!target || !isOpaque || window.parent === window) {
         return origFetch(input, init);
       }
       return new Promise(function (resolve, reject) {
-        var reqId = 'clf_' + (++fetchSeq) + '_' + Date.now();
-        var method = (init && init.method) || (input && input.method) || 'GET';
-        var headersObj = {};
+        const reqId = 'clf_' + (++fetchSeq) + '_' + Date.now();
+        const method = (init && init.method) || (input && input.method) || 'GET';
+        const headersObj = {};
         try {
-          var rawH = (init && init.headers) || (input && input.headers);
+          const rawH = (init && init.headers) || (input && input.headers);
           if (rawH) {
             if (typeof rawH.forEach === 'function') {
               rawH.forEach(function (v, k) { headersObj[k] = v; });
@@ -599,8 +1018,8 @@ export function buildPreviewShims(): string {
             }
           }
         } catch (e) { void e; }
-        var bodyStr = (init && init.body !== undefined && init.body !== null) ? String(init.body) : undefined;
-        var timer = setTimeout(function () {
+        const bodyStr = (init && init.body !== undefined && init.body !== null) ? String(init.body) : undefined;
+        const timer = setTimeout(function () {
           if (pendingFetches.has(reqId)) {
             pendingFetches.delete(reqId);
             origFetch(input, init).then(resolve, reject);
@@ -613,17 +1032,17 @@ export function buildPreviewShims(): string {
               reject(new TypeError(String(payload.error)));
               return;
             }
-            var status = Number(payload && payload.status) || 200;
-            var resHeaders = (payload && payload.headers) || { 'content-type': 'text/plain; charset=utf-8' };
-            var isNullBodyStatus = status === 101 || status === 204 || status === 205 || status === 304;
-            var rawBody = payload ? payload.body : undefined;
-            var isBinaryBody = rawBody instanceof ArrayBuffer || ArrayBuffer.isView(rawBody) || Object.prototype.toString.call(rawBody) === '[object ArrayBuffer]';
-            var body = (isNullBodyStatus || rawBody === null) ? null : (isBinaryBody ? rawBody : (rawBody !== undefined ? String(rawBody) : ''));
+            const status = Number(payload && payload.status) || 200;
+            const resHeaders = (payload && payload.headers) || { 'content-type': 'text/plain; charset=utf-8' };
+            const isNullBodyStatus = status === 101 || status === 204 || status === 205 || status === 304;
+            const rawBody = payload ? payload.body : undefined;
+            const isBinaryBody = rawBody instanceof ArrayBuffer || ArrayBuffer.isView(rawBody) || Object.prototype.toString.call(rawBody) === '[object ArrayBuffer]';
+            const body = (isNullBodyStatus || rawBody === null) ? null : (isBinaryBody ? rawBody : (rawBody !== undefined ? String(rawBody) : ''));
             try {
               resolve(new Response(body, { status: status, statusText: String((payload && payload.statusText) || 'OK'), headers: resHeaders }));
             } catch (err) {
               void err;
-              var decodeText = function () {
+              const decodeText = function () {
                 if (body === null || body === undefined) return '';
                 if (typeof body === 'string') return body;
                 if (body instanceof ArrayBuffer || ArrayBuffer.isView(body) || Object.prototype.toString.call(body) === '[object ArrayBuffer]') {
@@ -631,7 +1050,7 @@ export function buildPreviewShims(): string {
                 }
                 return String(body);
               };
-              var toArrayBuffer = function () {
+              const toArrayBuffer = function () {
                 if (body instanceof ArrayBuffer || Object.prototype.toString.call(body) === '[object ArrayBuffer]') {
                   return body.slice(0);
                 }
@@ -674,15 +1093,15 @@ export function buildPreviewShims(): string {
   // Intercept relative <a href> clicks so multi-page navigation works inside srcdoc/preview
   document.addEventListener('click', function (event) {
     if (!event || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    var el = event.target;
+    let el = event.target;
     while (el && el.tagName !== 'A') el = el.parentElement;
     if (!el || !el.getAttribute) return;
-    var href = el.getAttribute('href');
-    var targetAttr = el.getAttribute('target');
+    const href = el.getAttribute('href');
+    const targetAttr = el.getAttribute('target');
     if (!href || targetAttr === '_blank' || el.hasAttribute('download')) return;
-    var lowerHref = href.toLowerCase();
-    if (href.charAt(0) === '#' || lowerHref.indexOf('mailto:') === 0 || lowerHref.indexOf('tel:') === 0 || lowerHref.indexOf('javascript:') === 0 || lowerHref.indexOf('data:') === 0 || lowerHref.indexOf('blob:') === 0) return;
-    var parsed = parseLoopbackTarget(href);
+    const lowerHref = href.toLowerCase();
+    if (href.startsWith('#') || lowerHref.startsWith('mailto:') || lowerHref.startsWith('tel:') || lowerHref.startsWith('javascript:') || lowerHref.startsWith('data:') || lowerHref.startsWith('blob:')) return;
+    const parsed = parseLoopbackTarget(href);
     if (!parsed) return;
     event.preventDefault();
     try {
@@ -697,13 +1116,14 @@ export function buildPreviewShims(): string {
   // Sync SPA history.pushState / replaceState with the preview omni-address bar
   try {
     ['pushState', 'replaceState'].forEach(function (method) {
-      var orig = history[method];
+      const orig = history[method];
       if (typeof orig !== 'function') return;
-      history[method] = function (state, title, url) {
-        var ret;
-        try { ret = orig.apply(history, arguments); } catch (e) { void e; }
+      history[method] = function (...args) {
+        let ret;
+        try { ret = orig.call(history, ...args); } catch (e) { void e; }
+        const url = args[2];
         if (url !== undefined && url !== null) {
-          var parsed = parseLoopbackTarget(String(url));
+          const parsed = parseLoopbackTarget(String(url));
           if (parsed) {
             try {
               parent.postMessage({
