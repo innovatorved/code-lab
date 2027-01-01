@@ -6,7 +6,8 @@
 import {
   RASTER_IMAGE_MIME_BY_EXT,
   getRasterImageMimeType,
-  isAllowlistedRasterImage
+  isAllowlistedRasterImage,
+  normalizeWorkspacePath
 } from '@code-lab/core';
 
 declare const CodeLabLogger: any;
@@ -6217,22 +6218,34 @@ class CodeLabWorkbench {
       vfs._applySyncedChanges = function (vfsChanges) {
         const res = origApplySynced(vfsChanges);
         if (vfsChanges && typeof vfsChanges === 'object') {
-          self._fsSnapshotDirty = true;
+          let markedAny = false;
           const modified = vfsChanges.modifiedFiles;
           if (modified && typeof modified === 'object') {
-            for (const [p, data] of Object.entries(modified)) {
+            for (const [rawP, data] of Object.entries(modified)) {
+              const p = normalizeWorkspacePath(rawP);
+              if (!p) continue;
+              markedAny = true;
               self._markVfsPathDirty(p, data, false);
             }
           }
           if (Array.isArray(vfsChanges.deletedFiles)) {
-            for (const p of vfsChanges.deletedFiles) {
+            for (const rawP of vfsChanges.deletedFiles) {
+              const p = normalizeWorkspacePath(rawP);
+              if (!p) continue;
+              markedAny = true;
               self._markVfsPathDirty(p, null, true);
             }
           }
           if (Array.isArray(vfsChanges.createdDirs)) {
-            for (const d of vfsChanges.createdDirs) {
+            for (const rawD of vfsChanges.createdDirs) {
+              const d = normalizeWorkspacePath(rawD);
+              if (!d) continue;
+              markedAny = true;
               self._markVfsPathDirty(d, null, false);
             }
+          }
+          if (markedAny) {
+            self._fsSnapshotDirty = true;
           }
         }
         return res;
@@ -32979,14 +32992,20 @@ class CodeLabWorkbench {
     let changed = false;
 
     if (Array.isArray(createdDirs)) {
-      for (const dir of createdDirs) {
-        if (typeof dir === 'string' && dir.startsWith('/workspace/')) {
-          const relDir = dir.slice('/workspace/'.length);
-          if (relDir && !relDir.startsWith('.git') && !relDir.startsWith('node_modules')) {
-            if (!this.folders.has(relDir)) {
-              this.folders.add(relDir);
-              changed = true;
-            }
+      for (const rawDir of createdDirs) {
+        const dir = normalizeWorkspacePath(rawDir);
+        if (!dir) continue;
+        const relDir = dir.slice('/workspace/'.length);
+        if (
+          relDir &&
+          relDir !== '.git' &&
+          !relDir.startsWith('.git/') &&
+          relDir !== 'node_modules' &&
+          !relDir.startsWith('node_modules/')
+        ) {
+          if (!this.folders.has(relDir)) {
+            this.folders.add(relDir);
+            changed = true;
           }
         }
         if (this.shell && this.shell.vfs && typeof this.shell.vfs.mkdirSync === 'function') {
@@ -33000,7 +33019,9 @@ class CodeLabWorkbench {
     }
 
     if (modifiedFiles && typeof modifiedFiles === 'object') {
-      for (const [absPath, rawData] of Object.entries(modifiedFiles)) {
+      for (const [rawAbsPath, rawData] of Object.entries(modifiedFiles)) {
+        const absPath = normalizeWorkspacePath(rawAbsPath);
+        if (!absPath) continue;
         if (this.shell && this.shell.vfs && typeof this.shell.vfs.writeFileSync === 'function') {
           try {
             const slashIdx = absPath.lastIndexOf('/');
@@ -33012,49 +33033,58 @@ class CodeLabWorkbench {
             _bootDebug('_applyWorkerVfsDiffToWorkspace writeFileSync failed', absPath, err);
           }
         }
-        if (absPath.startsWith('/workspace/')) {
-          const rel = absPath.slice('/workspace/'.length);
-          if (!rel || rel.startsWith('.git/') || rel.startsWith('node_modules/')) continue;
-          let textVal = '';
-          let isLikelyBinary = false;
-          if (typeof rawData === 'string') {
-            textVal = rawData;
-          } else if (rawData instanceof Uint8Array || ArrayBuffer.isView(rawData)) {
-            const bytes =
-              rawData instanceof Uint8Array
-                ? rawData
-                : new Uint8Array(rawData.buffer, rawData.byteOffset, rawData.byteLength);
-            const probeLen = Math.min(bytes.length, 512);
-            for (let i = 0; i < probeLen; i++) {
-              if (bytes[i] === 0) {
-                isLikelyBinary = true;
-                break;
-              }
-            }
-            if (!isLikelyBinary) {
-              textVal = _workbenchTextDecoder.decode(bytes);
+        const rel = absPath.slice('/workspace/'.length);
+        if (
+          !rel ||
+          rel === '.git' ||
+          rel.startsWith('.git/') ||
+          rel === 'node_modules' ||
+          rel.startsWith('node_modules/')
+        ) {
+          continue;
+        }
+        let textVal = '';
+        let isLikelyBinary = false;
+        if (typeof rawData === 'string') {
+          textVal = rawData;
+        } else if (rawData instanceof Uint8Array || ArrayBuffer.isView(rawData)) {
+          const bytes =
+            rawData instanceof Uint8Array
+              ? rawData
+              : new Uint8Array(rawData.buffer, rawData.byteOffset, rawData.byteLength);
+          const probeLen = Math.min(bytes.length, 512);
+          for (let i = 0; i < probeLen; i++) {
+            if (bytes[i] === 0) {
+              isLikelyBinary = true;
+              break;
             }
           }
-          if (!isLikelyBinary && this.files[rel] !== textVal) {
-            this.files[rel] = textVal;
-            const parts = rel.split('/');
-            let cur = '';
-            for (let i = 0; i < parts.length - 1; i++) {
-              cur = cur ? `${cur}/${parts[i]}` : parts[i];
-              this.folders.add(cur);
-            }
-            const model = this.models.get(rel);
-            if (model && typeof model.getValue === 'function' && model.getValue() !== textVal) {
-              model.setValue(textVal);
-            }
-            changed = true;
+          if (!isLikelyBinary) {
+            textVal = _workbenchTextDecoder.decode(bytes);
           }
+        }
+        const prevVal = this.files && Object.hasOwn(this.files, rel) ? this.files[rel] : undefined;
+        if (!isLikelyBinary && prevVal !== textVal) {
+          this.files[rel] = textVal;
+          const parts = rel.split('/');
+          let cur = '';
+          for (let i = 0; i < parts.length - 1; i++) {
+            cur = cur ? `${cur}/${parts[i]}` : parts[i];
+            this.folders.add(cur);
+          }
+          const model = this.models.get(rel);
+          if (model && typeof model.getValue === 'function' && model.getValue() !== textVal) {
+            model.setValue(textVal);
+          }
+          changed = true;
         }
       }
     }
 
     if (Array.isArray(deletedFiles)) {
-      for (const absPath of deletedFiles) {
+      for (const rawAbsPath of deletedFiles) {
+        const absPath = normalizeWorkspacePath(rawAbsPath);
+        if (!absPath) continue;
         if (this.shell && this.shell.vfs && typeof this.shell.vfs.unlinkSync === 'function') {
           try {
             this.shell.vfs.unlinkSync(absPath);
@@ -33062,24 +33092,22 @@ class CodeLabWorkbench {
             _bootDebug('_applyWorkerVfsDiffToWorkspace unlinkSync failed', absPath, err);
           }
         }
-        if (absPath.startsWith('/workspace/')) {
-          const rel = absPath.slice('/workspace/'.length);
-          if (rel && Object.hasOwn(this.files, rel)) {
-            delete this.files[rel];
-            const model = this.models.get(rel);
-            if (model) {
-              model.dispose();
-              this.models.delete(rel);
-            }
-            if (Array.isArray(this.openTabs)) {
-              const idx = this.openTabs.indexOf(rel);
-              if (idx !== -1) this.openTabs.splice(idx, 1);
-            }
-            if (this.activeFile === rel) {
-              this.activeFile = (this.openTabs && this.openTabs[0]) || null;
-            }
-            changed = true;
+        const rel = absPath.slice('/workspace/'.length);
+        if (rel && this.files && Object.hasOwn(this.files, rel)) {
+          delete this.files[rel];
+          const model = this.models.get(rel);
+          if (model) {
+            model.dispose();
+            this.models.delete(rel);
           }
+          if (Array.isArray(this.openTabs)) {
+            const idx = this.openTabs.indexOf(rel);
+            if (idx !== -1) this.openTabs.splice(idx, 1);
+          }
+          if (this.activeFile === rel) {
+            this.activeFile = (this.openTabs && this.openTabs[0]) || null;
+          }
+          changed = true;
         }
       }
     }

@@ -195,7 +195,10 @@ function createSimulatedWorkerHarness() {
     // Check dirty tracker output
     assert.ok(changes.createdDirs.includes('/workspace/sub'));
     assert.ok(changes.createdDirs.includes('/workspace/sub/deep'));
-    assert.ok(changes.createdDirs.includes(tmpDir));
+    assert.ok(
+      !changes.createdDirs.includes(tmpDir),
+      'non-workspace /tmp dirs must be excluded from dirty tracker'
+    );
     assert.ok(changes.createdDirs.includes('/workspace/dir-moved'));
     assert.ok(
       !changes.createdDirs.includes('/workspace/rm-dir'),
@@ -1106,6 +1109,173 @@ function createSimulatedWorkerHarness() {
       }
     } finally {
       restoreSpy();
+      restoreBlob();
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
+    }
+  });
+
+  await test('11. Worker VFS sync-back enforces canonical /workspace containment against JS payload and crafted postMessage', async () => {
+    const harness = createSimulatedWorkerHarness();
+    const restoreWorker = defineGlobal('Worker', harness.SimulatedWorker);
+    const restoreBlob = defineGlobal(
+      'Blob',
+      class MockBlob {
+        constructor(parts) {
+          this.parts = parts;
+        }
+      }
+    );
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+    URL.createObjectURL = () => 'blob:mock-containment-worker';
+    URL.revokeObjectURL = () => {};
+
+    try {
+      const vfs = runtime.createVirtualFs({
+        'app.js': `
+          const fs = require('fs');
+          fs.mkdirSync('/etc/canary-dir', { recursive: true });
+          fs.writeFileSync('/etc/canary.txt', 'outside-workspace-marker');
+          fs.writeFileSync('/workspace/../home/codelab/canary.txt', 'traversal-marker');
+          fs.unlinkSync('/usr/lib/python/codelab_test.py');
+          fs.mkdirSync('/workspace/safe-dir', { recursive: true });
+          fs.writeFileSync('/workspace/safe-dir/ok.txt', 'allowed-workspace-write');
+          fs.unlinkSync('/workspace/to-remove.txt');
+        `,
+        'to-remove.txt': 'delete-me'
+      });
+      vfs.mkdirSync('/usr/lib/python', { recursive: true });
+      vfs.writeFileSync('/usr/lib/python/codelab_test.py', '# seeded python test lib\n');
+
+      const res = await runtime.executeInWorker({
+        vfs,
+        entry: 'app.js',
+        mode: 'run'
+      });
+      assert.equal(res.ok, true, `expected ok execution, got stderr: ${res.stderr}`);
+      assert.equal(
+        vfs.existsSync('/etc/canary-dir'),
+        false,
+        '/etc/canary-dir must not exist on host'
+      );
+      assert.equal(
+        vfs.existsSync('/etc/canary.txt'),
+        false,
+        '/etc/canary.txt must not exist on host'
+      );
+      assert.equal(
+        vfs.existsSync('/home/codelab/canary.txt'),
+        false,
+        '/home/codelab/canary.txt must not exist on host'
+      );
+      assert.equal(
+        vfs.existsSync('/usr/lib/python/codelab_test.py'),
+        true,
+        'seeded /usr/lib/python/codelab_test.py must survive worker unlink'
+      );
+      assert.equal(vfs.existsSync('/workspace/safe-dir'), true, 'valid workspace dir must sync');
+      assert.equal(
+        vfs.readFileSync('/workspace/safe-dir/ok.txt', 'utf8'),
+        'allowed-workspace-write',
+        'valid workspace file must sync'
+      );
+      assert.equal(
+        vfs.existsSync('/workspace/to-remove.txt'),
+        false,
+        'valid workspace deletion must sync'
+      );
+
+      // Direct host _applySyncedChanges defense-in-depth (simulating crafted postMessage bypassing worker)
+      const revBeforeInvalid = vfs._getRevision();
+      const craftedModified = Object.create(null);
+      craftedModified['/etc/spoofed.txt'] = new TextEncoder().encode('spoofed');
+      craftedModified['/workspace/../home/codelab/spoofed.txt'] = new TextEncoder().encode('trav');
+      craftedModified['/workspace/__proto__'] = new TextEncoder().encode('pollute');
+      craftedModified['/workspace/sub/constructor/a.txt'] = new TextEncoder().encode('pollute');
+      craftedModified['/workspace/prototype/b.txt'] = new TextEncoder().encode('pollute');
+      craftedModified['/workspace/nul\0file.txt'] = new TextEncoder().encode('nul');
+      craftedModified['/workspace2/evil.txt'] = new TextEncoder().encode('prefix-bypass');
+
+      vfs._applySyncedChanges({
+        createdDirs: [
+          '/etc/spoofed-dir',
+          '/workspace/../etc/trav-dir',
+          '/workspace/__proto__',
+          '/workspace',
+          123
+        ],
+        modifiedFiles: craftedModified,
+        deletedFiles: ['/usr/lib/python/codelab_test.py', '/workspace/../etc/hosts']
+      });
+      assert.equal(
+        vfs._getRevision(),
+        revBeforeInvalid,
+        'all-invalid _applySyncedChanges batch must not advance host VFS revision'
+      );
+      assert.equal(vfs.existsSync('/etc/spoofed-dir'), false);
+      assert.equal(vfs.existsSync('/etc/spoofed.txt'), false);
+      assert.equal(vfs.existsSync('/home/codelab/spoofed.txt'), false);
+      assert.equal(vfs.existsSync('/workspace/__proto__'), false);
+      assert.equal(vfs.existsSync('/workspace2/evil.txt'), false);
+      assert.equal(vfs.existsSync('/usr/lib/python/codelab_test.py'), true);
+
+      // Crafted postMessage directly from a malicious Worker instance
+      runtime.destroyWorkerPool();
+      const restoreCraftedWorker = defineGlobal(
+        'Worker',
+        class CraftedPostMessageWorker {
+          postMessage(msg) {
+            if (msg && msg.type === 'execute') {
+              const modFiles = Object.create(null);
+              modFiles['/etc/direct-post.txt'] = new TextEncoder().encode('pwn');
+              modFiles['/workspace/../home/codelab/direct-post.txt'] = new TextEncoder().encode(
+                'pwn'
+              );
+              modFiles['/workspace/__proto__'] = new TextEncoder().encode('pwn');
+              modFiles['/workspace/from-crafted-ok.txt'] = new TextEncoder().encode('safe');
+              queueMicrotask(() => {
+                if (typeof this.onmessage === 'function') {
+                  this.onmessage({
+                    data: {
+                      requestId: msg.requestId,
+                      type: 'complete',
+                      result: {
+                        ok: true,
+                        exitCode: 0,
+                        stdout: '',
+                        stderr: '',
+                        vfsChanges: {
+                          createdDirs: ['/etc/direct-post-dir', '/workspace/from-crafted-dir'],
+                          modifiedFiles: modFiles,
+                          deletedFiles: ['/usr/lib/python/codelab_test.py']
+                        }
+                      }
+                    }
+                  });
+                }
+              });
+            }
+          }
+          terminate() {}
+        }
+      );
+      try {
+        await runtime.executeInWorker({ vfs, entry: 'app.js', mode: 'run' });
+        assert.equal(vfs.existsSync('/etc/direct-post-dir'), false);
+        assert.equal(vfs.existsSync('/etc/direct-post.txt'), false);
+        assert.equal(vfs.existsSync('/home/codelab/direct-post.txt'), false);
+        assert.equal(vfs.existsSync('/workspace/__proto__'), false);
+        assert.equal(vfs.existsSync('/usr/lib/python/codelab_test.py'), true);
+        assert.equal(vfs.existsSync('/workspace/from-crafted-dir'), true);
+        assert.equal(vfs.readFileSync('/workspace/from-crafted-ok.txt', 'utf8'), 'safe');
+      } finally {
+        runtime.destroyWorkerPool();
+        restoreCraftedWorker();
+      }
+    } finally {
+      runtime.destroyWorkerPool();
+      restoreWorker();
       restoreBlob();
       URL.createObjectURL = origCreateUrl;
       URL.revokeObjectURL = origRevokeUrl;

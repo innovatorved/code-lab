@@ -8,24 +8,32 @@
 
 import {
   PosixPath,
+  WORKSPACE_ROOT,
+  normalizeWorkspacePath,
   globToRegExp,
   matchGlobLinear,
   matchesGlob,
   type GlobToRegExpOptions,
-  type MatchGlobLinearOptions
+  type MatchGlobLinearOptions,
+  type NormalizeWorkspacePathOptions
 } from '../packages/core/src/path';
 
 export {
   PosixPath,
+  WORKSPACE_ROOT,
+  normalizeWorkspacePath,
   globToRegExp,
   matchGlobLinear,
   matchesGlob,
   type GlobToRegExpOptions,
-  type MatchGlobLinearOptions
+  type MatchGlobLinearOptions,
+  type NormalizeWorkspacePathOptions
 };
 
 const _pathNamespace = {
   PosixPath,
+  WORKSPACE_ROOT,
+  normalizeWorkspacePath,
   globToRegExp,
   matchGlobLinear,
   matchesGlob

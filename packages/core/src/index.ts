@@ -40,7 +40,10 @@ export {
 export {
   type GlobToRegExpOptions,
   type MatchGlobLinearOptions,
+  type NormalizeWorkspacePathOptions,
   PosixPath,
+  WORKSPACE_ROOT,
+  normalizeWorkspacePath,
   MAX_GLOB_PATTERN_LENGTH,
   normalizeGlobPattern,
   matchGlobLinear,
