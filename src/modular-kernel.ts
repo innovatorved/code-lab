@@ -65,6 +65,15 @@ export {
   syncTablistAria,
   TablistController
 } from '../packages/ui/src/tablist-controller';
+export {
+  type PanelFocusToken,
+  type PanelFocusGuardOptions,
+  type LiveLogControllerOptions,
+  type LiveLogSyncOptions,
+  type LiveLogSyncResult,
+  PanelFocusGuard,
+  LiveLogController
+} from '../packages/ui/src/panel-accessibility';
 
 const _capturedModularScriptSrc = captureCurrentScriptSrc();
 

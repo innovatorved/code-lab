@@ -79,3 +79,13 @@ export {
   syncTablistAria,
   TablistController
 } from './tablist-controller';
+
+export {
+  type PanelFocusToken,
+  type PanelFocusGuardOptions,
+  type LiveLogControllerOptions,
+  type LiveLogSyncOptions,
+  type LiveLogSyncResult,
+  PanelFocusGuard,
+  LiveLogController
+} from './panel-accessibility';
