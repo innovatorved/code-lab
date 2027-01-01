@@ -1,14 +1,12 @@
 /**
- * Standalone lazy chunk for modal/tab UI dialog controllers (`SettingsDialogController`
- * and `KeybindingsEditorController`). Bundled to `dist/chunks/ui-dialogs.js` by
- * `tools/bundle.js` and loaded on demand by `src/workbench.ts`.
+ * Standalone lazy chunk for `KeybindingsEditorController`, keybindings helpers,
+ * and its lazy-injected styles. Bundled to `dist/chunks/keybindings-editor.js`
+ * by `tools/bundle.js` and loaded on demand by `src/workbench.ts`.
  */
 
 import {
-  SETTINGS_COMPONENT_CSS,
-  SettingsDialogController
-} from '../../packages/ui/src/settings-dialog';
-import {
+  KEYBINDINGS_COMPONENT_CSS,
+  ensureKeybindingsStylesInjected,
   isLoneModifierKey,
   formatPortableChord,
   parseKeybindingsJsonc,
@@ -24,14 +22,6 @@ import {
 } from '../../packages/ui/src/keybindings-editor';
 
 export type {
-  SettingsScope,
-  SettingsInlineMountOptions,
-  SettingsOpenOptions,
-  SettingsResetAllConfirmationInfo,
-  SettingsDialogOptions
-} from '../../packages/ui/src/settings-dialog';
-
-export type {
   KeybindingRowSource,
   KeybindingRow,
   KeybindingConflict,
@@ -40,8 +30,8 @@ export type {
 } from '../../packages/ui/src/keybindings-editor';
 
 export {
-  SETTINGS_COMPONENT_CSS,
-  SettingsDialogController,
+  KEYBINDINGS_COMPONENT_CSS,
+  ensureKeybindingsStylesInjected,
   isLoneModifierKey,
   formatPortableChord,
   parseKeybindingsJsonc,
@@ -57,8 +47,8 @@ export {
 };
 
 export default {
-  SETTINGS_COMPONENT_CSS,
-  SettingsDialogController,
+  KEYBINDINGS_COMPONENT_CSS,
+  ensureKeybindingsStylesInjected,
   isLoneModifierKey,
   formatPortableChord,
   parseKeybindingsJsonc,

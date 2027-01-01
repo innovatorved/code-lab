@@ -2,8 +2,8 @@ import { test, expect } from '@playwright/test';
 
 /**
  * Real-browser regression suite verifying on-demand lazy chunk loading
- * for Settings/Keybindings (`dist/chunks/ui-dialogs.js`), SQL (`dist/code-lab-sql.umd.js`),
- * C++ (`dist/extensions/cpp.js`), and Python (`dist/extensions/python.js`),
+ * for Settings (`dist/chunks/settings-dialog.js`), Keybindings (`dist/chunks/keybindings-editor.js`),
+ * SQL (`dist/code-lab-sql.umd.js`), C++ (`dist/extensions/cpp.js`), and Python (`dist/extensions/python.js`),
  * plus graceful offline fallbacks when a chunk fails to load.
  */
 
@@ -13,7 +13,7 @@ test.describe('Lazy-loaded optional feature chunks', () => {
     await page.route('https://cdn.jsdelivr.net/**', (route) => route.abort());
   });
 
-  test('initial workbench load defers optional chunks and loads ui-dialogs, SQL, C++, and Python on demand', async ({
+  test('initial workbench load defers optional chunks and loads settings-dialog, keybindings-editor, SQL, C++, and Python on demand', async ({
     page
   }) => {
     const pageErrors: string[] = [];
@@ -27,28 +27,37 @@ test.describe('Lazy-loaded optional feature chunks', () => {
     await page.goto('/tests/browser/fixtures/');
     await expect(page.locator('.codelab-workbench')).toBeVisible();
 
-    // 1. Initial embed must NOT fetch any optional chunks
+    // 1. Initial embed must NOT fetch any optional chunks or inject keybindings styles
     const isRequested = (pattern: RegExp) => requestedUrls.some((u) => pattern.test(u));
-    expect(isRequested(/\/chunks\/ui-dialogs\.js/)).toBe(false);
+    expect(isRequested(/\/chunks\/settings-dialog\.js/)).toBe(false);
+    expect(isRequested(/\/chunks\/keybindings-editor\.js/)).toBe(false);
     expect(isRequested(/\/code-lab-sql\.umd\.js/)).toBe(false);
     expect(isRequested(/\/extensions\/cpp\.js/)).toBe(false);
     expect(isRequested(/\/extensions\/python\.js/)).toBe(false);
+    await expect(page.locator('style#codelab-ui-keybindings-styles')).toHaveCount(0);
 
-    // 2. Opening Settings fetches dist/chunks/ui-dialogs.js on demand
+    // 2. Opening Settings fetches ONLY dist/chunks/settings-dialog.js on demand
     await page.evaluate(() => (window as any).__codelabTest.ide.openSettings());
     await expect(page.locator('#cl-settings-host [data-role="settings-search"]')).toBeVisible();
-    const uiDialogLoadsAfterSettings = requestedUrls.filter((u) =>
-      /\/chunks\/ui-dialogs\.js/.test(u)
-    ).length;
-    expect(uiDialogLoadsAfterSettings).toBe(1);
+    expect(requestedUrls.filter((u) => /\/chunks\/settings-dialog\.js/.test(u)).length).toBe(1);
+    expect(requestedUrls.filter((u) => /\/chunks\/keybindings-editor\.js/.test(u)).length).toBe(0);
+    await expect(page.locator('style#codelab-ui-settings-styles')).toHaveCount(1);
+    await expect(page.locator('style#codelab-ui-keybindings-styles')).toHaveCount(0);
 
-    // 3. Opening Keyboard Shortcuts reuses the cached ui-dialogs chunk without re-fetching
+    // 3. Opening Keyboard Shortcuts fetches ONLY dist/chunks/keybindings-editor.js and injects styles once
     await page.evaluate(() => (window as any).__codelabTest.ide.showKeyboardShortcutsReference());
     await expect(page.locator('#cl-modal-slot [data-cl-kb-role="search"]')).toBeVisible();
-    const uiDialogLoadsAfterKb = requestedUrls.filter((u) =>
-      /\/chunks\/ui-dialogs\.js/.test(u)
-    ).length;
-    expect(uiDialogLoadsAfterKb).toBe(1);
+    expect(requestedUrls.filter((u) => /\/chunks\/settings-dialog\.js/.test(u)).length).toBe(1);
+    expect(requestedUrls.filter((u) => /\/chunks\/keybindings-editor\.js/.test(u)).length).toBe(1);
+    await expect(page.locator('style#codelab-ui-keybindings-styles')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#cl-modal-slot dialog.codelab-dialog')).toHaveCount(0);
+
+    // Reopening Keyboard Shortcuts reuses the cached chunk and keeps a single style element
+    await page.evaluate(() => (window as any).__codelabTest.ide.showKeyboardShortcutsReference());
+    await expect(page.locator('#cl-modal-slot [data-cl-kb-role="search"]')).toBeVisible();
+    expect(requestedUrls.filter((u) => /\/chunks\/keybindings-editor\.js/.test(u)).length).toBe(1);
+    await expect(page.locator('style#codelab-ui-keybindings-styles')).toHaveCount(1);
     await page.keyboard.press('Escape');
     await expect(page.locator('#cl-modal-slot dialog.codelab-dialog')).toHaveCount(0);
 
@@ -80,13 +89,14 @@ test.describe('Lazy-loaded optional feature chunks', () => {
     expect(pageErrors).toEqual([]);
   });
 
-  test('openSettings and showKeyboardShortcutsReference fall back gracefully when ui-dialogs chunk is unreachable', async ({
+  test('openSettings and showKeyboardShortcutsReference fall back gracefully when dialog chunks are unreachable', async ({
     page
   }) => {
     const pageErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
-    await page.route('**/chunks/ui-dialogs.js*', (route) => route.abort());
+    await page.route('**/chunks/settings-dialog.js*', (route) => route.abort());
+    await page.route('**/chunks/keybindings-editor.js*', (route) => route.abort());
 
     await page.goto('/tests/browser/fixtures/');
     await expect(page.locator('.codelab-workbench')).toBeVisible();

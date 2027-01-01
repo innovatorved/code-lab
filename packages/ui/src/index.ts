@@ -47,6 +47,8 @@ export {
   type KeybindingConflict,
   type ParsedKeybindingsFile,
   type KeybindingsEditorOptions,
+  KEYBINDINGS_COMPONENT_CSS,
+  ensureKeybindingsStylesInjected,
   isLoneModifierKey,
   formatPortableChord,
   parseKeybindingsJsonc,
