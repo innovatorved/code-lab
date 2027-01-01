@@ -697,7 +697,9 @@ export const SQL_STUDIO_CSS = `
   height: 100%;
 }
 .cl-sql-history-panel {
-  padding: 10px;
+  padding: 8px 10px;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 .cl-sql-schema-tree,
 .cl-sql-drawer-content {
@@ -919,10 +921,17 @@ export const SQL_STUDIO_CSS = `
 .cl-sql-drawer-subbar {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
   padding: 6px 10px;
   border-bottom: 1px solid var(--cl-border);
   background: var(--cl-bg-panel);
+  flex-shrink: 0;
+}
+.cl-sql-drawer-subtabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   flex-shrink: 0;
 }
 .cl-sql-drawer-subtab {
@@ -956,25 +965,55 @@ export const SQL_STUDIO_CSS = `
   font-size: 12px;
   color: var(--cl-fg);
 }
-.cl-sql-history-toolbar,
-.cl-sql-history-item__meta,
-.cl-sql-history-detail__meta {
+.cl-sql-history-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+.cl-sql-history-item__meta {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
 }
+.cl-sql-history-detail__meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .cl-sql-history-filter-input {
   flex: 1 1 180px;
-  min-width: 140px;
+  min-width: 120px;
+  max-width: 280px;
+  height: 26px;
+}
+.cl-sql-history-clear-btn {
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11px;
 }
 .cl-sql-subtab-chip {
-  padding: 4px 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 8px;
   border-radius: 4px;
   border: 1px solid var(--cl-border);
   background: var(--cl-bg-panel);
   color: var(--cl-fg-muted);
   font-size: 11px;
+  white-space: nowrap;
   cursor: pointer;
 }
 .cl-sql-subtab-chip.active,
@@ -986,28 +1025,28 @@ export const SQL_STUDIO_CSS = `
 }
 .cl-sql-history-split {
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(260px, 1.2fr);
+  grid-template-columns: minmax(200px, 0.72fr) minmax(320px, 1.45fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: 10px;
   min-height: 0;
   flex: 1 1 auto;
-}
-@media (max-width: 720px) {
-  .cl-sql-history-split {
-    grid-template-columns: 1fr;
-  }
+  overflow: hidden;
 }
 .cl-sql-history-list {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  height: 100%;
+  min-height: 0;
   overflow-y: auto;
-  max-height: 300px;
+  box-sizing: border-box;
 }
 .cl-sql-history-item {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
+  flex-shrink: 0;
   width: 100%;
   padding: 7px 9px;
   border-radius: 6px;
@@ -1038,24 +1077,86 @@ export const SQL_STUDIO_CSS = `
 .cl-sql-history-detail {
   display: flex;
   flex-direction: column;
-  padding: 10px;
+  gap: 6px;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  padding: 6px 10px;
   border-radius: 6px;
   border: 1px solid var(--cl-border);
   background: var(--cl-bg-elevated);
-  min-width: 0;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 .cl-sql-history-detail__header {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  min-width: 0;
+  gap: 8px;
+}
+.cl-sql-history-detail__actions {
+  flex-wrap: nowrap;
+}
+.cl-sql-history-detail__actions .codelab-btn {
+  height: 24px;
+  padding: 0 7px;
+  font-size: 11px;
+  white-space: nowrap;
 }
 .cl-sql-history-detail__sql {
   margin: 0;
-  max-height: 180px;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: auto;
+  padding: 5px 8px;
+  font-size: 11.5px;
+  line-height: 1.4;
   white-space: pre-wrap;
   word-break: break-word;
 }
 .cl-sql-history-detail__error {
   margin: 0;
+  flex-shrink: 0;
+  max-height: 44px;
+  overflow-y: auto;
+  padding: 4px 8px;
+  font-size: 11px;
+}
+@media (max-width: 720px) {
+  .cl-sql-drawer-subbar {
+    flex-wrap: wrap;
+  }
+  .cl-sql-history-toolbar {
+    flex-wrap: wrap;
+    flex-basis: 100%;
+    justify-content: flex-start;
+  }
+  .cl-sql-history-panel {
+    height: auto;
+    overflow: visible;
+  }
+  .cl-sql-history-split {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto;
+    overflow: visible;
+  }
+  .cl-sql-history-list {
+    height: auto;
+    max-height: 180px;
+  }
+  .cl-sql-history-detail {
+    height: auto;
+    overflow: visible;
+  }
+  .cl-sql-history-detail__header {
+    flex-wrap: wrap;
+  }
+  .cl-sql-history-detail__actions {
+    flex-wrap: wrap;
+  }
+  .cl-sql-history-detail__sql {
+    max-height: 200px;
+  }
 }
 `;
 

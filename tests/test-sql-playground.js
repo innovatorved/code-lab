@@ -2003,10 +2003,48 @@ async function main() {
       // Switch to History sub-view and verify rendering
       wb._sqlDrawerSubView = 'history';
       wb._renderDrawerBody();
-      const drawerHtml = mountEl.querySelector('#cl-drawer-body').innerHTML;
+      const drawerBodyEl = mountEl.querySelector('#cl-drawer-body');
+      const drawerHtml = drawerBodyEl.innerHTML;
       assert.ok(drawerHtml.includes('cl-sql-history-list'), 'history sub-view renders list');
       assert.ok(drawerHtml.includes('Restore to Editor'), 'restore button rendered');
       assert.ok(drawerHtml.includes('Re-run'), 're-run button rendered');
+
+      // Filter controls live inline in .cl-sql-drawer-subbar (not inside .cl-sql-history-panel)
+      const subbarEl = drawerBodyEl.querySelector('.cl-sql-drawer-subbar');
+      const historyPanelEl = drawerBodyEl.querySelector('.cl-sql-history-panel');
+      assert.ok(subbarEl, 'drawer subbar rendered');
+      assert.ok(
+        subbarEl.querySelector('.cl-sql-drawer-subtabs[role="tablist"]'),
+        'subtabs wrapped in role="tablist"'
+      );
+      assert.ok(
+        subbarEl.querySelector('#cl-sql-history-filter'),
+        'history search filter rendered inline in .cl-sql-drawer-subbar'
+      );
+      assert.ok(
+        subbarEl.querySelector('.cl-sql-history-status-filters'),
+        'status filter chips rendered inline in .cl-sql-drawer-subbar'
+      );
+      assert.ok(
+        subbarEl.querySelector('[data-cl-action="sql-history-clear"]'),
+        'clear button rendered inline in .cl-sql-drawer-subbar'
+      );
+      assert.equal(
+        historyPanelEl.querySelector('.cl-sql-history-toolbar'),
+        null,
+        'history panel does not render a separate toolbar row'
+      );
+
+      // Switching back to Results sub-view omits history toolbar from .cl-sql-drawer-subbar
+      wb._sqlDrawerSubView = 'results';
+      wb._renderDrawerBody();
+      assert.equal(
+        mountEl.querySelector('#cl-drawer-body .cl-sql-drawer-subbar .cl-sql-history-toolbar'),
+        null,
+        'Results sub-view does not render history filter controls in subbar'
+      );
+      wb._sqlDrawerSubView = 'history';
+      wb._renderDrawerBody();
 
       // Restore an older entry to the active editor
       const targetEntry = wb.sqlHistory[5];
