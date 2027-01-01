@@ -16,6 +16,8 @@ export * from './xterm-loader';
 export * from './intellisense-meta';
 export * from './templates';
 export * from './explorer-tree';
+export * from './web-preview-loader';
+export * from './scm-panel-loader';
 
 export type * from './diff-editor';
 export type { XtermAdapterOptions } from './xterm-adapter';
@@ -35,6 +37,8 @@ import * as xtermLoader from './xterm-loader';
 import * as intellisenseMeta from './intellisense-meta';
 import * as templates from './templates';
 import * as explorerTree from './explorer-tree';
+import * as webPreviewLoader from './web-preview-loader';
+import * as scmPanelLoader from './scm-panel-loader';
 
 export const CodeLabWorkbenchComponents = {
   ...icons,
@@ -45,5 +49,7 @@ export const CodeLabWorkbenchComponents = {
   ...xtermLoader,
   ...intellisenseMeta,
   ...templates,
-  ...explorerTree
+  ...explorerTree,
+  ...webPreviewLoader,
+  ...scmPanelLoader
 };

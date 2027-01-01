@@ -66,7 +66,12 @@ function getRuntimeModule() {
 }
 
 function getScmModule(): ScmModule | null {
-  if (_shellRoot.CodeLabScm) return _shellRoot.CodeLabScm as ScmModule;
+  if (
+    _shellRoot.CodeLabScm &&
+    typeof (_shellRoot.CodeLabScm as Record<string, unknown>).createGitState === 'function'
+  ) {
+    return _shellRoot.CodeLabScm as ScmModule;
+  }
   try {
     const scmSpec = './scm.js';
     if (typeof require !== 'undefined') return require(scmSpec) as ScmModule;
@@ -9674,7 +9679,19 @@ const COREUTILS = {
     }
 
     repoRoot = PosixPath.normalize(gitState.repoRoot || ctx.cwd);
-    const scmMod = getScmModule();
+    let scmMod = getScmModule();
+    if (
+      !scmMod &&
+      _shellRoot.CodeLabWorkbenchComponents &&
+      typeof (_shellRoot.CodeLabWorkbenchComponents as any).ensureScmPanelChunk === 'function'
+    ) {
+      try {
+        await (_shellRoot.CodeLabWorkbenchComponents as any).ensureScmPanelChunk();
+        scmMod = getScmModule();
+      } catch (err) {
+        _shellLogger.debug('Lazy scm-panel chunk load skipped in git coreutil.', err);
+      }
+    }
 
     const buildIgnoreChecker = (liveMap) => {
       const rawIgnore =

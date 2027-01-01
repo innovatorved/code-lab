@@ -196,7 +196,10 @@ function main() {
   const themesTs = fs.readFileSync(path.join(ROOT, 'packages/ui/src/themes.ts'), 'utf8');
   const css = fs.readFileSync(path.join(ROOT, 'src/code-lab.css'), 'utf8');
   const workbenchTs = fs.readFileSync(path.join(ROOT, 'src/workbench.ts'), 'utf8');
-  const intellisenseTs = fs.readFileSync(path.join(ROOT, 'src/workbench/intellisense.ts'), 'utf8');
+  const intellisenseTs = fs.readFileSync(
+    path.join(ROOT, 'src/workbench/intellisense-meta.ts'),
+    'utf8'
+  );
   const xtermTs = fs.readFileSync(path.join(ROOT, 'src/workbench/xterm-adapter.ts'), 'utf8');
   const cloudIdeAstro = fs.readFileSync(
     path.join(ROOT, 'examples/cloud-ide/src/pages/index.astro'),

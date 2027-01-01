@@ -113,12 +113,15 @@ test('preview policy lives in exactly one module, shared with the service worker
   assert.ok(exists('src/csp.ts'), 'src/csp.ts must exist');
 
   const workbench = read('src/workbench.ts');
+  const webPreviewMethods = read('src/workbench/web-preview-methods.js');
   assert.ok(
-    workbench.includes('PreviewCsp.buildPreviewPolicy'),
+    workbench.includes('PreviewCsp.buildPreviewPolicy') ||
+      webPreviewMethods.includes('PreviewCsp.buildPreviewPolicy'),
     'workbench must build the policy from src/csp.ts'
   );
   assert.ok(
-    !/default-src 'self' data: blob:/.test(workbench),
+    !/default-src 'self' data: blob:/.test(workbench) &&
+      !/default-src 'self' data: blob:/.test(webPreviewMethods),
     'workbench must not inline its own preview policy'
   );
 
