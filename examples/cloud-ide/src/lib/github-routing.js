@@ -232,8 +232,7 @@
     var queryStr = params.toString();
     var noStorageRedirectUrl = rootUrl + (queryStr ? '?' + queryStr : '') + hash;
 
-    var origin =
-      locationLike && typeof locationLike.origin === 'string' ? locationLike.origin : '';
+    var origin = locationLike && typeof locationLike.origin === 'string' ? locationLike.origin : '';
     if (origin && typeof URL === 'function') {
       try {
         if (

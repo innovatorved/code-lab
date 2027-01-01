@@ -1498,7 +1498,11 @@ export class PythonToolchainManager {
           rawBytes instanceof Uint8Array
             ? rawBytes
             : ArrayBuffer.isView(rawBytes)
-              ? new Uint8Array(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength)
+              ? new Uint8Array(
+                  (rawBytes as ArrayBufferView).buffer,
+                  (rawBytes as ArrayBufferView).byteOffset,
+                  (rawBytes as ArrayBufferView).byteLength
+                )
               : enc.encode(typeof rawBytes === 'string' ? rawBytes : String(rawBytes ?? ''));
         const parentDir = filePath.slice(0, filePath.lastIndexOf('/')) || '/workspace';
         if (typeof vfs.mkdirSync === 'function' && !vfs.existsSync(parentDir)) {

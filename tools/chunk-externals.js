@@ -19,6 +19,7 @@ const UMBRELLA_BARE_SPECIFIERS = {
 };
 
 const UMBRELLA_EXACT_REL_PATHS = {
+  'src/chunk-loader.ts': 'CodeLabWorkbenchComponents',
   'src/workbench/icons.ts': 'CodeLabWorkbenchComponents',
   'src/workbench/intellisense-meta.ts': 'CodeLabWorkbenchComponents',
   'src/workbench/xterm-loader.ts': 'CodeLabWorkbenchComponents',

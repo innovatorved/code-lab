@@ -319,6 +319,14 @@ export function loadBrowserScriptChunk<T>(
       script.addEventListener('load', onLoad, { once: true });
       script.addEventListener('error', onError, { once: true });
       const timer = setTimeout(() => done(null, true), timeoutMs);
+      if (
+        !(typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0) &&
+        !(typeof gTimeout === 'number' && gTimeout > 0) &&
+        timer &&
+        typeof (timer as { unref?: () => void }).unref === 'function'
+      ) {
+        (timer as { unref: () => void }).unref();
+      }
     });
 
   const loadAttempt = async (scriptUrl: string): Promise<{ value: T | null; failed: boolean }> => {

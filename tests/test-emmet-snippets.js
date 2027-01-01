@@ -17,8 +17,9 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { DIST } = require('./helpers/load');
+const { DIST, loadCodeLab } = require('./helpers/load');
 
+loadCodeLab();
 const intel = require(path.join(DIST, 'chunks', 'intellisense.js'));
 
 let passed = 0;

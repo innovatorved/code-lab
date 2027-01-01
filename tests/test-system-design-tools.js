@@ -606,16 +606,19 @@ async function runSuite() {
     assert.equal(db.query('SELECT val FROM kv WHERE id = 2').get().val, 'two-replaced');
     assert.equal(db.query('SELECT * FROM kv').all().length, 4);
 
-    // Plain INSERT with duplicate PK appends and keeps first matching index for later REPLACE
-    db.run("INSERT INTO kv (id, val) VALUES (3, 'three-dup')");
-    assert.equal(db.query('SELECT val FROM kv WHERE id = 3').all().length, 2);
+    // Plain INSERT with duplicate PK enforces UNIQUE constraint; INSERT OR REPLACE updates in place
+    assert.throws(
+      () => db.run("INSERT INTO kv (id, val) VALUES (3, 'three-dup')"),
+      /UNIQUE constraint failed/i
+    );
+    assert.equal(db.query('SELECT val FROM kv WHERE id = 3').all().length, 1);
     db.run("INSERT OR REPLACE INTO kv (id, val) VALUES (3, 'three-first-replaced')");
     assert.deepEqual(
       db
         .query('SELECT val FROM kv WHERE id = 3')
         .all()
         .map((r) => r.val),
-      ['three-first-replaced', 'three-dup']
+      ['three-first-replaced']
     );
 
     // UPDATE of primary-key column rebuilds pkIndex (old key free, new key indexed)

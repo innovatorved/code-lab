@@ -1156,7 +1156,11 @@ function createSimulatedWorkerHarness() {
     assert.equal(vfs._getRevision(), revBefore, '_applyDelta must not increment revision');
     assert.deepEqual(dirty.createdDirs, [], '_applyDelta must suppress dir dirty tracking');
     assert.deepEqual(dirty.deletedFiles, [], '_applyDelta must suppress deleted file tracking');
-    assert.deepEqual(dirty.modifiedFiles, {}, '_applyDelta must suppress modified file tracking');
+    assert.deepEqual(
+      { ...dirty.modifiedFiles },
+      {},
+      '_applyDelta must suppress modified file tracking'
+    );
 
     // Mutate caller buffers to verify defensive copies
     uint8Payload[0] = 255;
@@ -1211,9 +1215,11 @@ function createSimulatedWorkerHarness() {
       'to-delete.txt': 'deleted-body'
     });
     vfs.mkdirSync('/workspace/keep-dir', { recursive: true });
-    vfs.writeFileSync('/tmp/revived.txt', 'old-deleted');
-    vfs.unlinkSync('/tmp/revived.txt');
-    assert.ok(vfs.getSnapshot().some((item) => item.path === '/tmp/revived.txt' && item.deleted));
+    vfs.writeFileSync('/workspace/revived.txt', 'old-deleted');
+    vfs.unlinkSync('/workspace/revived.txt');
+    assert.ok(
+      vfs.getSnapshot().some((item) => item.path === '/workspace/revived.txt' && item.deleted)
+    );
 
     const rev0 = vfs._getRevision();
     // Empty / non-object / deletedDirs-only batches must return current revision unchanged
@@ -1244,7 +1250,7 @@ function createSimulatedWorkerHarness() {
         '/workspace/brand-new.txt': 'fresh',
         '/workspace/u8.bin': u8,
         '/workspace/view.txt': view,
-        '/tmp/revived.txt': 'back-again'
+        '/workspace/revived.txt': 'back-again'
       },
       deletedFiles: ['/workspace/to-delete.txt', '/workspace/missing-file.txt'],
       deletedDirs: ['/workspace/keep-dir']
@@ -1295,7 +1301,7 @@ function createSimulatedWorkerHarness() {
     );
     assert.equal(deletedEntry.size, 'deleted-body'.length);
     assert.equal(
-      snap.some((item) => item.path === '/tmp/revived.txt' && item.deleted),
+      snap.some((item) => item.path === '/workspace/revived.txt' && item.deleted),
       false,
       're-upserted file must be cleared from deletedInspectorCache'
     );

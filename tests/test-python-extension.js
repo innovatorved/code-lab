@@ -2754,8 +2754,8 @@ ZeroDivisionError: division by zero
     assert.equal(replRes.code, 0, `python3 -i failed: ${replRes.stderr}`);
     assert.match(replRes.stdout, /Python 3\.12\.8/);
     assert.ok(replRes.stdout.includes('print(1)\n'));
-    assert.equal(calls.at(-1).repl, true);
-    assert.equal(calls.at(-1).source, 'print(1)');
+    const replExecCall = calls.find((c) => c.repl === true && c.source === 'print(1)');
+    assert.ok(replExecCall, 'expected REPL execute call for print(1)');
     assert.deepEqual(prompts, ['>>> ', '>>> ', '>>> ']);
     assert.ok(replStreamed.join('').includes('print(1)\n'));
     assert.equal(runStarts, 4, 'REPL invocations must not trigger resetPlots/onPythonRunStart');
@@ -2770,8 +2770,8 @@ ZeroDivisionError: division by zero
     const aliasReplRes = await aliasReplShell.execute('python -i');
     assert.equal(aliasReplRes.code, 0, `python -i failed: ${aliasReplRes.stderr}`);
     assert.ok(aliasReplRes.stdout.includes('print(4)\n'));
-    assert.equal(calls.at(-1).repl, true);
-    assert.equal(calls.at(-1).source, 'print(4)');
+    const aliasExecCall = calls.find((c) => c.repl === true && c.source === 'print(4)');
+    assert.ok(aliasExecCall, 'expected REPL execute call for print(4)');
   });
 
   await test('shell python3 preserves bare banner fast path and missing toolchain errors', async () => {
@@ -2830,6 +2830,7 @@ ZeroDivisionError: division by zero
       if (typeof window !== 'undefined' && origWindowCompiler !== undefined) {
         window.__codelabPythonCompiler = origWindowCompiler;
       }
+    }
   });
 
   await test('PythonToolchainManager._applyWorkerVfsChanges enforces /workspace containment and null-prototype modifiedFiles', () => {
@@ -2947,8 +2948,6 @@ ZeroDivisionError: division by zero
     }
   });
 
-  });
-
   console.log(
     '\n--- Suite 10: Persistent Python REPL, Multi-Line Buffering & Variables Drawer Tab ---'
   );
@@ -2959,7 +2958,8 @@ ZeroDivisionError: division by zero
     if (pyCheck.status !== 0) {
       return; // Skip only if host has no python3 binary
     }
-    const mgr = new pyExtMod.PythonToolchainManager();
+    const pyRuntimeMod = require(path.join(DIST, 'chunks', 'python-runtime.js'));
+    const mgr = pyRuntimeMod.createPythonToolchainRuntime({}, pyExtMod.BUILTIN_PYTHON_MODULES);
     const build = (source, repl = true, resetRepl = false) =>
       mgr._buildRunnerWrapper(
         source,

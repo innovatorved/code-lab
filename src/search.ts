@@ -219,10 +219,8 @@ export function computeMatchReplacement(
   const isWholeWord = Boolean(opts.wholeWord);
   const preserveCase = Boolean(opts.preserveCase);
 
-  const context =
-    contextOrRegex && !(contextOrRegex instanceof RegExp) ? contextOrRegex : null;
-  const providedRegex =
-    compiledRegex || (contextOrRegex instanceof RegExp ? contextOrRegex : null);
+  const context = contextOrRegex && !(contextOrRegex instanceof RegExp) ? contextOrRegex : null;
+  const providedRegex = compiledRegex || (contextOrRegex instanceof RegExp ? contextOrRegex : null);
 
   let rawReplacement = replacement;
   if (isRegex && query) {

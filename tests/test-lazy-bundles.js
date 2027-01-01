@@ -113,6 +113,18 @@ async function test(name, fn) {
         !/declare namespace NodeJS|codelab-ata-cache|VOID_HTML_TAGS/.test(src),
         `${label} must not inline heavy src/workbench/intellisense.ts`
       );
+      assert.ok(
+        !/codelab-preview-chrome|codelab-net-toolbar|codelab-port-status--crashed|PREVIEW_SHIM_MARKER/.test(
+          src
+        ),
+        `${label} must not inline Web Preview, Ports, Network Inspector, or src/csp.ts`
+      );
+      assert.ok(
+        !/codelab-scm-commit-btn|cl-clone-repo-url|cl-conflict-accept-both|CONFLICT_MARKER_RE/.test(
+          src
+        ),
+        `${label} must not inline Source Control, GitHub Clone, Merge Conflict, or src/scm.ts`
+      );
     }
     assert.ok(
       !/(?:^|\})\.xterm(?:\{|\.focus\b|\.enable-mouse-events\b)|(?:^|\})\.xterm-char-measure-element\{/.test(
@@ -124,9 +136,15 @@ async function test(name, fn) {
       !/\.cl-kb-modal\b|codelab-dialog--keybindings/.test(cssSrc),
       'dist/code-lab.css must not eagerly inline Keybindings Editor styles'
     );
+    assert.ok(
+      !/\.codelab-preview-chrome\{|\.codelab-net-toolbar\{|\.codelab-chaos-badge--warn\{/.test(
+        cssSrc
+      ),
+      'dist/code-lab.css must not inline scoped Web Preview / Ports / Network CSS'
+    );
   });
 
-  await test('lazy runtime chunks (xterm, isogit, settings-dialog, keybindings-editor, diff-editor, intellisense) are emitted in dist/chunks/ and synced to examples/cloud-ide', () => {
+  await test('lazy runtime chunks (xterm, isogit, settings-dialog, keybindings-editor, diff-editor, intellisense, sql-studio, web-preview, scm-panel) are emitted in dist/chunks/ and synced to examples/cloud-ide', () => {
     loadCodeLab();
     for (const chunk of [
       'xterm-runtime.js',
@@ -135,7 +153,9 @@ async function test(name, fn) {
       'keybindings-editor.js',
       'diff-editor.js',
       'intellisense.js',
-      'sql-studio.js'
+      'sql-studio.js',
+      'web-preview.js',
+      'scm-panel.js'
     ]) {
       const distChunk = path.join(DIST, 'chunks', chunk);
       assert.ok(fs.existsSync(distChunk), `Missing ${distChunk}`);
@@ -262,6 +282,47 @@ async function test(name, fn) {
         !sqlStudioMod.SQL_STUDIO_CSS.includes('\n  '),
       'dist/chunks/sql-studio.js must embed minified SQL_STUDIO_CSS'
     );
+    const previewMod = require(path.join(DIST, 'chunks', 'web-preview.js'));
+    assert.ok(
+      previewMod.WEB_PREVIEW_METHODS &&
+        typeof previewMod.WEB_PREVIEW_METHODS._renderWebPreview === 'function' &&
+        typeof previewMod.WEB_PREVIEW_METHODS._renderPortsPanel === 'function' &&
+        typeof previewMod.WEB_PREVIEW_METHODS._renderNetworkPanel === 'function',
+      'dist/chunks/web-preview.js must export WEB_PREVIEW_METHODS'
+    );
+    assert.equal(
+      typeof previewMod.ensureWebPreviewStylesInjected,
+      'function',
+      'dist/chunks/web-preview.js must export ensureWebPreviewStylesInjected'
+    );
+    assert.ok(
+      typeof previewMod.WEB_PREVIEW_CSS === 'string' &&
+        /\.codelab-preview-chrome/.test(previewMod.WEB_PREVIEW_CSS),
+      'dist/chunks/web-preview.js must embed minified Web Preview CSS'
+    );
+    assert.ok(
+      previewMod.CodeLabCsp && typeof previewMod.CodeLabCsp.buildPreviewPolicy === 'function',
+      'dist/chunks/web-preview.js must export CodeLabCsp'
+    );
+    const scmPanelSrc = fs.readFileSync(path.join(DIST, 'chunks', 'scm-panel.js'), 'utf8');
+    assert.ok(
+      !/GitPackIndex|ObjectTypeError|CheckoutConflictError/.test(scmPanelSrc),
+      'dist/chunks/scm-panel.js must not bundle isomorphic-git'
+    );
+    const scmPanelMod = require(path.join(DIST, 'chunks', 'scm-panel.js'));
+    assert.ok(
+      scmPanelMod.SCM_PANEL_METHODS &&
+        typeof scmPanelMod.SCM_PANEL_METHODS._renderScmSidebar === 'function' &&
+        typeof scmPanelMod.SCM_PANEL_METHODS.cloneRepo === 'function' &&
+        typeof scmPanelMod.SCM_PANEL_METHODS.showCloneRepoModal === 'function' &&
+        typeof scmPanelMod.SCM_PANEL_METHODS.pullGitHubChanges === 'function' &&
+        typeof scmPanelMod.SCM_PANEL_METHODS._registerMergeConflictCodeLens === 'function',
+      'dist/chunks/scm-panel.js must export SCM_PANEL_METHODS'
+    );
+    assert.ok(
+      scmPanelMod.CodeLabScm && typeof scmPanelMod.CodeLabScm.createGitState === 'function',
+      'dist/chunks/scm-panel.js must export CodeLabScm'
+    );
   });
 
   await test('dist/code-lab-sql.umd.js and dist/code-lab-sql.esm.js exclude studio exports and duplicate inline CSS', () => {
@@ -296,6 +357,47 @@ async function test(name, fn) {
   });
 
   await test('built SQL_EDITOR_CSS, SQL_STUDIO_CSS, and SETTINGS_COMPONENT_CSS are minified and shrink by >= 4.30 KB raw', () => {
+    const sqlSrc = fs.readFileSync(path.join(ROOT, 'packages/sql/src/styles.ts'), 'utf8');
+    const settingsSrc = fs.readFileSync(
+      path.join(ROOT, 'packages/ui/src/settings-dialog.ts'),
+      'utf8'
+    );
+    const sqlMatch = /export const SQL_EDITOR_CSS\s*=\s*`([\s\S]*?)`;/.exec(sqlSrc);
+    const sqlStudioMatch = /export const SQL_STUDIO_CSS\s*=\s*`([\s\S]*?)`;/.exec(sqlSrc);
+    const settingsMatch = /export const SETTINGS_COMPONENT_CSS\s*=\s*`([\s\S]*?)`;/.exec(
+      settingsSrc
+    );
+    assert.ok(sqlMatch, 'Expected SQL_EDITOR_CSS template literal in source');
+    assert.ok(sqlStudioMatch, 'Expected SQL_STUDIO_CSS template literal in source');
+    assert.ok(settingsMatch, 'Expected SETTINGS_COMPONENT_CSS template literal in source');
+
+    const sqlStudioMod = require(path.join(DIST, 'chunks', 'sql-studio.js'));
+    const settingsMod = require(path.join(DIST, 'chunks', 'settings-dialog.js'));
+    assert.equal(typeof sqlStudioMod.SQL_EDITOR_CSS, 'string');
+    assert.equal(typeof sqlStudioMod.SQL_STUDIO_CSS, 'string');
+    assert.equal(typeof settingsMod.SETTINGS_COMPONENT_CSS, 'string');
+    assert.ok(
+      sqlStudioMod.SQL_EDITOR_CSS.length > 0 && !sqlStudioMod.SQL_EDITOR_CSS.includes('\n  ')
+    );
+    assert.ok(
+      sqlStudioMod.SQL_STUDIO_CSS.length > 0 && !sqlStudioMod.SQL_STUDIO_CSS.includes('\n  ')
+    );
+    assert.ok(
+      settingsMod.SETTINGS_COMPONENT_CSS.length > 0 &&
+        !settingsMod.SETTINGS_COMPONENT_CSS.includes('\n  ')
+    );
+
+    const rawSourceBytes =
+      Buffer.byteLength(sqlMatch[1], 'utf8') +
+      Buffer.byteLength(sqlStudioMatch[1], 'utf8') +
+      Buffer.byteLength(settingsMatch[1], 'utf8');
+    const builtBytes =
+      Buffer.byteLength(sqlStudioMod.SQL_EDITOR_CSS, 'utf8') +
+      Buffer.byteLength(sqlStudioMod.SQL_STUDIO_CSS, 'utf8') +
+      Buffer.byteLength(settingsMod.SETTINGS_COMPONENT_CSS, 'utf8');
+    const savedKb = (rawSourceBytes - builtBytes) / 1024;
+    assert.ok(savedKb >= 4.3, `Expected >= 4.30 KB raw CSS savings, got ${savedKb.toFixed(2)} KB`);
+  });
 
   await test('esbuild metafile audit confirms 0 B umbrella duplication across all lazy chunks and fails if an umbrella module is re-bundled', async () => {
     const esbuild = require('esbuild');
@@ -414,8 +516,12 @@ async function test(name, fn) {
     assert.equal(typeof sqlStudioMod.SQL_STUDIO_CSS, 'string');
     assert.equal(typeof settingsMod.SETTINGS_COMPONENT_CSS, 'string');
     assert.equal(typeof kbMod.KEYBINDINGS_COMPONENT_CSS, 'string');
-    assert.ok(sqlStudioMod.SQL_EDITOR_CSS.length > 0 && !sqlStudioMod.SQL_EDITOR_CSS.includes('\n  '));
-    assert.ok(sqlStudioMod.SQL_STUDIO_CSS.length > 0 && !sqlStudioMod.SQL_STUDIO_CSS.includes('\n  '));
+    assert.ok(
+      sqlStudioMod.SQL_EDITOR_CSS.length > 0 && !sqlStudioMod.SQL_EDITOR_CSS.includes('\n  ')
+    );
+    assert.ok(
+      sqlStudioMod.SQL_STUDIO_CSS.length > 0 && !sqlStudioMod.SQL_STUDIO_CSS.includes('\n  ')
+    );
     assert.ok(
       settingsMod.SETTINGS_COMPONENT_CSS.length > 0 &&
         !settingsMod.SETTINGS_COMPONENT_CSS.includes('\n  ')
@@ -2468,6 +2574,151 @@ async function test(name, fn) {
     assert.equal(factoryCalls, 1);
     assert.equal(execCalls, 2);
     assert.equal(listCalls, 1);
+  });
+
+  await test('web-preview.js and scm-panel.js support URL override hooks, style injection, and Node/browser on-demand loading', async () => {
+    // 1. Node sync & async loading via CodeLabWorkbenchComponents
+    const sdk = loadCodeLab();
+    const wbComp = globalThis.CodeLabWorkbenchComponents;
+    assert.equal(typeof wbComp.ensureWebPreviewChunk, 'function');
+    assert.equal(typeof wbComp.ensureScmPanelChunk, 'function');
+    assert.equal(typeof wbComp.registerCodeLabMonacoThemes, 'function');
+    const wpNode = await wbComp.ensureWebPreviewChunk();
+    assert.ok(wpNode && typeof wpNode.ensureWebPreviewStylesInjected === 'function');
+    const spNode = await wbComp.ensureScmPanelChunk();
+    assert.ok(spNode && typeof spNode.SCM_PANEL_METHODS._renderScmSidebar === 'function');
+    assert.equal(typeof sdk.createGitState, 'function');
+    assert.equal(typeof sdk.computeGitStatus, 'function');
+    assert.equal(typeof sdk.stageFile, 'function');
+    assert.equal(typeof sdk.unstageFile, 'function');
+    assert.equal(typeof sdk.commitChanges, 'function');
+    assert.equal(typeof sdk.computeShortCommitHash, 'function');
+
+    // 2. Simulated browser URL overrides (__CODELAB_WEB_PREVIEW_URL__, __CODELAB_SCM_PANEL_URL__)
+    const { sandbox, env } = loadBundleInMockBrowser('code-lab.js', {
+      currentScriptSrc: 'https://cdn.example.test/dist/code-lab.js'
+    });
+    sandbox.__CODELAB_WEB_PREVIEW_URL__ = 'https://override.example.test/custom-web-preview.js';
+    sandbox.__CODELAB_SCM_PANEL_URL__ = 'https://override.example.test/custom-scm-panel.js';
+
+    const pWp = sandbox.CodeLabWorkbenchComponents.ensureWebPreviewChunk();
+    const pSp = sandbox.CodeLabWorkbenchComponents.ensureScmPanelChunk();
+    assert.equal(env.appendedScripts.length, 2);
+    assert.equal(env.appendedScripts[0].src, 'https://override.example.test/custom-web-preview.js');
+    assert.equal(env.appendedScripts[1].src, 'https://override.example.test/custom-scm-panel.js');
+
+    let stylesInjectedBeforeRender = false;
+    let renderedPreview = false;
+    sandbox.CodeLabWebPreview = {
+      WEB_PREVIEW_CSS: '.codelab-preview-chrome{display:flex}',
+      ensureWebPreviewStylesInjected() {
+        stylesInjectedBeforeRender = true;
+        return true;
+      },
+      CodeLabCsp: { buildPreviewPolicy: () => "default-src 'none'" },
+      WEB_PREVIEW_METHODS: {
+        _renderWebPreview() {
+          assert.equal(
+            stylesInjectedBeforeRender,
+            true,
+            'web-preview styles must be injected before panel DOM renders'
+          );
+          renderedPreview = true;
+        }
+      }
+    };
+    sandbox.CodeLabScmPanel = {
+      CodeLabScm: { createGitState: () => ({ initialized: true }) },
+      SCM_PANEL_METHODS: {
+        _renderScmSidebar() {
+          return 'scm-ok';
+        }
+      }
+    };
+    env.appendedScripts[0].dispatch('load');
+    env.appendedScripts[1].dispatch('load');
+    assert.ok(await pWp);
+    assert.ok(await pSp);
+
+    // Triggering _renderWebPreview injects styles before rendering
+    const proto = sandbox.CodeLab.CodeLabWorkbench.prototype;
+    proto._renderWebPreview.call({ container: null });
+    assert.equal(renderedPreview, true);
+  });
+
+  await test('Python/shell mount registers Monaco themes eagerly without fetching intellisense.js, web-preview.js, or scm-panel.js; opening .ts triggers intellisense', async () => {
+    const { sandbox, env } = loadBundleInMockBrowser('code-lab.js', {
+      currentScriptSrc: 'https://cdn.example.test/dist/code-lab.js'
+    });
+    const wbComp = sandbox.CodeLabWorkbenchComponents;
+    const definedThemes = [];
+    const mockMonaco = {
+      editor: {
+        defineTheme(name, data) {
+          definedThemes.push({ name, base: data.base });
+        }
+      }
+    };
+
+    // Custom themes work synchronously with ZERO chunk fetches
+    const themeName = wbComp.getMonacoThemeName('dark', mockMonaco);
+    assert.equal(themeName, 'codelab-dark-modern');
+    assert.ok(definedThemes.some((t) => t.name === 'codelab-dark-modern'));
+    assert.ok(definedThemes.some((t) => t.name === 'codelab-light-modern'));
+    assert.ok(definedThemes.some((t) => t.name === 'codelab-hc-black'));
+    assert.equal(
+      env.appendedScripts.length,
+      0,
+      'Monaco theme registration must not fetch intellisense.js'
+    );
+
+    // Python/shell workspace check: _workspaceNeedsIntellisense is false -> 0 fetches
+    const proto = sandbox.CodeLab.CodeLabWorkbench.prototype;
+    const pyWb = {
+      instanceId: 'py-1',
+      lang: 'py',
+      files: { 'main.py': 'print("hi")\n', 'run.sh': 'echo hi\n' },
+      activeFile: 'main.py',
+      monaco: mockMonaco,
+      logger: { debug() {} },
+      _destroyed: false,
+      _getPrimaryGroup: () => ({ editor: null }),
+      _fileNeedsIntellisense: proto._fileNeedsIntellisense,
+      _workspaceNeedsIntellisense: proto._workspaceNeedsIntellisense,
+      _ensureMonacoIntellisenseReady: proto._ensureMonacoIntellisenseReady,
+      _requestIntellisenseChunk: proto._requestIntellisenseChunk,
+      _attachMonacoIntellisense: proto._attachMonacoIntellisense
+    };
+    assert.equal(pyWb._workspaceNeedsIntellisense(), false);
+    assert.equal(env.appendedScripts.length, 0);
+
+    // Opening a .ts file triggers ensureIntellisenseChunk and initializes syncTsConfigToMonaco + WorkspaceAtaController
+    pyWb.files['app.ts'] = 'export const x: number = 1;\n';
+    assert.equal(pyWb._fileNeedsIntellisense('app.ts'), true);
+    let tsSynced = false;
+    let ataScanned = false;
+    pyWb._ensureMonacoIntellisenseReady();
+    assert.equal(env.appendedScripts.length, 1);
+    assert.ok(
+      env.appendedScripts[0].src.endsWith('/chunks/intellisense.js'),
+      `expected intellisense.js fetch, got ${env.appendedScripts[0].src}`
+    );
+    sandbox.CodeLabIntellisense = {
+      initializeMonacoIntelligence() {},
+      syncTsConfigToMonaco() {
+        tsSynced = true;
+      },
+      WorkspaceAtaController: class {
+        scheduleScan() {
+          ataScanned = true;
+        }
+      },
+      extractDocumentSymbols: () => []
+    };
+    env.appendedScripts[0].dispatch('load');
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(tsSynced, true, 'opening .ts file must run syncTsConfigToMonaco');
+    assert.equal(ataScanned, true, 'opening .ts file must initialize WorkspaceAtaController');
   });
 
   console.log('\n────────────────────────────────────────────────────────────────────────────');

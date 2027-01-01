@@ -410,7 +410,7 @@ async function main() {
           assert.equal(pill.getAttribute('aria-hidden'), 'true');
           assert.equal(toggleBtn.getAttribute('aria-controls'), 'cl-preview-console');
           assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false');
-          assert.match(toggleBtn.getAttribute('aria-label') || '', /Preview console, 0 messages/);
+          assert.match(toggleBtn.getAttribute('aria-label') || '', /Preview Console \(0 logs\)/);
 
           // Push 2 logs (1 normal, 1 error) and open console
           wb._previewViolationHandler({
@@ -422,7 +422,10 @@ async function main() {
           wb._togglePreviewConsole();
 
           assert.equal(toggleBtn.getAttribute('aria-expanded'), 'true');
-          assert.match(toggleBtn.getAttribute('aria-label') || '', /Preview console, 2 messages/);
+          assert.match(
+            toggleBtn.getAttribute('aria-label') || '',
+            /Preview Console \(2 logs, 1 error\)/
+          );
           assert.equal(pill.getAttribute('aria-hidden'), 'true');
 
           // Activate internal Close button inside #cl-preview-console

@@ -819,13 +819,13 @@ export class CodeLabDiffEditorManager {
       }
       const starterCode = currentStarterMap[file];
       const performRevert = () => {
+        this.closeInlineDiff({ restoreFocus: false });
+        focusCtrl.clearReturnFocus();
         if (typeof this.workbench.setFile === 'function') {
           this.workbench.setFile(file, starterCode);
         } else {
           this.syncFileToWorkbench(file, starterCode);
         }
-        this.closeInlineDiff({ restoreFocus: false });
-        focusCtrl.clearReturnFocus();
         this.workbench.openFile?.(file);
       };
       if (typeof this.workbench._openConfirmDialog === 'function') {
@@ -856,13 +856,13 @@ export class CodeLabDiffEditorManager {
         return;
       }
       const solutionCode = currentSolutionMap[file];
+      this.closeInlineDiff({ restoreFocus: false });
+      focusCtrl.clearReturnFocus();
       if (typeof this.workbench.setFile === 'function') {
         this.workbench.setFile(file, solutionCode);
       } else {
         this.syncFileToWorkbench(file, solutionCode);
       }
-      this.closeInlineDiff({ restoreFocus: false });
-      focusCtrl.clearReturnFocus();
       this.workbench.openFile?.(file);
     });
     diffContainer.querySelector('#cl-diff-close-btn')?.addEventListener('click', () => {

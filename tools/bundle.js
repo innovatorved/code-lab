@@ -375,7 +375,6 @@ const LAZY_BRIDGES_SNIPPET = esbuild
   );
   _defineLazyWorkbenchExports(
     [
-      'registerCodeLabMonacoThemes',
       'fromWorkspaceModelUri',
       'parseJsoncSafe',
       'syncTsConfigToMonaco',
@@ -393,7 +392,112 @@ const LAZY_BRIDGES_SNIPPET = esbuild
         ? CodeLabWorkbenchComponents.getIntellisenseChunkSync()
         : null;
     }
-  );`,
+  );
+  const _CL_UNSET = {};
+  let _clCspOverride = _CL_UNSET;
+  let _clScmOverride = _CL_UNSET;
+  const _getLazyCspMod = function () {
+    if (_clCspOverride !== _CL_UNSET) return _clCspOverride;
+    const _chunk =
+      CodeLabWorkbenchComponents &&
+      typeof CodeLabWorkbenchComponents.getWebPreviewChunkSync === 'function'
+        ? CodeLabWorkbenchComponents.getWebPreviewChunkSync()
+        : null;
+    return _chunk && _chunk.CodeLabCsp ? _chunk.CodeLabCsp : null;
+  };
+  const _scmIsoGitFallback = {
+    registerIsoGitRuntime: function (rt) {
+      if (
+        CodeLabWorkbenchComponents &&
+        typeof CodeLabWorkbenchComponents.registerIsoGitRuntimeFacade === 'function'
+      ) {
+        CodeLabWorkbenchComponents.registerIsoGitRuntimeFacade(rt);
+      }
+    },
+    configureIsoGitRuntimeUrl: function (url) {
+      if (
+        CodeLabWorkbenchComponents &&
+        typeof CodeLabWorkbenchComponents.configureIsoGitRuntimeUrlFacade === 'function'
+      ) {
+        CodeLabWorkbenchComponents.configureIsoGitRuntimeUrlFacade(url);
+      }
+    },
+    loadIsoGitRuntime: function (explicitUrl) {
+      if (
+        CodeLabWorkbenchComponents &&
+        typeof CodeLabWorkbenchComponents.loadIsoGitRuntimeFacade === 'function'
+      ) {
+        return CodeLabWorkbenchComponents.loadIsoGitRuntimeFacade(explicitUrl);
+      }
+      return Promise.resolve(null);
+    }
+  };
+  const _getLazyScmMod = function () {
+    if (_clScmOverride !== _CL_UNSET) return _clScmOverride;
+    const _chunk =
+      CodeLabWorkbenchComponents &&
+      typeof CodeLabWorkbenchComponents.getScmPanelChunkSync === 'function'
+        ? CodeLabWorkbenchComponents.getScmPanelChunkSync()
+        : null;
+    return _chunk && _chunk.CodeLabScm ? _chunk.CodeLabScm : _scmIsoGitFallback;
+  };
+  const _makeLazyModuleProxy = function (_getter) {
+    return new Proxy(
+      {},
+      {
+        get: function (_t, _prop) {
+          const _m = _getter();
+          return _m ? _m[_prop] : undefined;
+        },
+        has: function (_t, _prop) {
+          const _m = _getter();
+          return _m ? _prop in _m : false;
+        },
+        ownKeys: function () {
+          const _m = _getter();
+          return _m ? Reflect.ownKeys(_m) : [];
+        },
+        getOwnPropertyDescriptor: function (_t, _prop) {
+          const _m = _getter();
+          const _d = _m ? Object.getOwnPropertyDescriptor(_m, _prop) : undefined;
+          return _d ? Object.assign({}, _d, { configurable: true }) : undefined;
+        }
+      }
+    );
+  };
+  const CodeLabCsp = _makeLazyModuleProxy(_getLazyCspMod);
+  const CodeLabScm = _makeLazyModuleProxy(_getLazyScmMod);
+  const _makeLazyScmMethod = function (_method) {
+    return function () {
+      const _m = _getLazyScmMod();
+      if (_m && typeof _m[_method] === 'function') {
+        return _m[_method].apply(_m, arguments);
+      }
+      throw new Error(
+        '[CodeLab] ' +
+          _method +
+          '() is lazy-loaded in browsers. Call await CodeLabWorkbenchComponents.ensureScmPanelChunk() first.'
+      );
+    };
+  };
+  const _lazyCreateGitState = _makeLazyScmMethod('createGitState');
+  const _lazyComputeGitStatus = _makeLazyScmMethod('computeGitStatus');
+  const _lazyStageFile = _makeLazyScmMethod('stageFile');
+  const _lazyUnstageFile = _makeLazyScmMethod('unstageFile');
+  const _lazyCommitChanges = _makeLazyScmMethod('commitChanges');
+  const _lazyComputeShortCommitHash = _makeLazyScmMethod('computeShortCommitHash');
+  const _defineLazyGlobal = function (_host, _key, _getter, _setter) {
+    try {
+      Object.defineProperty(_host, _key, {
+        enumerable: true,
+        configurable: true,
+        get: _getter,
+        set: _setter
+      });
+    } catch (_err) {
+      void _err;
+    }
+  };`,
     { loader: 'js', minify: true }
   )
   .code.trim();
@@ -419,8 +523,7 @@ const BANNER = `/**
 const IIFE_BUNDLE = `${BANNER}(function (root) {
   'use strict';
 
-  // --- Module 0: Preview CSP, Structured Logger, Safe HTML & Leaf Engines ---
-${cspCode}
+  // --- Module 0: Structured Logger, Safe HTML & Leaf Engines ---
 ${loggerCode}
 ${pathCode}
 ${terminalLineControllerCode}
@@ -429,14 +532,12 @@ ${zipCode}
 ${storageCode}
 ${searchCode}
 ${diagnosticsCode}
-${scmCode}
 ${workbenchComponentsCode}
   root.CodeLabPath = CodeLabPath;
   root.CodeLabZip = CodeLabZip;
   root.CodeLabStorage = CodeLabStorage;
   root.CodeLabSearch = CodeLabSearch;
   root.CodeLabDiagnostics = CodeLabDiagnostics;
-  root.CodeLabScm = CodeLabScm;
   root.CodeLabWorkbenchComponents = CodeLabWorkbenchComponents;
 
   // --- Module 1: Runtime Engine ---
@@ -465,9 +566,11 @@ ${terminalCode}
   root.ansiToHtml = CodeLabTerminal.ansiToHtml;
   root.parseAnsiToHtml = CodeLabTerminal.parseAnsiToHtml;
 
-  // --- Module 3.5: Modular Packages (@code-lab/*) & Lazy SQL/UI Bridges ---
+  // --- Module 3.5: Modular Packages (@code-lab/*) & Lazy SQL/UI/Preview/SCM Bridges ---
 ${modularKernelCode}
 ${LAZY_BRIDGES_SNIPPET}
+  _defineLazyGlobal(root, 'CodeLabCsp', _getLazyCspMod, function (v) { _clCspOverride = v; });
+  _defineLazyGlobal(root, 'CodeLabScm', _getLazyScmMod, function (v) { _clScmOverride = v; });
   root.CodeLabModular = CodeLabModular;
   root.CodeLabNpmSpec = CodeLabModular;
   root.CodeLabSql = CodeLabSql;
@@ -623,12 +726,12 @@ ${umbrellaExtCode}
       createDiagnosticsStore: CodeLabDiagnostics.createDiagnosticsStore,
       CodeLabScm: CodeLabScm,
       scm: CodeLabScm,
-      createGitState: CodeLabScm.createGitState,
-      computeGitStatus: CodeLabScm.computeGitStatus,
-      stageFile: CodeLabScm.stageFile,
-      unstageFile: CodeLabScm.unstageFile,
-      commitChanges: CodeLabScm.commitChanges,
-      computeShortCommitHash: CodeLabScm.computeShortCommitHash,
+      createGitState: _lazyCreateGitState,
+      computeGitStatus: _lazyComputeGitStatus,
+      stageFile: _lazyStageFile,
+      unstageFile: _lazyUnstageFile,
+      commitChanges: _lazyCommitChanges,
+      computeShortCommitHash: _lazyComputeShortCommitHash,
       CodeLabWorkbenchComponents: CodeLabWorkbenchComponents,
       default: CodeLab
     });
@@ -638,8 +741,7 @@ ${umbrellaExtCode}
 
 const ESM_BUNDLE = `${BANNER}const _root = typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : {};
 
-// --- Module 0: Preview CSP, Structured Logger, Safe HTML & Leaf Engines ---
-${cspCode}
+// --- Module 0: Structured Logger, Safe HTML & Leaf Engines ---
 ${loggerCode}
 ${pathCode}
 ${terminalLineControllerCode}
@@ -648,14 +750,12 @@ ${zipCode}
 ${storageCode}
 ${searchCode}
 ${diagnosticsCode}
-${scmCode}
 ${workbenchComponentsCode}
 _root.CodeLabPath = CodeLabPath;
 _root.CodeLabZip = CodeLabZip;
 _root.CodeLabStorage = CodeLabStorage;
 _root.CodeLabSearch = CodeLabSearch;
 _root.CodeLabDiagnostics = CodeLabDiagnostics;
-_root.CodeLabScm = CodeLabScm;
 _root.CodeLabWorkbenchComponents = CodeLabWorkbenchComponents;
 
 // --- Module 1: Runtime Engine ---
@@ -684,9 +784,11 @@ _root.createTerminal = CodeLabTerminal.createTerminal;
 _root.ansiToHtml = CodeLabTerminal.ansiToHtml;
 _root.parseAnsiToHtml = CodeLabTerminal.parseAnsiToHtml;
 
-// --- Module 3.5: Modular Packages (@code-lab/*) & Lazy SQL/UI Bridges ---
+// --- Module 3.5: Modular Packages (@code-lab/*) & Lazy SQL/UI/Preview/SCM Bridges ---
 ${modularKernelCode}
 ${LAZY_BRIDGES_SNIPPET}
+_defineLazyGlobal(_root, 'CodeLabCsp', _getLazyCspMod, function (v) { _clCspOverride = v; });
+_defineLazyGlobal(_root, 'CodeLabScm', _getLazyScmMod, function (v) { _clScmOverride = v; });
 _root.CodeLabModular = CodeLabModular;
 _root.CodeLabNpmSpec = CodeLabModular;
 _root.CodeLabSql = CodeLabSql;
@@ -837,12 +939,12 @@ const diagnostics = CodeLabDiagnostics;
 const DiagnosticsStore = CodeLabDiagnostics.DiagnosticsStore;
 const createDiagnosticsStore = CodeLabDiagnostics.createDiagnosticsStore;
 const scm = CodeLabScm;
-const createGitState = CodeLabScm.createGitState;
-const computeGitStatus = CodeLabScm.computeGitStatus;
-const stageFile = CodeLabScm.stageFile;
-const unstageFile = CodeLabScm.unstageFile;
-const commitChanges = CodeLabScm.commitChanges;
-const computeShortCommitHash = CodeLabScm.computeShortCommitHash;
+const createGitState = _lazyCreateGitState;
+const computeGitStatus = _lazyComputeGitStatus;
+const stageFile = _lazyStageFile;
+const unstageFile = _lazyUnstageFile;
+const commitChanges = _lazyCommitChanges;
+const computeShortCommitHash = _lazyComputeShortCommitHash;
 
 export {
   CodeLab,
@@ -2449,7 +2551,7 @@ try {
   process.exit(1);
 }
 
-// 3c. Build lazy runtime chunks (@xterm/xterm + adapter + CSS, isomorphic-git + buffer, split UI dialogs, diff-editor, intellisense)
+// 3c. Build lazy runtime chunks (@xterm/xterm + adapter + CSS, isomorphic-git + buffer, split UI dialogs, diff-editor, intellisense, python-runtime, sql-studio, web-preview, scm-panel)
 (async () => {
   const CHUNKS_DIR = path.join(DIST_DIR, 'chunks');
   fs.mkdirSync(CHUNKS_DIR, { recursive: true });
@@ -2457,6 +2559,13 @@ try {
     const xtermCssPath = path.join(PKG_DIR, 'node_modules', '@xterm', 'xterm', 'css', 'xterm.css');
     const minXtermCss = fs.existsSync(xtermCssPath)
       ? minifyCss(fs.readFileSync(xtermCssPath, 'utf8'))
+      : '';
+    const webPreviewCssPath = path.join(SRC_DIR, 'workbench', 'web-preview.css');
+    const minWebPreviewCss = fs.existsSync(webPreviewCssPath)
+      ? minifyCss(fs.readFileSync(webPreviewCssPath, 'utf8')).replace(
+          /\[data-cl-theme=(light|dark|high-contrast)\]/g,
+          '[data-cl-theme="$1"]'
+        )
       : '';
     const chunkFooterJs = (globalName) =>
       `if(typeof module!=="undefined"&&module.exports)module.exports=${globalName};if(typeof globalThis!=="undefined")globalThis.${globalName}=${globalName};`;
@@ -2522,14 +2631,6 @@ try {
         footerJs: null
       },
       {
-        chunkName: 'ui-dialogs',
-        globalName: 'CodeLabUiDialogs',
-        cssTargets: ['SETTINGS_COMPONENT_CSS'],
-        define: null,
-        bannerJs: null,
-        footerJs: null
-      },
-      {
         chunkName: 'python-runtime',
         globalName: 'CodeLabPythonRuntime',
         cssTargets: null,
@@ -2545,10 +2646,34 @@ try {
         bannerJs: null,
         footerJs: null,
         entryOverride: 'packages/sql/src/studio-entry.ts'
+      },
+      {
+        chunkName: 'web-preview',
+        globalName: 'CodeLabWebPreview',
+        cssTargets: null,
+        define: { __CODELAB_WEB_PREVIEW_CSS__: JSON.stringify(minWebPreviewCss) },
+        bannerJs: null,
+        footerJs: null
+      },
+      {
+        chunkName: 'scm-panel',
+        globalName: 'CodeLabScmPanel',
+        cssTargets: null,
+        define: null,
+        bannerJs: null,
+        footerJs: null
       }
     ];
     const chunkMetafiles = [];
-    for (const { chunkName, globalName, cssTargets, define, bannerJs, footerJs, entryOverride } of CHUNKS) {
+    for (const {
+      chunkName,
+      globalName,
+      cssTargets,
+      define,
+      bannerJs,
+      footerJs,
+      entryOverride
+    } of CHUNKS) {
       const buildOpts = {
         entryPoints: [path.join(PKG_DIR, entryOverride || `src/chunks/${chunkName}.ts`)],
         bundle: true,
@@ -2577,7 +2702,7 @@ try {
     }
     assertNoUmbrellaDuplication(chunkMetafiles);
     console.log(
-      '✓ Built dist/chunks/{xterm-runtime,isogit-runtime,settings-dialog,keybindings-editor,diff-editor,intellisense}.js (0 B umbrella duplication)'
+      '✓ Built dist/chunks/{xterm-runtime,isogit-runtime,settings-dialog,keybindings-editor,diff-editor,intellisense,python-runtime,sql-studio,web-preview,scm-panel}.js (0 B umbrella duplication)'
     );
   } catch (e) {
     console.error('Failed to bundle lazy runtime chunks:', e.message);

@@ -39,8 +39,10 @@ import {
   getLanguageDisplayLabel,
   getLanguageDisplayLabelById,
   getMonacoLanguageForFile,
+  getMonacoThemeName,
   MONACO_LANGUAGE_LABELS,
   normalizeWorkspaceRelPath,
+  registerCodeLabMonacoThemes,
   SUPPORTED_MONACO_LANGUAGES,
   toWorkspaceModelUri,
   type MonacoChangeEventLike,
@@ -82,8 +84,10 @@ export {
   getLanguageDisplayLabel,
   getLanguageDisplayLabelById,
   getMonacoLanguageForFile,
+  getMonacoThemeName,
   isWorkspaceSnippetFile,
   matchesSnippetScope,
+  registerCodeLabMonacoThemes,
   MONACO_LANGUAGE_LABELS,
   normalizeWorkspaceRelPath,
   parseWorkspaceCodeSnippets,
@@ -507,175 +511,6 @@ const TSCONFIG_JSON_SCHEMA = {
 };
 
 const registeredMonacoInstances = new WeakSet<object>();
-
-/**
- * Registers Charcoal Ink (Dark), Warm Paper (Light), and High Contrast themes on Monaco.
- */
-export function registerCodeLabMonacoThemes(
-  monaco: MonacoNamespaceLike | null | undefined
-): boolean {
-  if (!monaco || !monaco.editor || typeof monaco.editor.defineTheme !== 'function') {
-    return false;
-  }
-  try {
-    monaco.editor.defineTheme('codelab-dark-modern', {
-      base: 'vs-dark',
-      inherit: true,
-      rules: [
-        { token: 'comment', foreground: '8E8E98', fontStyle: 'italic' },
-        { token: 'keyword', foreground: 'C084FC' },
-        { token: 'keyword.control', foreground: 'C084FC' },
-        { token: 'keyword.operator', foreground: 'A1A1AA' },
-        { token: 'storage', foreground: 'C084FC' },
-        { token: 'type', foreground: '2DD4BF' },
-        { token: 'type.identifier', foreground: '2DD4BF' },
-        { token: 'class', foreground: '2DD4BF' },
-        { token: 'interface', foreground: '2DD4BF' },
-        { token: 'function', foreground: 'FCD34D' },
-        { token: 'identifier.function', foreground: 'FCD34D' },
-        { token: 'variable', foreground: 'E4E4E7' },
-        { token: 'variable.predefined', foreground: '2DD4BF' },
-        { token: 'constant', foreground: 'FB923C' },
-        { token: 'string', foreground: '86EFAC' },
-        { token: 'string.key.json', foreground: 'E4E4E7' },
-        { token: 'string.value.json', foreground: '86EFAC' },
-        { token: 'number', foreground: 'FB923C' },
-        { token: 'regexp', foreground: 'FB923C' },
-        { token: 'tag', foreground: 'C084FC' },
-        { token: 'attribute.name', foreground: 'FCD34D' },
-        { token: 'attribute.value', foreground: '86EFAC' },
-        { token: 'delimiter', foreground: 'A1A1AA' }
-      ],
-      colors: {
-        'editor.background': '#0f0f10',
-        'editor.foreground': '#f4f4f5',
-        'editorLineNumber.foreground': '#8e8e97',
-        'editorLineNumber.dimmedForeground': '#808089',
-        'editorLineNumber.activeForeground': '#f4f4f5',
-        'editorCursor.foreground': '#f4f4f5',
-        'editor.selectionBackground': '#28282b',
-        'editor.inactiveSelectionBackground': '#1f1f22',
-        'editor.lineHighlightBackground': '#18181a99',
-        'editor.lineHighlightBorder': '#00000000',
-        'editorGutter.background': '#0f0f10',
-        'editorGutter.modifiedBackground': '#fbbf24',
-        'editorGutter.addedBackground': '#34d399',
-        'editorGutter.deletedBackground': '#f87171',
-        'editorWidget.background': '#18181a',
-        'editorWidget.border': '#686870',
-        'editorSuggestWidget.background': '#18181a',
-        'editorSuggestWidget.border': '#686870',
-        'editorSuggestWidget.selectedBackground': '#28282b',
-        'editorSuggestWidget.highlightForeground': '#ffffff',
-        'editorHoverWidget.background': '#18181a',
-        'editorHoverWidget.border': '#686870',
-        'editorIndentGuide.background1': '#1d1d20',
-        'editorIndentGuide.activeBackground1': '#3a3a3e',
-        'editorBracketMatch.background': '#28282b80',
-        'editorBracketMatch.border': '#a1a1aa',
-        focusBorder: '#a1a1aa',
-        'scrollbarSlider.background': '#3a3a3e66',
-        'scrollbarSlider.hoverBackground': '#52525b99',
-        'scrollbarSlider.activeBackground': '#71717acc',
-        'diffEditor.insertedTextBackground': '#10b9811c',
-        'diffEditor.removedTextBackground': '#ef44441c'
-      }
-    });
-
-    monaco.editor.defineTheme('codelab-light-modern', {
-      base: 'vs',
-      inherit: true,
-      rules: [
-        { token: 'comment', foreground: '5E5E5E', fontStyle: 'italic' },
-        { token: 'keyword', foreground: '7E22CE' },
-        { token: 'keyword.control', foreground: '7E22CE' },
-        { token: 'keyword.operator', foreground: '5C5C5C' },
-        { token: 'storage', foreground: '7E22CE' },
-        { token: 'type', foreground: '0F766E' },
-        { token: 'type.identifier', foreground: '0F766E' },
-        { token: 'class', foreground: '0F766E' },
-        { token: 'interface', foreground: '0F766E' },
-        { token: 'function', foreground: '854D0E' },
-        { token: 'identifier.function', foreground: '854D0E' },
-        { token: 'variable', foreground: '171717' },
-        { token: 'variable.predefined', foreground: '0F766E' },
-        { token: 'constant', foreground: 'C2410C' },
-        { token: 'string', foreground: '0F6B32' },
-        { token: 'string.key.json', foreground: '171717' },
-        { token: 'string.value.json', foreground: '0F6B32' },
-        { token: 'number', foreground: 'C2410C' },
-        { token: 'regexp', foreground: 'C2410C' },
-        { token: 'tag', foreground: '7E22CE' },
-        { token: 'attribute.name', foreground: '854D0E' },
-        { token: 'attribute.value', foreground: '0F6B32' },
-        { token: 'delimiter', foreground: '5C5C5C' }
-      ],
-      colors: {
-        'editor.background': '#ffffff',
-        'editor.foreground': '#171717',
-        'editorLineNumber.foreground': '#666666',
-        'editorLineNumber.dimmedForeground': '#6e6e6e',
-        'editorLineNumber.activeForeground': '#171717',
-        'editorCursor.foreground': '#171717',
-        'editor.selectionBackground': '#dde3ea',
-        'editor.inactiveSelectionBackground': '#f0f0f0',
-        'editor.lineHighlightBackground': '#f7f7f7',
-        'editor.lineHighlightBorder': '#00000000',
-        'editorGutter.background': '#ffffff',
-        'editorGutter.modifiedBackground': '#9a3b04',
-        'editorGutter.addedBackground': '#067647',
-        'editorGutter.deletedBackground': '#b42318',
-        'editorWidget.background': '#ffffff',
-        'editorWidget.border': '#8a8a8a',
-        'editorSuggestWidget.background': '#ffffff',
-        'editorSuggestWidget.border': '#8a8a8a',
-        'editorSuggestWidget.selectedBackground': '#e6e6e6',
-        'editorSuggestWidget.highlightForeground': '#171717',
-        'editorHoverWidget.background': '#ffffff',
-        'editorHoverWidget.border': '#8a8a8a',
-        'editorIndentGuide.background1': '#ededed',
-        'editorIndentGuide.activeBackground1': '#d4d4d4',
-        'editorBracketMatch.background': '#e6e6e6',
-        'editorBracketMatch.border': '#404040',
-        focusBorder: '#404040',
-        'scrollbarSlider.background': '#d4d4d480',
-        'scrollbarSlider.hoverBackground': '#a3a3a399',
-        'scrollbarSlider.activeBackground': '#6b6b6bb3',
-        'diffEditor.insertedTextBackground': '#0676471a',
-        'diffEditor.removedTextBackground': '#b423181a'
-      }
-    });
-
-    monaco.editor.defineTheme('codelab-hc-black', {
-      base: 'hc-black',
-      inherit: true,
-      rules: [],
-      colors: {
-        'editor.background': '#000000',
-        'editor.foreground': '#ffffff',
-        'editor.selectionBackground': '#3f3f46',
-        contrastBorder: '#ffffff'
-      }
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function getMonacoThemeName(
-  resolvedTheme: string,
-  monaco?: MonacoNamespaceLike | null
-): string {
-  const hasCustomThemes = monaco ? registerCodeLabMonacoThemes(monaco) : false;
-  if (resolvedTheme === 'light') {
-    return hasCustomThemes ? 'codelab-light-modern' : 'vs';
-  }
-  if (resolvedTheme === 'high-contrast') {
-    return hasCustomThemes ? 'codelab-hc-black' : 'hc-black';
-  }
-  return hasCustomThemes ? 'codelab-dark-modern' : 'vs-dark';
-}
 
 export function fromWorkspaceModelUri(
   uri: MonacoUriLike | string | null | undefined,

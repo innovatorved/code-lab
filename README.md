@@ -150,7 +150,7 @@ Ready-to-copy starters live in `examples/`:
 ├── packages/          # Layered workspace packages (core, fs, settings, commands, ui, sql)
 ├── src/               # Workbench shell, POSIX shell, virtual runtime, SCM, search, diagnostics & language extensions
 ├── examples/cloud-ide # Full Astro Cloud IDE demo app
-├── tests/             # 83 unit/integration suites + E2E runner (84 suites) and Playwright browser specs
+├── tests/             # 95 unit/integration suites + E2E runner (96 suites) and Playwright browser specs
 └── tools/             # Build bundler, linter, architecture boundary checker, and gzip size guard
 ```
 
@@ -162,9 +162,9 @@ bun run build                  # Build all ESM, CJS, UMD bundles and TypeScript 
 bun run check:boundaries       # Verify 4-layer package boundaries and zero circular imports
 bun run check:size             # Enforce gzip bundle size budgets
 bun run test:contrast          # Verify WCAG 2.2 AA theme contrast & token synchronization
-bun run test:all               # Build bundles and run all 84 unit/integration/E2E suites
+bun run test:all               # Build bundles and run all 96 unit/integration/E2E suites
 bun run test:browser           # Run Playwright browser tests (Chromium)
-node tests/run-all.js          # Run the same 84 suites under Node 20, 22, and 24
+node tests/run-all.js          # Run the same 96 suites under Node 20, 22, and 24
 ```
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for contribution guidelines.

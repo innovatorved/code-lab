@@ -10,8 +10,9 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { performance } = require('node:perf_hooks');
 
-const ROOT = path.resolve(__dirname, '..');
-const DIST = path.join(ROOT, 'dist');
+const { DIST, loadCodeLab } = require('./helpers/load');
+
+loadCodeLab();
 const intelMod = require(path.join(DIST, 'chunks', 'intellisense.js'));
 
 let passed = 0;
@@ -215,7 +216,7 @@ async function main() {
       const assertCssParity = (label) => {
         const expected = referenceCollectCssVariables(files);
         for (const lang of ['css', 'scss', 'less']) {
-          const comp = completionProviders.get(lang)[0];
+          const comp = completionProviders.get(lang).at(-1);
           const hover = hoverProviders.get(lang)[0];
 
           const compModel = createMockModel('color: var(--');
@@ -266,7 +267,7 @@ async function main() {
       };
       // Reordering unchanged files should do 0 declaration regex parses
       const reorderSpy = spyRegexExec(isCssDeclRegex, () => {
-        const comp = completionProviders.get('css')[0];
+        const comp = completionProviders.get('css').at(-1);
         return comp.provideCompletionItems(createMockModel('color: var(--'), {
           lineNumber: 1,
           column: 14
@@ -306,7 +307,7 @@ async function main() {
       const { monaco, completionProviders, hoverProviders } = createMockMonaco();
       intelMod.initializeMonacoIntelligence(monaco, () => files);
 
-      const sqlComp = completionProviders.get('sql')[0];
+      const sqlComp = completionProviders.get('sql').at(-1);
       const sqlHover = hoverProviders.get('sql')[0];
 
       const assertSqlParity = (label, currentSql) => {
@@ -416,9 +417,9 @@ async function main() {
       const { monaco, completionProviders, hoverProviders } = createMockMonaco();
       intelMod.initializeMonacoIntelligence(monaco, () => files);
 
-      const cssComp = completionProviders.get('css')[0];
+      const cssComp = completionProviders.get('css').at(-1);
       const cssHover = hoverProviders.get('css')[0];
-      const sqlComp = completionProviders.get('sql')[0];
+      const sqlComp = completionProviders.get('sql').at(-1);
       const sqlHover = hoverProviders.get('sql')[0];
 
       const cssHoverModel = createMockModel('color: var(--var-250);');
@@ -527,9 +528,9 @@ async function main() {
       const { monaco, completionProviders, hoverProviders } = createMockMonaco();
       intelMod.initializeMonacoIntelligence(monaco, () => files);
 
-      const cssComp = completionProviders.get('css')[0];
+      const cssComp = completionProviders.get('css').at(-1);
       const cssHover = hoverProviders.get('css')[0];
-      const sqlComp = completionProviders.get('sql')[0];
+      const sqlComp = completionProviders.get('sql').at(-1);
       const sqlHover = hoverProviders.get('sql')[0];
 
       const cssHoverModel = createMockModel('color: var(--color-250-a);');
