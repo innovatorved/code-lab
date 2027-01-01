@@ -3578,8 +3578,15 @@ code-lab {
     color 80ms ease;
 }
 
-.codelab-breadcrumbs__item:hover {
+.codelab-breadcrumbs__item:hover,
+.codelab-breadcrumbs__item[aria-expanded='true'] {
   background: var(--cl-bg-hover);
+  color: var(--cl-fg);
+}
+
+.codelab-breadcrumbs__item:focus-visible {
+  outline: 2px solid var(--cl-accent);
+  outline-offset: -2px;
   color: var(--cl-fg);
 }
 
@@ -3602,7 +3609,178 @@ code-lab {
   color: var(--cl-fg-muted);
   background: transparent;
   border: none;
-  cursor: default;
+  cursor: pointer;
+}
+
+.codelab-breadcrumbs__item--symbol:hover,
+.codelab-breadcrumbs__item--symbol[aria-expanded='true'] {
+  background: var(--cl-bg-hover);
+  color: var(--cl-fg);
+}
+
+/* ── Inline Breadcrumb Dropdown Picker ──────────────────────────────────── */
+.codelab-breadcrumb-picker {
+  position: fixed;
+  z-index: 120;
+  width: 280px;
+  max-width: calc(100vw - 16px);
+  max-height: 320px;
+  display: flex;
+  flex-direction: column;
+  background: var(--cl-bg-elevated);
+  border: 1px solid var(--cl-border-strong);
+  border-radius: 6px;
+  box-shadow: var(--cl-shadow-pop);
+  font-family: var(--cl-font-sans);
+  font-size: 12px;
+  color: var(--cl-fg);
+  overflow: hidden;
+}
+
+.codelab-breadcrumb-picker__header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 6px 4px;
+  border-bottom: 1px solid var(--cl-border-subtle);
+}
+
+.codelab-breadcrumb-picker__filter {
+  width: 100%;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  background: var(--cl-bg);
+  color: var(--cl-fg);
+  border: 1px solid var(--cl-border);
+  border-radius: 4px;
+  font-family: var(--cl-font-sans);
+  font-size: 12px;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.codelab-breadcrumb-picker__filter:focus {
+  border-color: var(--cl-accent);
+  outline: 1px solid var(--cl-accent);
+  outline-offset: -1px;
+}
+
+.codelab-breadcrumb-picker__nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--cl-border-subtle);
+  background: var(--cl-bg);
+  color: var(--cl-fg-muted);
+  font-size: 11px;
+}
+
+.codelab-breadcrumb-picker__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid var(--cl-border);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--cl-fg);
+  font-family: var(--cl-font-sans);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.codelab-breadcrumb-picker__back:hover {
+  background: var(--cl-bg-hover);
+}
+
+.codelab-breadcrumb-picker__dir-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--cl-fg-muted);
+}
+
+.codelab-breadcrumb-picker__list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.codelab-breadcrumb-picker__item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 26px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--cl-fg);
+  font-family: var(--cl-font-sans);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.codelab-breadcrumb-picker__item:hover,
+.codelab-breadcrumb-picker__item.is-selected {
+  background: var(--cl-bg-hover);
+  color: var(--cl-fg);
+}
+
+.codelab-breadcrumb-picker__item.is-selected {
+  outline: 1px solid var(--cl-accent);
+  outline-offset: -1px;
+}
+
+.codelab-breadcrumb-picker__item.is-current .codelab-breadcrumb-picker__name {
+  font-weight: 600;
+}
+
+.codelab-breadcrumb-picker__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--cl-fg-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.codelab-breadcrumb-picker__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.codelab-breadcrumb-picker__meta {
+  flex-shrink: 0;
+  color: var(--cl-fg-muted);
+  font-size: 11px;
+}
+
+.codelab-breadcrumb-picker__chevron {
+  flex-shrink: 0;
+  color: var(--cl-fg-muted);
+  font-size: 12px;
+}
+
+.codelab-breadcrumb-picker__empty {
+  padding: 10px 8px;
+  text-align: center;
+  color: var(--cl-fg-muted);
+  font-size: 12px;
 }
 
 .codelab-breadcrumbs__sep {

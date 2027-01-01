@@ -776,6 +776,10 @@ function normalizeSingleKeyChord(raw: string): string {
       key = ' ';
     } else if (p === '~' || p === 'backquote') {
       key = '`';
+    } else if (p === '>' || p === 'period') {
+      key = '.';
+    } else if (p === ':' || p === 'semicolon') {
+      key = ';';
     } else {
       key = p;
     }
@@ -805,7 +809,15 @@ export function eventToChord(event: KeyboardEventLike): string {
   const shift = Boolean(event.shiftKey);
   const rawKey = (event.key || '').toLowerCase();
   const key =
-    rawKey === 'esc' ? 'escape' : rawKey === '~' || event.code === 'Backquote' ? '`' : rawKey;
+    rawKey === 'esc'
+      ? 'escape'
+      : rawKey === '~' || event.code === 'Backquote'
+        ? '`'
+        : rawKey === '>' || event.code === 'Period'
+          ? '.'
+          : rawKey === ':' || event.code === 'Semicolon'
+            ? ';'
+            : rawKey;
   const mods: string[] = [];
   if (mod) mods.push('mod');
   if (alt) mods.push('alt');

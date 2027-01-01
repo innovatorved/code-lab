@@ -105,6 +105,7 @@ const SUITES = [
   'tests/test-explorer-tree-controller.js',
   'tests/test-symbol-cache-debounce.js',
   'tests/test-status-bar-quick-pickers.js',
+  'tests/test-breadcrumb-pickers.js',
   'tests/e2e/run-all-e2e.js'
 ];
 
