@@ -2301,6 +2301,82 @@ async function main() {
     assert.equal(dsaWrites, 2, 'compile after clearing stdc++.h should re-seed dsa.hpp');
   });
 
+  await test('Shared streaming fetch helper handles minimal mocks, reader rejection abort cleanup, and unavailable fetch', async () => {
+    const origFetch = globalThis.fetch;
+    try {
+      // 1. Minimal mock response without headers or body on preflight path
+      const preflightEvents = [];
+      const tcMinimal = new cppExtMod.CppToolchainManager({
+        cacheInIndexedDB: false,
+        onProgress: (ev) => preflightEvents.push(ev)
+      });
+      globalThis.fetch = async () => ({ ok: true, status: 200 });
+      await tcMinimal._preflightFetchBundle('https://minimal.invalid/bundle.js');
+      assert.equal(
+        preflightEvents.filter((ev) => ev.percent === 100).length,
+        0,
+        'preflight must not emit a 100% completion event'
+      );
+
+      // 2. signal.removeEventListener('abort', ...) always runs in finally even when reader.read() rejects
+      let addedAbortListeners = 0;
+      let removedAbortListeners = 0;
+      const fakeSignal = {
+        aborted: false,
+        addEventListener(type, fn) {
+          if (type === 'abort' && typeof fn === 'function') addedAbortListeners++;
+        },
+        removeEventListener(type, fn) {
+          if (type === 'abort' && typeof fn === 'function') removedAbortListeners++;
+        }
+      };
+      globalThis.fetch = async () => ({
+        ok: true,
+        status: 200,
+        body: {
+          getReader() {
+            return {
+              async read() {
+                throw new Error('stream read failure');
+              },
+              async cancel() {}
+            };
+          }
+        }
+      });
+      await assert.rejects(
+        () => tcMinimal._preflightFetchBundle('https://reader-err.invalid/bundle.js', fakeSignal),
+        /stream read failure/
+      );
+      assert.equal(addedAbortListeners, 1, 'abort listener must be registered before reading');
+      assert.equal(
+        removedAbortListeners,
+        1,
+        'abort listener must be removed in finally when reader.read() rejects'
+      );
+
+      // 3. Unavailable global fetch throws network CppToolchainLoadError naming label and URL
+      globalThis.fetch = undefined;
+      await assert.rejects(
+        () =>
+          tcMinimal._fetchAssetWithProgress(
+            'https://nofetch.invalid/clang.wasm',
+            'clang:nofetch',
+            'clang.wasm'
+          ),
+        (err) =>
+          err &&
+          err.name === 'CppToolchainLoadError' &&
+          err.category === 'network' &&
+          err.url === 'https://nofetch.invalid/clang.wasm' &&
+          /clang\.wasm/.test(err.message) &&
+          /https:\/\/nofetch\.invalid\/clang\.wasm/.test(err.message)
+      );
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(
     `C++20 WASI & Language Extensions Suite Complete: ${passed} passed, ${failures.length} failed`

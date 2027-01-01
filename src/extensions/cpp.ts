@@ -1641,19 +1641,54 @@ export class CppToolchainManager {
     });
   }
 
-  private async _preflightFetchBundle(bundleUrl: string, signal?: AbortSignal): Promise<void> {
+  private _fetchStreamWithProgress(
+    url: string,
+    label: string,
+    fallbackTotalBytes: number,
+    signal: AbortSignal | undefined,
+    options: {
+      collectBytes: true;
+      emitCompletionProgress?: boolean;
+      assetId?: ToolchainAssetId;
+      progress?: ToolchainDownloadProgressAggregator;
+    }
+  ): Promise<Uint8Array>;
+  private _fetchStreamWithProgress(
+    url: string,
+    label: string,
+    fallbackTotalBytes: number,
+    signal?: AbortSignal,
+    options?: {
+      collectBytes?: false;
+      emitCompletionProgress?: boolean;
+      assetId?: ToolchainAssetId;
+      progress?: ToolchainDownloadProgressAggregator;
+    }
+  ): Promise<void>;
+  private async _fetchStreamWithProgress(
+    url: string,
+    label: string,
+    fallbackTotalBytes: number,
+    signal?: AbortSignal,
+    options?: {
+      collectBytes?: boolean;
+      emitCompletionProgress?: boolean;
+      assetId?: ToolchainAssetId;
+      progress?: ToolchainDownloadProgressAggregator;
+    }
+  ): Promise<Uint8Array | void> {
     if (signal && signal.aborted) {
       throw this._createAbortError();
     }
     if (typeof fetch !== 'function') {
       throw new CppToolchainLoadError(
         'network',
-        `Cannot download @yowasp/clang bundle from ${bundleUrl}: global fetch is unavailable.`,
-        { url: bundleUrl }
+        `Cannot download ${label} from ${url}: global fetch is unavailable.`,
+        { url }
       );
     }
 
-    const res = await fetch(bundleUrl, signal ? { signal } : undefined);
+    const res = await fetch(url, signal ? { signal } : undefined);
     if (signal && signal.aborted) {
       throw this._createAbortError();
     }
@@ -1664,14 +1699,27 @@ export class CppToolchainManager {
           : 'network';
       throw new CppToolchainLoadError(
         category,
-        `Failed to download @yowasp/clang bundle from ${bundleUrl} (HTTP ${res.status})`,
-        { url: bundleUrl, status: res.status }
+        `Failed to download ${label} from ${url} (HTTP ${res.status})`,
+        { url, status: res.status }
       );
     }
 
-    const totalBytes = Number(res.headers.get('content-length') || 0) || 400 * 1024;
+    const collectBytes = options?.collectBytes === true;
+    const emitCompletionProgress = options?.emitCompletionProgress === true;
+    const assetId = options?.assetId;
+    const progress = options?.progress;
+
+    const contentLength = Number(res.headers?.get?.('content-length') || 0);
+    const totalBytes = contentLength || fallbackTotalBytes;
+    if (progress && assetId && contentLength > 0) {
+      progress.setTotal(assetId, contentLength);
+    }
+
+    let data: Uint8Array | undefined;
+
     if (res.body && typeof res.body.getReader === 'function') {
       const reader = res.body.getReader();
+      const chunks: Uint8Array[] | null = collectBytes ? [] : null;
       let loadedBytes = 0;
       let lastEmitAt = 0;
       const THROTTLE_MS = 100;
@@ -1698,35 +1746,86 @@ export class CppToolchainManager {
           }
           if (done) break;
           if (value) {
+            if (chunks) {
+              chunks.push(value);
+            }
             loadedBytes += value.byteLength;
-            const now = performance.now();
-            if (lastEmitAt === 0 || now - lastEmitAt >= THROTTLE_MS) {
-              lastEmitAt = now;
-              const percent = Math.min(
-                99,
-                Math.round((loadedBytes / Math.max(totalBytes, loadedBytes)) * 100)
-              );
-              this._emitProgress({
-                stage: 'downloading',
-                loadedBytes,
-                totalBytes: Math.max(totalBytes, loadedBytes),
-                percent,
-                message: `Downloading @yowasp/clang bundle (${(loadedBytes / (1024 * 1024)).toFixed(1)} MB)...`
-              });
+            if (progress && assetId) {
+              progress.update(assetId, loadedBytes);
+            } else {
+              const now = performance.now();
+              if (lastEmitAt === 0 || now - lastEmitAt >= THROTTLE_MS) {
+                lastEmitAt = now;
+                const percent = Math.min(
+                  99,
+                  Math.round((loadedBytes / Math.max(totalBytes, loadedBytes)) * 100)
+                );
+                this._emitProgress({
+                  stage: 'downloading',
+                  loadedBytes,
+                  totalBytes: Math.max(totalBytes, loadedBytes),
+                  percent,
+                  message: `Downloading ${label} (${(loadedBytes / (1024 * 1024)).toFixed(1)} MB)...`
+                });
+              }
             }
           }
+        }
+        if (progress && assetId) {
+          progress.completeDownload(assetId, loadedBytes);
+        } else if (emitCompletionProgress && loadedBytes > 0) {
+          this._emitProgress({
+            stage: 'downloading',
+            loadedBytes,
+            totalBytes: Math.max(totalBytes, loadedBytes),
+            percent: 100,
+            message: `Downloaded ${label} (${(loadedBytes / (1024 * 1024)).toFixed(1)} MB)`
+          });
         }
       } finally {
         if (signal) {
           signal.removeEventListener('abort', onAbort);
         }
       }
-    } else if (typeof res.arrayBuffer === 'function') {
-      await res.arrayBuffer();
+
+      if (chunks) {
+        data = new Uint8Array(loadedBytes);
+        let offset = 0;
+        for (const chunk of chunks) {
+          data.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+      }
+    } else if (!collectBytes) {
+      if (typeof res.arrayBuffer === 'function') {
+        await res.arrayBuffer();
+        if (signal && signal.aborted) {
+          throw this._createAbortError();
+        }
+      }
+    } else {
+      const buf = await res.arrayBuffer();
       if (signal && signal.aborted) {
         throw this._createAbortError();
       }
+      data = new Uint8Array(buf);
+      if (progress && assetId) {
+        progress.completeDownload(assetId, data.byteLength);
+      }
     }
+
+    if (signal && signal.aborted) {
+      throw this._createAbortError();
+    }
+
+    return data;
+  }
+
+  private async _preflightFetchBundle(bundleUrl: string, signal?: AbortSignal): Promise<void> {
+    await this._fetchStreamWithProgress(bundleUrl, '@yowasp/clang bundle', 400 * 1024, signal, {
+      collectBytes: false,
+      emitCompletionProgress: false
+    });
   }
 
   private async _loadYoWaspModule(
@@ -1793,127 +1892,12 @@ export class CppToolchainManager {
       }
     }
 
-    if (typeof fetch !== 'function') {
-      throw new CppToolchainLoadError(
-        'network',
-        `Cannot download ${label}: global fetch is unavailable.`,
-        { url }
-      );
-    }
-
-    const res = await fetch(url, signal ? { signal } : undefined);
-    if (signal && signal.aborted) {
-      throw this._createAbortError();
-    }
-    if (!res.ok) {
-      const category: CppToolchainLoadErrorCategory =
-        res.status === 404 || res.status === 403 || res.status === 410
-          ? 'asset-missing'
-          : 'network';
-      throw new CppToolchainLoadError(
-        category,
-        `Failed to download ${label} from ${url} (HTTP ${res.status})`,
-        { url, status: res.status }
-      );
-    }
-
-    const contentLength = Number(res.headers?.get?.('content-length') || 0);
-    const totalBytes = contentLength || 12 * 1024 * 1024;
-    if (progress && assetId && contentLength > 0) {
-      progress.setTotal(assetId, contentLength);
-    }
-
-    let data: Uint8Array;
-
-    if (res.body && typeof res.body.getReader === 'function') {
-      const reader = res.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let loadedBytes = 0;
-      let lastEmitAt = 0;
-      const THROTTLE_MS = 100;
-
-      const onAbort = () => {
-        try {
-          void reader.cancel();
-        } catch (cancelErr) {
-          void cancelErr;
-        }
-      };
-      if (signal) {
-        signal.addEventListener('abort', onAbort, { once: true });
-      }
-
-      try {
-        while (true) {
-          if (signal && signal.aborted) {
-            throw this._createAbortError();
-          }
-          const { done, value } = await reader.read();
-          if (signal && signal.aborted) {
-            throw this._createAbortError();
-          }
-          if (done) break;
-          if (value) {
-            chunks.push(value);
-            loadedBytes += value.byteLength;
-            if (progress && assetId) {
-              progress.update(assetId, loadedBytes);
-            } else {
-              const now = performance.now();
-              if (lastEmitAt === 0 || now - lastEmitAt >= THROTTLE_MS) {
-                lastEmitAt = now;
-                const percent = Math.min(
-                  99,
-                  Math.round((loadedBytes / Math.max(totalBytes, loadedBytes)) * 100)
-                );
-                this._emitProgress({
-                  stage: 'downloading',
-                  loadedBytes,
-                  totalBytes: Math.max(totalBytes, loadedBytes),
-                  percent,
-                  message: `Downloading ${label} (${(loadedBytes / (1024 * 1024)).toFixed(1)} MB)...`
-                });
-              }
-            }
-          }
-        }
-        if (progress && assetId) {
-          progress.completeDownload(assetId, loadedBytes);
-        } else if (loadedBytes > 0) {
-          this._emitProgress({
-            stage: 'downloading',
-            loadedBytes,
-            totalBytes: Math.max(totalBytes, loadedBytes),
-            percent: 100,
-            message: `Downloaded ${label} (${(loadedBytes / (1024 * 1024)).toFixed(1)} MB)`
-          });
-        }
-      } finally {
-        if (signal) {
-          signal.removeEventListener('abort', onAbort);
-        }
-      }
-
-      data = new Uint8Array(loadedBytes);
-      let offset = 0;
-      for (const chunk of chunks) {
-        data.set(chunk, offset);
-        offset += chunk.byteLength;
-      }
-    } else {
-      const buf = await res.arrayBuffer();
-      if (signal && signal.aborted) {
-        throw this._createAbortError();
-      }
-      data = new Uint8Array(buf);
-      if (progress && assetId) {
-        progress.completeDownload(assetId, data.byteLength);
-      }
-    }
-
-    if (signal && signal.aborted) {
-      throw this._createAbortError();
-    }
+    const data = await this._fetchStreamWithProgress(url, label, 12 * 1024 * 1024, signal, {
+      collectBytes: true,
+      emitCompletionProgress: true,
+      assetId,
+      progress
+    });
 
     const postTasks: Array<Promise<unknown>> = [];
     if (this.options.cacheInIndexedDB !== false) {
