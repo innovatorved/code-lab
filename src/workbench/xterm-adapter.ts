@@ -13,6 +13,7 @@ import type { FitAddon } from '@xterm/addon-fit';
 import type { SearchAddon, ISearchOptions, ISearchResultChangeEvent } from '@xterm/addon-search';
 import { escapeHtml } from '../../packages/core/src/html';
 import { TerminalLineController, sanitizeLogType } from '../terminal-line-controller';
+import { RingScrollbackBuffer } from '../terminal-scrollback-buffer';
 import {
   createTabEscapeController,
   updateAriaDescribedByTokens,
@@ -230,8 +231,7 @@ export class XtermTerminalEngine {
   public static readonly RAW_REPLAY_MAX = 256 * 1024;
 
   private readonly _lineController: TerminalLineController;
-  private _logBuffer: Array<{ type: string; text: string }>;
-  private _logHead = 0;
+  private readonly _scrollback: RingScrollbackBuffer<{ type: string; text: string }>;
   private _themeMode: string;
   private _resizeObserver: ResizeObserver | null = null;
   private _searchResultsDisposable: IDisposable | null = null;
@@ -276,11 +276,11 @@ export class XtermTerminalEngine {
       : Array.isArray(options.logs)
         ? options.logs
         : [];
-    this._logBuffer = [...seedLogs];
-    this._logHead = 0;
-    if (this._logBuffer.length > this.maxScrollback) {
-      this._logBuffer.splice(0, this._logBuffer.length - this.maxScrollback);
-    }
+    this._scrollback = new RingScrollbackBuffer(seedLogs, {
+      maxSize: this.maxScrollback,
+      preserveIdentity: true,
+      copyInitial: true
+    });
     this.cwd = options.cwd || '/workspace';
     this.replMode = false;
     this.promptOverride = null;
@@ -372,49 +372,22 @@ export class XtermTerminalEngine {
       this._activeMirrorLine.text = resolveAnsiControlCodes(this._pendingMirrorLine);
       this._activeMirrorNeedsResolve = false;
     }
-    if (this._logHead > 0) {
-      this._compactLogBuffer();
-    }
-    return this._logBuffer;
+    return this._scrollback.toArray();
   }
 
   public set logs(value: Array<{ type: string; text: string }>) {
-    if (Array.isArray(value)) {
-      if (value.length > this.maxScrollback) {
-        value.splice(0, value.length - this.maxScrollback);
-      }
-      this._logBuffer = value;
-    } else {
-      this._logBuffer = [];
-    }
-    this._logHead = 0;
+    this._scrollback.replaceAll(value, { mutateCallerArray: true });
     this._activeMirrorLine = null;
     this._activeMirrorNeedsResolve = false;
     this._pendingMirrorLine = '';
   }
 
   private _logCount(): number {
-    return this._logBuffer.length - this._logHead;
+    return this._scrollback.count();
   }
 
   private _indexOfLog(entry: { type: string; text: string } | null): number {
-    if (!entry) return -1;
-    for (let i = this._logHead; i < this._logBuffer.length; i++) {
-      if (this._logBuffer[i] === entry) return i - this._logHead;
-    }
-    return -1;
-  }
-
-  private _compactLogBuffer(): void {
-    if (this._logHead <= 0) return;
-    const remaining = this._logBuffer.length - this._logHead;
-    if (remaining <= 0) {
-      this._logBuffer.length = 0;
-    } else {
-      this._logBuffer.copyWithin(0, this._logHead);
-      this._logBuffer.length = remaining;
-    }
-    this._logHead = 0;
+    return this._scrollback.indexOf(entry);
   }
 
   private _isElementAttached(el: HTMLElement | null): boolean {
@@ -579,23 +552,12 @@ export class XtermTerminalEngine {
       this.xterm.options.scrollback = clamped;
     }
     this._flushMirrorDom();
-    const count = this._logCount();
-    if (count > clamped) {
-      const excess = count - clamped;
-      for (let i = 0; i < excess; i++) {
-        const evicted = this._logBuffer[this._logHead + i];
-        this._logBuffer[this._logHead + i] = undefined as unknown as {
-          type: string;
-          text: string;
-        };
-        if (evicted && this._activeMirrorLine === evicted) {
-          this._activeMirrorLine = null;
-          this._activeMirrorNeedsResolve = false;
-        }
+    this._scrollback.trimToMax(clamped, (evicted) => {
+      if (this._activeMirrorLine === evicted) {
+        this._activeMirrorLine = null;
+        this._activeMirrorNeedsResolve = false;
       }
-      this._logHead += excess;
-      this._compactLogBuffer();
-    }
+    });
     const logEl = this._getLogEl();
     if (logEl) {
       this._pruneLogElChildren(logEl, clamped);
@@ -899,30 +861,14 @@ export class XtermTerminalEngine {
 
   private _pushMirrorLogEntry(type: string, text: string): { type: string; text: string } {
     const entry = { type: sanitizeLogType(type), text };
-    this._logBuffer.push(entry);
-    const count = this._logBuffer.length - this._logHead;
-    if (count > this.maxScrollback) {
-      const excess = count - this.maxScrollback;
-      for (let i = 0; i < excess; i++) {
-        const evicted = this._logBuffer[this._logHead + i];
-        this._logBuffer[this._logHead + i] = undefined as unknown as {
-          type: string;
-          text: string;
-        };
-        if (evicted) {
-          this._pendingAppendSet.delete(evicted);
-          this._dirtyLines.delete(evicted);
-          if (this._activeMirrorLine === evicted) {
-            this._activeMirrorLine = null;
-            this._activeMirrorNeedsResolve = false;
-          }
-        }
+    this._scrollback.push(entry, (evicted) => {
+      this._pendingAppendSet.delete(evicted);
+      this._dirtyLines.delete(evicted);
+      if (this._activeMirrorLine === evicted) {
+        this._activeMirrorLine = null;
+        this._activeMirrorNeedsResolve = false;
       }
-      this._logHead += excess;
-      if (this._logHead >= this.maxScrollback) {
-        this._compactLogBuffer();
-      }
-    }
+    });
     if (this.container) {
       this._queueMirrorDomLine(entry);
     }
@@ -985,8 +931,7 @@ export class XtermTerminalEngine {
 
   private _clearMirrorDomOnly(): void {
     this._clearPendingMirrorDomUpdates();
-    this._logBuffer.length = 0;
-    this._logHead = 0;
+    this._scrollback.clear();
     this._pendingMirrorLine = '';
     this._activeMirrorLine = null;
     this._activeMirrorNeedsResolve = false;
@@ -1223,7 +1168,7 @@ export class XtermTerminalEngine {
     this._lineDomMap = new WeakMap();
     if (this._logEl && this._logEl.children && this._logEl.children.length === this._logCount()) {
       for (let i = 0; i < this._logEl.children.length; i++) {
-        const entry = this._logBuffer[this._logHead + i];
+        const entry = this._scrollback.getAt(i);
         if (entry) {
           this._lineDomMap.set(entry, this._logEl.children[i] as HTMLElement);
         }

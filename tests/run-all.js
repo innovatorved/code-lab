@@ -43,6 +43,7 @@ const SUITES = [
   'tests/test-theme-contrast.js',
   'tests/test-terminal-streaming.js',
   'tests/test-terminal-line-controller.js',
+  'tests/test-terminal-scrollback-buffer.js',
   'tests/test-git-clone-streaming.js',
   'tests/test-github-clone-ergonomics.js',
   'tests/test-github-clone-concurrency.js',
