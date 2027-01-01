@@ -11684,6 +11684,36 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         return VirtualPath.resolve(cwd || '/workspace', String(this.filename));
       }
 
+      _attachPkIndex(table, pkIndex = new Map()) {
+        Object.defineProperty(table, 'pkIndex', {
+          value: pkIndex,
+          writable: true,
+          configurable: true,
+          enumerable: false
+        });
+        return pkIndex;
+      }
+
+      _rebuildPkIndex(table) {
+        const pkIndex =
+          table.pkIndex instanceof Map ? table.pkIndex : this._attachPkIndex(table, new Map());
+        pkIndex.clear();
+        const pkCol = Array.isArray(table.columns) ? table.columns.find((c) => c.isPk) : null;
+        if (!pkCol || !Array.isArray(table.rows)) return pkIndex;
+        const pkName = pkCol.name;
+        for (let i = 0; i < table.rows.length; i++) {
+          const key = String(table.rows[i][pkName]);
+          if (!pkIndex.has(key)) {
+            pkIndex.set(key, i);
+          }
+        }
+        return pkIndex;
+      }
+
+      _ensurePkIndex(table) {
+        return table.pkIndex instanceof Map ? table.pkIndex : this._rebuildPkIndex(table);
+      }
+
       _loadFromVfs() {
         const p = this._resolveDbPath();
         if (!p || !vfs || typeof vfs.existsSync !== 'function' || !vfs.existsSync(p)) return;
@@ -11696,6 +11726,9 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
             if (parsed && parsed.__codelab_sqlite__) {
               if (parsed.tables && typeof parsed.tables === 'object') {
                 for (const [tName, tVal] of Object.entries(parsed.tables)) {
+                  if (tVal && typeof tVal === 'object') {
+                    this._rebuildPkIndex(tVal);
+                  }
                   this.tables.set(tName, tVal);
                 }
               }
@@ -11836,7 +11869,9 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
               }
             }
             if (!this.tables.has(tableName)) {
-              this.tables.set(tableName, { columns: cols, rows: [], autoInc: 0, sql: stmt });
+              const table = { columns: cols, rows: [], autoInc: 0, sql: stmt };
+              this._attachPkIndex(table, new Map());
+              this.tables.set(tableName, table);
               this._persistToVfs();
             }
           }
@@ -11917,6 +11952,8 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
             const explicitCols = match[3] ? match[3].split(',').map((s) => s.trim()) : null;
             const tuples = splitValueTuples(match[4]);
             const pList = Array.isArray(params) ? [...params] : [params];
+            const pkCol = table.columns.find((c) => c.isPk);
+            const pkIndex = pkCol ? this._ensurePkIndex(table) : null;
             let insertedCount = 0;
 
             for (const tupleStr of tuples.length > 0
@@ -11929,7 +11966,6 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
                   ? table.columns.map((c) => c.name)
                   : table.columns.filter((c) => !c.isPk).map((c) => c.name);
               const row = {};
-              const pkCol = table.columns.find((c) => c.isPk);
 
               for (let i = 0; i < colNames.length; i++) {
                 const cName = colNames[i];
@@ -11954,16 +11990,17 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
                 } else if (typeof row[pkCol.name] === 'number' && row[pkCol.name] > table.autoInc) {
                   table.autoInc = row[pkCol.name];
                 }
-                const existingIdx = table.rows.findIndex(
-                  (r) => String(r[pkCol.name]) === String(row[pkCol.name])
-                );
-                if (existingIdx !== -1) {
+                const pkKey = String(row[pkCol.name]);
+                const existingIdx = pkIndex.get(pkKey);
+                if (existingIdx !== undefined) {
                   if (conflictMode === 'IGNORE') continue;
                   if (conflictMode === 'REPLACE') {
                     table.rows[existingIdx] = row;
                     insertedCount++;
                     continue;
                   }
+                } else {
+                  pkIndex.set(pkKey, table.rows.length);
                 }
               } else {
                 table.autoInc++;
@@ -11987,8 +12024,12 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
             const beforeLen = table.rows.length;
             if (!whereClause) {
               table.rows = [];
+              if (table.pkIndex instanceof Map) table.pkIndex.clear();
             } else {
               table.rows = table.rows.filter((r) => !this._matchWhere(r, whereClause, [...pList]));
+              if (table.rows.length !== beforeLen) {
+                this._rebuildPkIndex(table);
+              }
             }
             this._persistToVfs();
             return { changes: beforeLen - table.rows.length, lastInsertRowid: table.autoInc };
@@ -12005,6 +12046,8 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
             const setParts = splitCsvRespectingQuotes(match[2]);
             const whereClause = match[3] ? match[3].trim() : null;
             const pList = Array.isArray(params) ? [...params] : [params];
+            const pkCol = table.columns.find((c) => c.isPk);
+            let pkUpdated = false;
             let changes = 0;
             for (const row of table.rows) {
               const rowParams = [...pList];
@@ -12024,9 +12067,15 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
                 setUpdates.push([col, val]);
               }
               if (!whereClause || this._matchWhere(row, whereClause, rowParams)) {
-                for (const [col, val] of setUpdates) row[col] = val;
+                for (const [col, val] of setUpdates) {
+                  row[col] = val;
+                  if (pkCol && col === pkCol.name) pkUpdated = true;
+                }
                 changes++;
               }
+            }
+            if (changes > 0 && pkUpdated) {
+              this._rebuildPkIndex(table);
             }
             this._persistToVfs();
             return { changes, lastInsertRowid: table.autoInc };
@@ -12138,12 +12187,16 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         return (...args) => {
           const tableSnapshot = new Map();
           for (const [tblName, tbl] of db.tables.entries()) {
-            tableSnapshot.set(tblName, {
+            const snapTbl = {
               columns: tbl.columns.map((c) => Object.assign({}, c)),
               rows: tbl.rows.map((r) => Object.assign({}, r)),
               autoInc: tbl.autoInc,
               ...(tbl.sql !== undefined ? { sql: tbl.sql } : {})
-            });
+            };
+            if (tbl.pkIndex instanceof Map) {
+              db._attachPkIndex(snapTbl, new Map(tbl.pkIndex));
+            }
+            tableSnapshot.set(tblName, snapTbl);
           }
           const indexSnapshot = new Map();
           for (const [idxName, idx] of db.indexes.entries()) {
