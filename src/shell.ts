@@ -10272,6 +10272,8 @@ const COREUTILS = {
     if (subcmd === 'commit') {
       const liveFiles = snapshotWorktree(ctx.vfs, repoRoot);
       const headFiles = gitState.headSnapshot || gitState.headFiles || {};
+      const isAmend = args.includes('--amend');
+      const noEdit = args.includes('--no-edit');
       const autoStageTracked = args.some(
         (a) =>
           a === '-a' ||
@@ -10295,7 +10297,15 @@ const COREUTILS = {
           ? gitState.mergeHead.trim()
           : null;
 
-      if (stagedMap.size === 0 && !pendingMergeHead) {
+      if (isAmend && (!Array.isArray(gitState.commits) || gitState.commits.length === 0)) {
+        return {
+          code: 1,
+          stdout: '',
+          stderr: 'fatal: You have nothing to amend.\n'
+        };
+      }
+
+      if (!isAmend && stagedMap.size === 0 && !pendingMergeHead) {
         return {
           code: 1,
           stdout: `On branch ${gitState.branch}\nnothing to commit, working tree clean\n`,
@@ -10303,56 +10313,98 @@ const COREUTILS = {
         };
       }
 
+      let hasExplicitMsg = false;
       let msg = pendingMergeHead
         ? `Merge branch '${gitState.mergeSource || pendingMergeHead}' into ${gitState.branch}`
         : 'Commit changes';
       const mIdx = args.findIndex((a) => a === '-m' || a === '-am' || a === '-ma');
-      if (mIdx !== -1 && mIdx + 1 < args.length) msg = args[mIdx + 1];
-
-      const nextHead = Object.assign({}, headFiles);
-      const summaryParts = [];
-      for (const [relPath, stagedVal] of stagedMap.entries()) {
-        summaryParts.push(`${relPath}:${stagedVal === null ? '<DEL>' : stagedVal}`);
-        if (stagedVal === null) {
-          delete nextHead[relPath];
-        } else {
-          nextHead[relPath] = String(stagedVal);
+      if (mIdx !== -1 && mIdx + 1 < args.length) {
+        msg = args[mIdx + 1];
+        hasExplicitMsg = true;
+      } else {
+        const mEq = args.find((a) => a.startsWith('--message='));
+        if (mEq) {
+          msg = mEq.slice('--message='.length);
+          hasExplicitMsg = true;
         }
       }
-
-      const commitTs = Date.now();
-      const parentHashes = gitState.headCommit ? [gitState.headCommit] : [];
-      if (pendingMergeHead && !parentHashes.includes(pendingMergeHead)) {
-        parentHashes.push(pendingMergeHead);
+      if (isAmend && (noEdit || !hasExplicitMsg)) {
+        msg = String(gitState.commits[0]?.message || 'Commit changes');
       }
-      const hash = computeGitShortHash(
-        `${gitState.headCommit || ''}:${pendingMergeHead || ''}:${msg}:${commitTs}:${gitState.commits.length}:${summaryParts.join('|')}`
-      );
+
       const count = stagedMap.size;
-      gitState.headSnapshot = nextHead;
-      gitState.headFiles = nextHead;
-      gitState.commits.unshift({
-        hash,
-        author: `${ctx.env.USER || 'CodeLab Developer'} <dev@codelab.internal>`,
-        date: new Date(commitTs).toUTCString(),
-        timestamp: commitTs,
-        message: msg,
-        files: Object.freeze(Object.assign({}, nextHead)),
-        parents: parentHashes
-      });
-      gitState.headCommit = hash;
-      gitState.mergeHead = null;
-      gitState.mergeSource = null;
-      gitState.mergePreState = null;
-      try {
-        const mergeHeadPath = `${repoRoot === '/' ? '' : repoRoot}/.git/MERGE_HEAD`;
-        if (ctx.vfs.existsSync(mergeHeadPath)) {
-          ctx.vfs.unlinkSync(mergeHeadPath);
+      const author = `${ctx.env.USER || 'CodeLab Developer'} <dev@codelab.internal>`;
+      let hash: string;
+      if (scmMod && typeof scmMod.commitChanges === 'function') {
+        try {
+          hash = scmMod.commitChanges(gitState, msg, author, { amend: isAmend });
+        } catch (err) {
+          return {
+            code: 1,
+            stdout: '',
+            stderr: `${err instanceof Error ? err.message : String(err)}\n`
+          };
         }
-      } catch (_err) {
-        void _err;
+      } else {
+        const nextHead = Object.assign({}, headFiles);
+        const summaryParts = [];
+        for (const [relPath, stagedVal] of stagedMap.entries()) {
+          summaryParts.push(`${relPath}:${stagedVal === null ? '<DEL>' : stagedVal}`);
+          if (stagedVal === null) {
+            delete nextHead[relPath];
+          } else {
+            nextHead[relPath] = String(stagedVal);
+          }
+        }
+        const commitTs = Date.now();
+        const prevCommit = isAmend ? gitState.commits[0] : null;
+        const parentHashes = isAmend
+          ? Array.isArray(prevCommit?.parents)
+            ? [...prevCommit.parents]
+            : gitState.commits.length > 1
+              ? [gitState.commits[1].hash]
+              : []
+          : gitState.headCommit
+            ? [gitState.headCommit]
+            : [];
+        if (!isAmend && pendingMergeHead && !parentHashes.includes(pendingMergeHead)) {
+          parentHashes.push(pendingMergeHead);
+        }
+        hash = computeGitShortHash(
+          `${gitState.headCommit || ''}:${pendingMergeHead || ''}:${isAmend ? 'amend:' : ''}${msg}:${commitTs}:${gitState.commits.length}:${summaryParts.join('|')}`
+        );
+        gitState.headSnapshot = nextHead;
+        gitState.headFiles = nextHead;
+        const record = {
+          hash,
+          author,
+          date: new Date(commitTs).toUTCString(),
+          timestamp: commitTs,
+          message: msg,
+          files: Object.freeze(Object.assign({}, nextHead)),
+          parents: parentHashes
+        };
+        if (isAmend) {
+          gitState.commits[0] = record;
+        } else {
+          gitState.commits.unshift(record);
+        }
+        gitState.headCommit = hash;
+        stagedMap.clear();
       }
-      stagedMap.clear();
+      if (!isAmend) {
+        gitState.mergeHead = null;
+        gitState.mergeSource = null;
+        gitState.mergePreState = null;
+        try {
+          const mergeHeadPath = `${repoRoot === '/' ? '' : repoRoot}/.git/MERGE_HEAD`;
+          if (ctx.vfs.existsSync(mergeHeadPath)) {
+            ctx.vfs.unlinkSync(mergeHeadPath);
+          }
+        } catch (_err) {
+          void _err;
+        }
+      }
       saveCurrentBranchTip();
       return {
         code: 0,

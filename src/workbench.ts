@@ -2396,6 +2396,12 @@ class CodeLabWorkbench {
     this._problemNavIdx = -1;
     this._lintDebounceTimer = null;
     this._gitGutterDebounceTimer = null;
+    this._gitBlameEnabled = false;
+    this._gitBlameCache = null;
+    this._gitBlameDebounceTimer = null;
+    this._gitBlameDecorations = null;
+    this._gitBlameDecorationIds = [];
+    this._gitBlameContentVersions = new Map();
     this._outlineDebounceTimer = null;
     this._breadcrumbsDebounceTimer = null;
     this._scmBadgeDebounceTimer = null;
@@ -2415,6 +2421,9 @@ class CodeLabWorkbench {
     this._scmBranchError = '';
     this._scmNewBranchDraft = '';
     this._scmExpandedCommits = new Set();
+    this._scmHistoryPageSize = 10;
+    this._scmHistoryLimit = 10;
+    this._scmHistoryQuery = '';
     this._scmStashesCollapsed = false;
     this._scmCreatingStash = false;
     this._scmStashMessageDraft = '';
@@ -2745,6 +2754,7 @@ class CodeLabWorkbench {
           };
           this._updateCursorStatusBar();
           this._scheduleBreadcrumbs();
+          this._updateEditorGitBlame();
         }
       });
     }
@@ -7575,6 +7585,8 @@ class CodeLabWorkbench {
       langEl: c.querySelector('#cl-status-lang'),
       scmTextEl: c.querySelector('#cl-status-scm-text'),
       scmBtn: c.querySelector('[data-cl-action="statusbar-scm"]'),
+      blameBtn: c.querySelector('#cl-status-git-blame'),
+      blameTextEl: c.querySelector('#cl-status-git-blame-text'),
       scmBadgeEl: c.querySelector('#cl-activity-scm-badge'),
       probsTextEl: c.querySelector('#cl-status-problems-text'),
       probsBtn: c.querySelector('[data-cl-action="statusbar-problems"]'),
@@ -7698,6 +7710,9 @@ class CodeLabWorkbench {
           }
         }
       }
+    }
+    if (typeof this._updateBlameStatusBar === 'function') {
+      this._updateBlameStatusBar();
     }
     if (options && options.deferScmBadge) {
       if (typeof this._scheduleScmActivityBadge === 'function') {
@@ -10234,6 +10249,9 @@ class CodeLabWorkbench {
                 return `<button type="button" class="codelab-statusbar__btn" data-cl-action="statusbar-scm" title="${escapeHtml(this._formatTitleWithShortcut('Source Control', 'workbench.view.scm'))}" aria-label="${escapeHtml(scmAriaLabel)}"${hasActiveRepo ? '' : ' hidden style="display:none"'}>
                 ${CL_ICONS.gitBranch}
                 <span id="cl-status-scm-text">${escapeHtml(gitBranch)}</span>
+              </button>
+              <button type="button" class="codelab-statusbar__btn codelab-statusbar__blame" id="cl-status-git-blame" data-cl-action="statusbar-git-blame" title="Toggle Git Blame Annotations" aria-label="Git Blame: Off" aria-pressed="false"${hasActiveRepo ? '' : ' hidden style="display:none"'}>
+                <span id="cl-status-git-blame-text">Blame: Off</span>
               </button>`;
               })()}
               <button type="button" class="codelab-statusbar__btn" data-cl-action="statusbar-problems" title="${escapeHtml(this._formatTitleWithShortcut('Problems', 'workbench.actions.view.problems'))}" aria-label="⊗ 0 ⚠ 0 — Problems">
@@ -21917,6 +21935,16 @@ class CodeLabWorkbench {
         this._updateEditorGitGutter();
       }
     }, 150);
+    if (cleanRel) {
+      if (!this._gitBlameContentVersions) this._gitBlameContentVersions = new Map();
+      this._gitBlameContentVersions.set(
+        cleanRel,
+        (this._gitBlameContentVersions.get(cleanRel) || 0) + 1
+      );
+    }
+    if (this._gitBlameEnabled) {
+      this._scheduleEditorGitBlame();
+    }
     if (
       this.activeSidebarView === 'explorer' &&
       typeof this._scheduleExplorerOutline === 'function'
@@ -22372,6 +22400,255 @@ class CodeLabWorkbench {
       );
     }
     this._updateEditorConflictDecorations();
+  }
+
+  _formatRelativeDate(timestamp) {
+    const ts = Number(timestamp || 0);
+    if (!ts || !Number.isFinite(ts)) return '';
+    const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (diffSec < 60) return 'just now';
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin}m ago`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr}h ago`;
+    const diffDay = Math.floor(diffHr / 24);
+    if (diffDay < 30) return `${diffDay}d ago`;
+    const diffMo = Math.floor(diffDay / 30);
+    if (diffMo < 12) return `${diffMo}mo ago`;
+    return `${Math.floor(diffMo / 12)}y ago`;
+  }
+
+  _clearEditorGitBlameDecorations() {
+    if (this._gitBlameDecorations && typeof this._gitBlameDecorations.clear === 'function') {
+      try {
+        this._gitBlameDecorations.clear();
+      } catch (_err) {
+        void _err;
+      }
+    } else if (
+      this.editor &&
+      typeof this.editor.deltaDecorations === 'function' &&
+      Array.isArray(this._gitBlameDecorationIds) &&
+      this._gitBlameDecorationIds.length > 0
+    ) {
+      this._gitBlameDecorationIds = this.editor.deltaDecorations(this._gitBlameDecorationIds, []);
+    }
+  }
+
+  _getCachedFileBlame(filePath) {
+    if (
+      !filePath ||
+      filePath === '__settings__' ||
+      filePath === '__welcome__' ||
+      this.activeTab === '__settings__' ||
+      this.activeTab === '__welcome__'
+    ) {
+      return null;
+    }
+    const scmMod = root.CodeLabScm;
+    const gs = this._getGitState();
+    if (!scmMod || typeof scmMod.blameFile !== 'function' || !gs || !gs.initialized) {
+      return null;
+    }
+    const headMap = gs.headFiles || gs.headSnapshot || {};
+    if (!Object.hasOwn(headMap, filePath)) {
+      return null;
+    }
+    const headCommit = String(gs.headCommit || '');
+    const model =
+      this.models && typeof this.models.get === 'function' ? this.models.get(filePath) : null;
+    const modelVer =
+      model && typeof model.getVersionId === 'function'
+        ? model.getVersionId()
+        : (this._gitBlameContentVersions && this._gitBlameContentVersions.get(filePath)) || 0;
+    const cacheKey = `${filePath}::${headCommit}::${modelVer}`;
+    if (this._gitBlameCache && this._gitBlameCache.key === cacheKey) {
+      return this._gitBlameCache;
+    }
+    const liveContent = Object.hasOwn(this.files, filePath)
+      ? String(this.files[filePath] ?? '')
+      : '';
+    const res = scmMod.blameFile(gs, filePath, liveContent);
+    if (!res || !res.ok) return null;
+    const commitMessages = new Map();
+    if (Array.isArray(gs.commits)) {
+      for (const c of gs.commits) {
+        if (c && c.hash) {
+          commitMessages.set(String(c.hash), String(c.message || ''));
+        }
+      }
+    }
+    this._gitBlameCache = {
+      key: cacheKey,
+      file: filePath,
+      headCommit,
+      version: modelVer,
+      entries: Array.isArray(res.entries) ? res.entries : [],
+      commitMessages
+    };
+    return this._gitBlameCache;
+  }
+
+  _scheduleEditorGitBlame() {
+    if (this._gitBlameDebounceTimer) {
+      clearTimeout(this._gitBlameDebounceTimer);
+    }
+    this._gitBlameDebounceTimer = setTimeout(() => {
+      this._gitBlameDebounceTimer = null;
+      if (!this._destroyed && this._gitBlameEnabled) {
+        this._updateEditorGitBlame();
+      }
+    }, 300);
+  }
+
+  _updateBlameStatusBar(summary?: any) {
+    if (summary !== undefined) {
+      this._lastBlameSummary = summary;
+    }
+    const effectiveSummary = this._gitBlameEnabled ? this._lastBlameSummary || null : null;
+    if (!this.container) return;
+    const dom = this._getStatusBarDom();
+    if (!dom) return;
+    const { blameBtn, blameTextEl } = dom;
+    if (!blameBtn && !blameTextEl) return;
+    const gs =
+      typeof this._getGitState === 'function'
+        ? this._getGitState()
+        : this.shell && this.shell.gitState;
+    const hasActiveRepo =
+      typeof this._hasActiveGitRepository === 'function'
+        ? this._hasActiveGitRepository(gs)
+        : Boolean(gs && gs.initialized);
+    if (blameBtn) {
+      blameBtn.hidden = !hasActiveRepo;
+      if (blameBtn.style) {
+        blameBtn.style.display = hasActiveRepo ? 'inline-flex' : 'none';
+      }
+      if (blameBtn.classList && typeof blameBtn.classList.toggle === 'function') {
+        blameBtn.classList.toggle('is-active', Boolean(this._gitBlameEnabled));
+      }
+      if (typeof blameBtn.setAttribute === 'function') {
+        blameBtn.setAttribute('aria-pressed', this._gitBlameEnabled ? 'true' : 'false');
+      }
+    }
+    if (!hasActiveRepo) return;
+    const label = !this._gitBlameEnabled
+      ? 'Blame: Off'
+      : effectiveSummary && effectiveSummary.text
+        ? effectiveSummary.text
+        : 'Blame: On';
+    const title = !this._gitBlameEnabled
+      ? 'Toggle Git Blame Annotations'
+      : (effectiveSummary && effectiveSummary.title) || 'Git Blame Active — Click to disable';
+    if (blameTextEl) {
+      blameTextEl.textContent = label;
+    }
+    if (blameBtn && typeof blameBtn.setAttribute === 'function') {
+      blameBtn.setAttribute('title', title);
+      blameBtn.setAttribute('aria-label', `${label} — Toggle Git Blame`);
+    }
+  }
+
+  toggleGitBlame(force?: boolean) {
+    this._gitBlameEnabled = typeof force === 'boolean' ? force : !this._gitBlameEnabled;
+    if (!this._gitBlameEnabled) {
+      if (this._gitBlameDebounceTimer) {
+        clearTimeout(this._gitBlameDebounceTimer);
+        this._gitBlameDebounceTimer = null;
+      }
+      this._clearEditorGitBlameDecorations();
+      this._updateBlameStatusBar(null);
+      return false;
+    }
+    this._updateEditorGitBlame({ force: true });
+    return true;
+  }
+
+  _updateEditorGitBlame(opts: any = {}) {
+    if (opts && opts.force) {
+      this._gitBlameCache = null;
+    }
+    if (!this._gitBlameEnabled) {
+      this._clearEditorGitBlameDecorations();
+      this._updateBlameStatusBar(null);
+      return;
+    }
+    if (!this.activeFile || this.activeTab === '__settings__' || this.activeTab === '__welcome__') {
+      this._clearEditorGitBlameDecorations();
+      this._updateBlameStatusBar({ text: 'Blame: On', title: 'Git Blame Active' });
+      return;
+    }
+    const blameData = this._getCachedFileBlame(this.activeFile);
+    if (!blameData || !Array.isArray(blameData.entries) || blameData.entries.length === 0) {
+      this._clearEditorGitBlameDecorations();
+      this._updateBlameStatusBar({
+        text: 'Blame: Untracked',
+        title: 'File is not tracked in HEAD'
+      });
+      return;
+    }
+    const lineNum = Math.max(1, Number((this.cursorPos && this.cursorPos.lineNumber) || 1));
+    const entry = blameData.entries[lineNum - 1] || blameData.entries[blameData.entries.length - 1];
+    if (!entry) {
+      this._clearEditorGitBlameDecorations();
+      this._updateBlameStatusBar({ text: 'Blame: On', title: 'Git Blame Active' });
+      return;
+    }
+    const isUncommitted =
+      !entry.hash || entry.hash === '0000000' || entry.author === 'Not Committed Yet';
+    const shortHash = isUncommitted ? '' : String(entry.hash).slice(0, 7);
+    const relDate = isUncommitted ? 'uncommitted' : this._formatRelativeDate(entry.timestamp);
+    const commitMsg = isUncommitted
+      ? 'Not Committed Yet'
+      : blameData.commitMessages.get(entry.hash) || '';
+    const statusText = isUncommitted
+      ? 'Not Committed Yet'
+      : `${entry.author}, ${relDate}${shortHash ? ` · ${shortHash}` : ''}`;
+    const statusTitle = isUncommitted
+      ? 'Not Committed Yet (Click to toggle Git Blame)'
+      : `${entry.author} · ${shortHash} (${relDate})${commitMsg ? `\n${commitMsg}` : ''}`;
+    this._updateBlameStatusBar({ text: statusText, title: statusTitle });
+
+    if (!this.editor || !this.monaco || typeof this.monaco.Range !== 'function') {
+      return;
+    }
+    const summaryMsg = commitMsg.length > 48 ? `${commitMsg.slice(0, 45)}...` : commitMsg;
+    const inlineText = isUncommitted
+      ? '   Not Committed Yet'
+      : `   ${entry.author}, ${relDate}${summaryMsg ? ` • ${summaryMsg}` : shortHash ? ` • ${shortHash}` : ''}`;
+    const hoverMarkdown = isUncommitted
+      ? '**Not Committed Yet**'
+      : `**${entry.author}** · \`${shortHash}\` (${relDate})\n\n${commitMsg || '(no commit message)'}`;
+    const RangeCtor = this.monaco.Range;
+    const model = typeof this.editor.getModel === 'function' ? this.editor.getModel() : null;
+    const maxCol =
+      model && typeof model.getLineMaxColumn === 'function'
+        ? model.getLineMaxColumn(lineNum)
+        : Number.MAX_SAFE_INTEGER;
+    const decorations = [
+      {
+        range: new RangeCtor(lineNum, 1, lineNum, maxCol),
+        options: {
+          after: {
+            content: inlineText,
+            inlineClassName: 'codelab-git-blame-inline'
+          },
+          hoverMessage: { value: hoverMarkdown }
+        }
+      }
+    ];
+    if (typeof this.editor.createDecorationsCollection === 'function') {
+      if (!this._gitBlameDecorations) {
+        this._gitBlameDecorations = this.editor.createDecorationsCollection(decorations);
+      } else {
+        this._gitBlameDecorations.set(decorations);
+      }
+    } else if (typeof this.editor.deltaDecorations === 'function') {
+      this._gitBlameDecorationIds = this.editor.deltaDecorations(
+        this._gitBlameDecorationIds || [],
+        decorations
+      );
+    }
   }
 
   openWelcomeTab() {
@@ -23034,6 +23311,7 @@ class CodeLabWorkbench {
           }
         }
         this._updateEditorGitGutter();
+        this._updateEditorGitBlame();
         if (this.activeGroupId !== 'secondary') {
           const pos =
             typeof primaryEditor.getPosition === 'function' ? primaryEditor.getPosition() : null;
@@ -23930,6 +24208,28 @@ class CodeLabWorkbench {
         );
         if (commitPushBtn) {
           commitPushBtn.disabled = !canCommit || Boolean(this._scmRemoteBusy);
+        }
+      }
+      if (
+        t.id === 'cl-scm-history-filter' &&
+        typeof t.closest === 'function' &&
+        t.closest('#cl-sidebar-scm')
+      ) {
+        const caretStart = typeof t.selectionStart === 'number' ? t.selectionStart : null;
+        const caretEnd = typeof t.selectionEnd === 'number' ? t.selectionEnd : null;
+        this._scmHistoryQuery = t.value || '';
+        this._scmHistoryLimit = Number(this._scmHistoryPageSize) || 10;
+        this._renderScmSidebar();
+        const nextFilter = this.container.querySelector('#cl-sidebar-scm #cl-scm-history-filter');
+        if (nextFilter) {
+          if (typeof nextFilter.focus === 'function') nextFilter.focus();
+          if (caretStart !== null && typeof nextFilter.setSelectionRange === 'function') {
+            try {
+              nextFilter.setSelectionRange(caretStart, caretEnd ?? caretStart);
+            } catch (_err) {
+              void _err;
+            }
+          }
         }
       }
       if (
@@ -25591,6 +25891,8 @@ class CodeLabWorkbench {
           );
         } else if (action === 'statusbar-scm') {
           this.openScmView();
+        } else if (action === 'statusbar-git-blame') {
+          this.toggleGitBlame();
         } else if (action === 'statusbar-problems') {
           this.openProblemsPanel();
         } else if (action === 'statusbar-save') {
@@ -25850,6 +26152,27 @@ class CodeLabWorkbench {
             this._renderScmSidebar();
             this._updateStatusBar();
           }
+        } else if (action === 'scm-commit-amend') {
+          const msgInput = this.container.querySelector('#cl-scm-commit-input');
+          const gs = this._getGitState();
+          const prevMsg =
+            gs && Array.isArray(gs.commits) && gs.commits.length > 0
+              ? String(gs.commits[0].message || '').trim()
+              : '';
+          let msg = msgInput ? msgInput.value.trim() : '';
+          if (!msg && prevMsg) {
+            msg = prevMsg;
+            if (msgInput) msgInput.value = prevMsg;
+          }
+          if (msg) {
+            this._confirmOrAmendGitChanges(msg, actionBtn);
+          }
+        } else if (action === 'scm-undo-commit') {
+          this.undoLastGitCommit();
+        } else if (action === 'scm-history-load-more') {
+          const pageSize = Number(this._scmHistoryPageSize) || 10;
+          this._scmHistoryLimit = (Number(this._scmHistoryLimit) || pageSize) + pageSize;
+          this._renderScmSidebar();
         } else if (action === 'scm-commit-and-push') {
           const msgInput = this.container.querySelector('#cl-scm-commit-input');
           const msg = msgInput ? msgInput.value.trim() : '';
@@ -27196,6 +27519,12 @@ class CodeLabWorkbench {
         id: 'view-problems-tab',
         label: 'View: Focus Problems Drawer Tab',
         action: () => this.switchDrawerTab('problems')
+      },
+      {
+        id: 'git-toggle-blame',
+        label: 'Git: Toggle Blame Annotations',
+        when: () => this._hasActiveGitRepository(),
+        action: () => this.toggleGitBlame()
       },
       ...this._getLabDiffCommandDefs().map((cmd) => ({
         id: cmd.id,
@@ -37630,6 +37959,7 @@ class CodeLabWorkbench {
         if (/^\s*git\b/.test(trimmed) || this._hasActiveGitRepository()) {
           this._saveState();
           this._updateEditorGitGutter();
+          this._updateEditorGitBlame({ force: true });
           this._renderFileLists();
         }
         if (this.activeSidebarView === 'scm' && typeof this._renderScmSidebar === 'function') {
@@ -38830,11 +39160,142 @@ class CodeLabWorkbench {
     });
   }
 
-  commitGitChanges(message) {
-    const msg = typeof message === 'string' ? message.trim() : '';
-    if (!msg) return null;
+  _isHeadCommitPushed(gs) {
+    if (!gs || !gs.headCommit) return false;
+    const hasRemote = Boolean(
+      this._isGitHubRemoteConfigured(gs) || gs.remoteUrl || (gs.remotes && gs.remotes.origin)
+    );
+    if (!hasRemote) return false;
+    const branch = gs.branch || 'main';
+    const remoteTips = gs.remoteBranchTips || {};
+    if (remoteTips[branch] && remoteTips[branch] === gs.headCommit) {
+      return true;
+    }
+    const tracking =
+      gs.remoteTracking && gs.remoteTracking.branch === branch ? gs.remoteTracking : null;
+    if (
+      tracking &&
+      !tracking.unpublished &&
+      Number(tracking.ahead || 0) === 0 &&
+      remoteTips[branch]
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  _confirmOrAmendGitChanges(message, triggerEl) {
+    const gs = this._getGitState();
+    const runAmend = () => {
+      const hash = this.commitGitChanges(message, { amend: true });
+      const msgInput = this.container ? this.container.querySelector('#cl-scm-commit-input') : null;
+      if (hash && msgInput) msgInput.value = '';
+      this._renderScmSidebar();
+      this._updateStatusBar();
+      return hash;
+    };
+    if (!this._isHeadCommitPushed(gs)) {
+      return runAmend();
+    }
+    const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
+    if (!slot || typeof this._openConfirmDialog !== 'function') {
+      this._showToast(
+        'Warning: amending a commit that was already pushed to a remote branch rewrites history.',
+        'warning'
+      );
+      return runAmend();
+    }
+    this._openConfirmDialog({
+      title: 'Amend Pushed Commit',
+      description:
+        'The latest commit has already been pushed to the connected remote branch. Amending it will rewrite commit history and may require a force push. Continue?',
+      confirmLabel: 'Amend Commit',
+      idPrefix: 'cl-amend-pushed',
+      triggerEl,
+      restoreFocusOnConfirm: false,
+      onConfirm: () => {
+        runAmend();
+      },
+      focusAfterConfirm: () => {
+        const scmRoot = this.container
+          ? this.container.querySelector('#cl-sidebar-scm #cl-scm-commit-input, #cl-sidebar-scm')
+          : null;
+        if (scmRoot && typeof scmRoot.focus === 'function') {
+          scmRoot.focus();
+        }
+      }
+    });
+    return null;
+  }
+
+  undoLastGitCommit() {
+    const gs = this._getGitState();
+    if (!gs || !Array.isArray(gs.commits) || gs.commits.length < 2) {
+      this._showToast('Cannot undo last commit: at least two commits are required.', 'warning');
+      return { ok: false, error: 'Cannot undo last commit: at least two commits are required.' };
+    }
+    const scmMod = root.CodeLabScm;
+    if (!scmMod || typeof scmMod.resetToRef !== 'function' || !this.shell) {
+      this._showToast('Undo Last Commit is unavailable in this workspace.', 'error');
+      return { ok: false, error: 'resetToRef unavailable' };
+    }
+    const undoneMessage = String((gs.commits[0] && gs.commits[0].message) || '');
+    const res = scmMod.resetToRef(this.shell, 'HEAD~1', 'soft', this.files);
+    if (!res || !res.ok) {
+      const errMsg = (res && res.error) || 'Failed to undo last commit';
+      this._showToast(`Undo failed: ${errMsg}`, 'error');
+      return res || { ok: false, error: errMsg };
+    }
+    this._syncGitHeadState(gs);
+    const curBranch = gs.branch || 'main';
+    if (this.shell.vfs && typeof this.shell.vfs.writeFileSync === 'function') {
+      try {
+        if (typeof this.shell.vfs.mkdirSync === 'function') {
+          this.shell.vfs.mkdirSync('/workspace/.git/refs/heads', { recursive: true });
+        }
+        this.shell.vfs.writeFileSync(
+          `/workspace/.git/refs/heads/${curBranch}`,
+          `${gs.headCommit || ''}\n`
+        );
+      } catch (_err) {
+        void _err;
+      }
+    }
+    const existingInput = this.container
+      ? this.container.querySelector('#cl-scm-commit-input')
+      : null;
+    if (existingInput) {
+      existingInput.value = undoneMessage;
+    }
+    this._updateEditorGitGutter();
+    this._updateEditorGitBlame({ force: true });
+    this._renderFileLists();
+    this._renderScmSidebar();
+    const restoredInput = this.container
+      ? this.container.querySelector('#cl-scm-commit-input')
+      : null;
+    if (restoredInput) {
+      restoredInput.value = undoneMessage;
+    }
+    this._updateStatusBar();
+    this._saveState();
+    this._showToast('Undid last commit. Changes remain staged.', 'info');
+    return { ok: true, headCommit: res.headCommit, message: undoneMessage };
+  }
+
+  commitGitChanges(message, options: any = {}) {
+    const isAmend = Boolean(options && options.amend);
     const gs = this._getGitState();
     if (!gs) return null;
+    let msg = typeof message === 'string' ? message.trim() : '';
+    if (isAmend && !msg && Array.isArray(gs.commits) && gs.commits.length > 0) {
+      msg = String(gs.commits[0].message || '').trim();
+    }
+    if (!msg) return null;
+    if (isAmend && (!Array.isArray(gs.commits) || gs.commits.length === 0)) {
+      this._showToast('Amend failed: no commits to amend.', 'error');
+      return null;
+    }
     const scmMod = root.CodeLabScm;
     if (scmMod && typeof scmMod.hasMergeConflictMarkers === 'function') {
       const stagedConflicted: string[] = [];
@@ -38875,7 +39336,7 @@ class CodeLabWorkbench {
         (this.shell && this.shell.gitState === gs))
     ) {
       try {
-        committedHash = scmMod.commitChanges(gs, msg);
+        committedHash = scmMod.commitChanges(gs, msg, undefined, { amend: isAmend });
         this._syncGitHeadState(gs);
       } catch (err) {
         const errMsg = err && err.message ? String(err.message) : 'Failed to commit changes';
@@ -38883,7 +39344,7 @@ class CodeLabWorkbench {
         return null;
       }
     } else if (gs.staged instanceof Set) {
-      if (gs.staged.size === 0) return null;
+      if (!isAmend && gs.staged.size === 0) return null;
       const nextHead = { ...(gs.headFiles || gs.headSnapshot || {}) };
       for (const relPath of gs.staged) {
         if (Object.hasOwn(this.files, relPath)) {
@@ -38893,25 +39354,43 @@ class CodeLabWorkbench {
         }
       }
       const synced = this._syncGitHeadState(gs, nextHead);
+      const prevCommit = isAmend && Array.isArray(gs.commits) ? gs.commits[0] : null;
+      const parentHashes = isAmend
+        ? Array.isArray(prevCommit?.parents)
+          ? [...prevCommit.parents]
+          : Array.isArray(gs.commits) && gs.commits.length > 1
+            ? [gs.commits[1].hash]
+            : []
+        : gs.headCommit
+          ? [gs.headCommit]
+          : [];
       const hash =
         scmMod && typeof scmMod.computeShortCommitHash === 'function'
-          ? scmMod.computeShortCommitHash(`${gs.branch || 'main'}:${msg}:${Date.now()}`)
+          ? scmMod.computeShortCommitHash(
+              `${gs.branch || 'main'}:${isAmend ? 'amend:' : ''}${msg}:${Date.now()}`
+            )
           : Math.random().toString(16).slice(2, 9);
       if (!Array.isArray(gs.commits)) gs.commits = [];
-      gs.commits.unshift({
+      const record = {
         hash,
         author: 'CodeLab Developer <dev@codelab.internal>',
         date: new Date().toUTCString(),
         timestamp: Date.now(),
         message: msg,
-        files: { ...synced }
-      });
+        files: { ...synced },
+        parents: parentHashes
+      };
+      if (isAmend && gs.commits.length > 0) {
+        gs.commits[0] = record;
+      } else {
+        gs.commits.unshift(record);
+      }
       gs.headCommit = hash;
       gs.staged.clear();
       committedHash = hash;
     } else if (scmMod && typeof scmMod.commitChanges === 'function') {
       try {
-        committedHash = scmMod.commitChanges(gs, msg);
+        committedHash = scmMod.commitChanges(gs, msg, undefined, { amend: isAmend });
         this._syncGitHeadState(gs);
       } catch (err) {
         const errMsg = err && err.message ? String(err.message) : 'Failed to commit changes';
@@ -38968,6 +39447,7 @@ class CodeLabWorkbench {
         }
       }
       this._updateEditorGitGutter();
+      this._updateEditorGitBlame({ force: true });
       this._renderFileLists();
       this._syncFilesToShellVfs({ keepGitDir: true });
       this._saveState();
@@ -39898,11 +40378,21 @@ class CodeLabWorkbench {
     `;
   }
 
-  getGitLog(limit = 20) {
+  getGitLog(limit = 20, opts: any = null) {
     const gs = this._getGitState();
     if (!gs || !Array.isArray(gs.commits)) return [];
     const max = Math.max(1, Number(limit) || 20);
-    return gs.commits.slice(0, max).map((c) => ({
+    const offset = opts && Number(opts.offset) > 0 ? Math.floor(Number(opts.offset)) : 0;
+    const rawQuery = opts && typeof opts.query === 'string' ? opts.query.trim().toLowerCase() : '';
+    const source = rawQuery
+      ? gs.commits.filter((c) => {
+          const hash = String((c && c.hash) || '').toLowerCase();
+          const msg = String((c && c.message) || '').toLowerCase();
+          const author = String((c && c.author) || '').toLowerCase();
+          return hash.includes(rawQuery) || msg.includes(rawQuery) || author.includes(rawQuery);
+        })
+      : gs.commits;
+    return source.slice(offset, offset + max).map((c) => ({
       hash: String(c.hash || ''),
       message: String(c.message || ''),
       author: String(c.author || 'CodeLab Developer <dev@codelab.internal>'),
@@ -41660,29 +42150,47 @@ class CodeLabWorkbench {
         `;
     };
 
-    const commits = this.getGitLog(10);
-    const totalCommits = gs && Array.isArray(gs.commits) ? gs.commits.length : commits.length;
+    const totalCommits = gs && Array.isArray(gs.commits) ? gs.commits.length : 0;
+    const historyQuery = String(this._scmHistoryQuery || '').trim();
+    const historyLimit = Math.max(
+      Number(this._scmHistoryPageSize) || 10,
+      Number(this._scmHistoryLimit) || 10
+    );
+    const allFilteredCommits = this.getGitLog(Math.max(totalCommits, 1), {
+      query: historyQuery
+    });
+    const matchedTotal = allFilteredCommits.length;
+    const commits = allFilteredCommits.slice(0, historyLimit);
+    const hasMoreCommits = matchedTotal > commits.length;
     const expandedCommits =
       this._scmExpandedCommits instanceof Set ? this._scmExpandedCommits : new Set();
     const commitsHtml =
-      commits.length > 0
+      totalCommits > 0
         ? `
           <div class="codelab-scm-section" data-scm-section="commits">
             <div class="codelab-scm-section__header">
-              <span>Commit History (${totalCommits})</span>
+              <span>Commit History (${historyQuery ? `${matchedTotal}/${totalCommits}` : totalCommits})</span>
+            </div>
+            <div class="codelab-scm-history-search">
+              <input id="cl-scm-history-filter" class="codelab-sidebar-input codelab-scm-history-filter" type="search" placeholder="Filter by hash, message, or author..." aria-label="Filter commit history" value="${escapeHtml(this._scmHistoryQuery || '')}" autocomplete="off" />
             </div>
             <div class="codelab-scm-commits" role="list">
-              ${commits
-                .map((c) => {
-                  const isExpanded = expandedCommits.has(c.hash);
-                  const details =
-                    isExpanded && gs && scmMod && typeof scmMod.getCommitDetails === 'function'
-                      ? scmMod.getCommitDetails(gs, c.hash)
-                      : null;
-                  const formattedDate =
-                    c.date || (c.timestamp ? new Date(c.timestamp).toLocaleString() : '');
-                  const detailsHtml = isExpanded
-                    ? `
+              ${
+                commits.length > 0
+                  ? commits
+                      .map((c) => {
+                        const isExpanded = expandedCommits.has(c.hash);
+                        const details =
+                          isExpanded &&
+                          gs &&
+                          scmMod &&
+                          typeof scmMod.getCommitDetails === 'function'
+                            ? scmMod.getCommitDetails(gs, c.hash)
+                            : null;
+                        const formattedDate =
+                          c.date || (c.timestamp ? new Date(c.timestamp).toLocaleString() : '');
+                        const detailsHtml = isExpanded
+                          ? `
                       <div class="codelab-scm-commit-details" data-scm-commit-details="${escapeHtml(c.hash)}">
                         <div class="codelab-scm-commit-meta">
                           <span class="codelab-scm-commit-author">${escapeHtml(c.author || '')}</span>
@@ -41708,8 +42216,8 @@ class CodeLabWorkbench {
                         </div>
                       </div>
                     `
-                    : '';
-                  return `
+                          : '';
+                        return `
                 <div class="codelab-scm-commit-item${isExpanded ? ' is-expanded' : ''}" role="listitem" data-scm-commit="${escapeHtml(c.hash)}">
                   <button type="button" class="codelab-scm-commit-row" data-cl-action="scm-toggle-commit" data-scm-commit="${escapeHtml(c.hash)}" aria-expanded="${isExpanded ? 'true' : 'false'}" title="Inspect commit ${escapeHtml(String(c.hash || '').slice(0, 7))}">
                     <span class="codelab-scm-commit-chevron" aria-hidden="true">${isExpanded ? '▾' : '▸'}</span>
@@ -41719,9 +42227,16 @@ class CodeLabWorkbench {
                   ${detailsHtml}
                 </div>
               `;
-                })
-                .join('')}
+                      })
+                      .join('')
+                  : '<div class="codelab-sidebar-empty">No commits match your filter.</div>'
+              }
             </div>
+            ${
+              hasMoreCommits
+                ? `<button type="button" id="cl-scm-history-load-more" class="codelab-btn codelab-scm-mini-btn codelab-scm-load-more-btn" data-cl-action="scm-history-load-more" title="Load 10 more commits">Load More (${matchedTotal - commits.length} remaining)</button>`
+                : ''
+            }
           </div>
         `
         : '';
@@ -42009,6 +42524,8 @@ class CodeLabWorkbench {
     const canCommitNow =
       (stagedEntries.length > 0 || (hasPendingMerge && conflictedPaths.length === 0)) &&
       draftMsg.trim().length > 0;
+    const canAmendCommit = totalCommits > 0 && !isBusy;
+    const canUndoCommit = totalCommits >= 2 && !isBusy;
 
     bodyEl.innerHTML = `
         <div class="codelab-scm-branch-bar">
@@ -42040,6 +42557,10 @@ class CodeLabWorkbench {
                 ? `<button type="button" id="cl-scm-commit-push-btn" class="codelab-btn" data-cl-action="scm-commit-and-push" ${canCommitNow && !isBusy ? '' : 'disabled'} title="Commit staged changes and push to GitHub">Commit &amp; Push</button>`
                 : ''
             }
+          </div>
+          <div class="codelab-scm-commit-secondary-actions">
+            <button type="button" id="cl-scm-amend-btn" class="codelab-btn codelab-scm-mini-btn" data-cl-action="scm-commit-amend" ${canAmendCommit ? '' : 'disabled'} title="Amend the latest commit message or staged changes">Commit (Amend)</button>
+            <button type="button" id="cl-scm-undo-commit-btn" class="codelab-btn codelab-scm-mini-btn" data-cl-action="scm-undo-commit" ${canUndoCommit ? '' : 'disabled'} title="Undo the last commit and keep changes staged">Undo Last Commit</button>
           </div>
         </div>
         ${mergeChangesHtml}
@@ -46227,6 +46748,12 @@ class CodeLabWorkbench {
       clearTimeout(this._gitGutterDebounceTimer);
       this._gitGutterDebounceTimer = null;
     }
+    if (this._gitBlameDebounceTimer) {
+      clearTimeout(this._gitBlameDebounceTimer);
+      this._gitBlameDebounceTimer = null;
+    }
+    this._clearEditorGitBlameDecorations();
+    this._gitBlameCache = null;
     if (this._outlineDebounceTimer) {
       clearTimeout(this._outlineDebounceTimer);
       this._outlineDebounceTimer = null;

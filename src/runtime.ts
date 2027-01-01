@@ -5968,7 +5968,6 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
   // =========================================================================
   // 8. FAST TYPESCRIPT & ESM-TO-CJS TRANSPILER
   // =========================================================================
-<<<<<<< HEAD
   const REGEX_PREFIX_OPS = new Set('(,=:[!&|?{};+-*/%~^<>');
   const REGEX_PREFIX_KEYWORDS = new Set([
     'return',
@@ -6010,7 +6009,8 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
     transpileCache.set(key, { output, chars: entryChars });
     transpileCacheChars += entryChars;
     return output;
-=======
+  }
+
   const VLQ_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   function encodeVlq(value) {
     let vlq = value < 0 ? (-value << 1) + 1 : value << 1;
