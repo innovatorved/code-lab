@@ -55,10 +55,10 @@ const FONT_CDNS = ['https://cdn.jsdelivr.net', 'https://fonts.gstatic.com'];
 const PRESETS: Record<'strict' | 'balanced', PreviewCspSources> = {
   strict: {},
   balanced: {
-    scriptSrc: IMPORT_MAP_CDNS.slice(),
+    scriptSrc: [...IMPORT_MAP_CDNS],
     styleSrc: ['https://cdn.jsdelivr.net', 'https://fonts.googleapis.com'],
-    fontSrc: FONT_CDNS.slice(),
-    connectSrc: IMPORT_MAP_CDNS.slice(),
+    fontSrc: [...FONT_CDNS],
+    connectSrc: [...IMPORT_MAP_CDNS],
     imgSrc: ['https://cdn.jsdelivr.net']
   }
 };
@@ -120,7 +120,7 @@ const SOURCE_PATTERN =
   /^(?:https?:\/\/[A-Za-z0-9._~%-]+(?::\d{1,5})?(?:\/[^\s;,'"]*)?|data:|blob:|filesystem:)$/;
 
 function isSafeSource(source: string): boolean {
-  return ALLOWED_KEYWORDS.indexOf(source) !== -1 || SOURCE_PATTERN.test(source);
+  return ALLOWED_KEYWORDS.includes(source) || SOURCE_PATTERN.test(source);
 }
 
 function cleanSources(raw: unknown): string[] {
@@ -131,7 +131,7 @@ function cleanSources(raw: unknown): string[] {
     const source = value.trim();
     if (!source || source.length > MAX_SOURCE_LENGTH) continue;
     if (!isSafeSource(source)) continue;
-    if (out.indexOf(source) === -1) out.push(source);
+    if (!out.includes(source)) out.push(source);
   }
   return out;
 }
@@ -141,7 +141,7 @@ function unique(...lists: Array<string[] | undefined>): string[] {
   for (const list of lists) {
     if (!list) continue;
     for (const value of list) {
-      if (value && out.indexOf(value) === -1) out.push(value);
+      if (value && !out.includes(value)) out.push(value);
     }
   }
   return out;
@@ -206,14 +206,21 @@ export function buildPreviewPolicy(options: PreviewCspOptions = {}): string {
   // buildHtmlPreviewResponse in src/shell.ts). Without it, any project with
   // local ES modules fails to boot. `'unsafe-inline'` already allows inline
   // script, so this does not widen the practical attack surface.
-  const script = (): string[] =>
-    [self, 'data:', 'blob:', "'unsafe-inline'", "'unsafe-eval'"].concat(
-      sourcesFor(mode, allow, 'scriptSrc')
-    );
-  const style = (): string[] =>
-    [self, "'unsafe-inline'"].concat(sourcesFor(mode, allow, 'styleSrc'));
-  const withData = (key: keyof PreviewCspSources): string[] =>
-    [self, 'data:', 'blob:'].concat(sourcesFor(mode, allow, key));
+  const script = (): string[] => [
+    self,
+    'data:',
+    'blob:',
+    "'unsafe-inline'",
+    "'unsafe-eval'",
+    ...sourcesFor(mode, allow, 'scriptSrc')
+  ];
+  const style = (): string[] => [self, "'unsafe-inline'", ...sourcesFor(mode, allow, 'styleSrc')];
+  const withData = (key: keyof PreviewCspSources): string[] => [
+    self,
+    'data:',
+    'blob:',
+    ...sourcesFor(mode, allow, key)
+  ];
 
   return [
     directive('default-src', [self, 'data:', 'blob:']),
@@ -222,10 +229,10 @@ export function buildPreviewPolicy(options: PreviewCspOptions = {}): string {
     directive('script-src', script()),
     directive('style-src', style()),
     directive('img-src', withData('imgSrc')),
-    directive('font-src', [self, 'data:'].concat(sourcesFor(mode, allow, 'fontSrc'))),
+    directive('font-src', [self, 'data:', ...sourcesFor(mode, allow, 'fontSrc')]),
     directive('connect-src', withData('connectSrc')),
     directive('media-src', withData('mediaSrc')),
-    directive('worker-src', [self, 'blob:'].concat(sourcesFor(mode, allow, 'workerSrc'))),
+    directive('worker-src', [self, 'blob:', ...sourcesFor(mode, allow, 'workerSrc')]),
     directive('frame-src', withData('frameSrc')),
     directive('form-action', [self]),
     directive(
@@ -261,7 +268,7 @@ export function describePreviewNetwork(config: unknown): string[] {
       } catch (_) {
         continue;
       }
-      if (hosts.indexOf(host) === -1) hosts.push(host);
+      if (!hosts.includes(host)) hosts.push(host);
     }
   }
   return hosts;
@@ -283,7 +290,7 @@ export function buildPreviewShims(): string {
 (function () {
   'use strict';
   function memoryStorage() {
-    var data = new Map();
+    const data = new Map();
     return {
       getItem: function (k) { k = String(k); return data.has(k) ? data.get(k) : null; },
       setItem: function (k, v) { data.set(String(k), String(v)); },
@@ -316,9 +323,9 @@ export function buildPreviewShims(): string {
     }
   });
   function describeElement(el) {
-    var tag = el.tagName ? String(el.tagName).toLowerCase() : 'element';
-    var id = el.id ? '#' + String(el.id) : '';
-    var cls = typeof el.className === 'string' && el.className.trim()
+    const tag = el.tagName ? String(el.tagName).toLowerCase() : 'element';
+    const id = el.id ? '#' + String(el.id) : '';
+    const cls = typeof el.className === 'string' && el.className.trim()
       ? '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.')
       : '';
     return '<' + tag + id + cls + '>';
@@ -326,7 +333,7 @@ export function buildPreviewShims(): string {
   function serializeValue(arg, replMode) {
     if (arg === undefined) return 'undefined';
     if (arg === null) return 'null';
-    var t = typeof arg;
+    const t = typeof arg;
     if (t === 'string') return replMode ? JSON.stringify(arg) : arg;
     if (t === 'number' || t === 'boolean' || t === 'symbol') return String(arg);
     if (t === 'bigint') return String(arg) + 'n';
@@ -337,19 +344,17 @@ export function buildPreviewShims(): string {
     if (arg && typeof arg.nodeType === 'number' && arg.nodeType === 1) {
       return describeElement(arg);
     }
-    var seen = typeof WeakSet === 'function' ? new WeakSet() : null;
+    const seen = new WeakSet();
     try {
-      var out = JSON.stringify(arg, function (_key, val) {
+      const out = JSON.stringify(arg, function (_key, val) {
         if (typeof val === 'bigint') return String(val) + 'n';
         if (typeof val === 'function') return '[Function' + (val.name ? ': ' + val.name : '') + ']';
         if (typeof val === 'symbol') return String(val);
         if (val instanceof Error) return String(val.name || 'Error') + ': ' + String(val.message || '');
         if (val && typeof val.nodeType === 'number' && val.nodeType === 1) return describeElement(val);
         if (typeof val === 'object' && val !== null) {
-          if (seen) {
-            if (seen.has(val)) return '[Circular]';
-            seen.add(val);
-          }
+          if (seen.has(val)) return '[Circular]';
+          seen.add(val);
         }
         return val;
       });
@@ -364,10 +369,9 @@ export function buildPreviewShims(): string {
     return serializeValue(arg, false);
   }
   ['log', 'warn', 'error', 'info'].forEach(function (level) {
-    var orig = console[level];
+    const orig = console[level];
     if (typeof orig !== 'function') return;
-    console[level] = function () {
-      var args = Array.prototype.slice.call(arguments);
+    console[level] = function (...args) {
       try {
         parent.postMessage({
           type: 'codelab:preview-console',
@@ -377,13 +381,13 @@ export function buildPreviewShims(): string {
       } catch (err) {
         void err;
       }
-      return orig.apply(console, args);
+      return orig.call(console, ...args);
     };
   });
   function showPreviewErrorOverlay(msg, stack) {
     try {
       if (!document || !document.body) return;
-      var existing = document.getElementById('codelab-preview-error-overlay');
+      let existing = document.getElementById('codelab-preview-error-overlay');
       if (!existing) {
         existing = document.createElement('div');
         existing.id = 'codelab-preview-error-overlay';
@@ -391,19 +395,19 @@ export function buildPreviewShims(): string {
         document.body.appendChild(existing);
       }
       existing.textContent = '';
-      var topBar = document.createElement('div');
+      const topBar = document.createElement('div');
       topBar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid rgba(248,113,113,0.28);';
-      var header = document.createElement('div');
+      const header = document.createElement('div');
       header.style.cssText = 'color:#f87171;font-weight:700;font-size:14px;';
       header.textContent = 'Runtime Error: ' + String(msg || 'Uncaught Error');
-      var closeBtn = document.createElement('button');
+      const closeBtn = document.createElement('button');
       closeBtn.type = 'button';
       closeBtn.textContent = 'Dismiss \u00d7';
       closeBtn.style.cssText = 'background:rgba(255,255,255,0.08);color:#e2e8f0;border:1px solid rgba(255,255,255,0.16);border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer;font-family:inherit;';
       closeBtn.onclick = function () { if (existing && existing.parentNode) existing.parentNode.removeChild(existing); };
       topBar.appendChild(header);
       topBar.appendChild(closeBtn);
-      var pre = document.createElement('pre');
+      const pre = document.createElement('pre');
       pre.style.cssText = 'white-space:pre-wrap;font-size:12px;color:#cbd5e1;margin:0;line-height:1.55;';
       pre.textContent = String(stack || msg || '');
       existing.appendChild(topBar);
@@ -413,8 +417,8 @@ export function buildPreviewShims(): string {
     }
   }
   window.addEventListener('error', function (event) {
-    var msg = (event && event.message) ? event.message : 'Uncaught runtime error';
-    var stack = (event && event.error && event.error.stack) ? String(event.error.stack) : '';
+    const msg = (event && event.message) ? event.message : 'Uncaught runtime error';
+    const stack = (event && event.error && event.error.stack) ? String(event.error.stack) : '';
     showPreviewErrorOverlay(msg, stack);
     try {
       parent.postMessage({
@@ -430,9 +434,9 @@ export function buildPreviewShims(): string {
     }
   });
   window.addEventListener('unhandledrejection', function (event) {
-    var reason = event ? event.reason : null;
-    var msg = reason && reason.message ? String(reason.message) : String(reason || 'Unhandled Promise Rejection');
-    var stack = reason && reason.stack ? String(reason.stack) : '';
+    const reason = event ? event.reason : null;
+    const msg = reason && reason.message ? String(reason.message) : String(reason || 'Unhandled Promise Rejection');
+    const stack = reason && reason.stack ? String(reason.stack) : '';
     showPreviewErrorOverlay(msg, stack);
     try {
       parent.postMessage({
@@ -449,26 +453,26 @@ export function buildPreviewShims(): string {
   });
 
   // Virtual loopback bridge for fetch/XHR, link navigation, and SPA history in srcdoc/sandbox mode
-  var pendingFetches = new Map();
-  var fetchSeq = 0;
+  const pendingFetches = new Map();
+  let fetchSeq = 0;
   function parseLoopbackTarget(rawUrl) {
     if (!rawUrl || typeof rawUrl !== 'string') return null;
-    var trimmed = rawUrl.trim();
+    const trimmed = rawUrl.trim();
     if (!trimmed) return null;
-    var lower = trimmed.toLowerCase();
-    if (lower.indexOf('data:') === 0 || lower.indexOf('blob:') === 0 || lower.indexOf('mailto:') === 0 || lower.indexOf('tel:') === 0 || lower.indexOf('javascript:') === 0 || trimmed.charAt(0) === '#') return null;
-    if (lower.indexOf('http://') === 0 || lower.indexOf('https://') === 0) {
+    const lower = trimmed.toLowerCase();
+    if (lower.startsWith('data:') || lower.startsWith('blob:') || lower.startsWith('mailto:') || lower.startsWith('tel:') || lower.startsWith('javascript:') || trimmed.startsWith('#')) return null;
+    if (lower.startsWith('http://') || lower.startsWith('https://')) {
       try {
-        var u = new URL(trimmed);
+        const u = new URL(trimmed);
         if (u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '0.0.0.0') {
           return { port: u.port ? Number(u.port) : null, path: (u.pathname || '/') + (u.search || '') + (u.hash || '') };
         }
-        if (u.pathname && u.pathname.indexOf('/__preview/') === 0) {
-          var rest = u.pathname.slice('/__preview/'.length);
-          var slashIdx = rest.indexOf('/');
-          var portStr = slashIdx === -1 ? rest : rest.slice(0, slashIdx);
-          var subPath = slashIdx === -1 ? '/' : rest.slice(slashIdx);
-          var portNum = Number(portStr);
+        if (u.pathname && u.pathname.startsWith('/__preview/')) {
+          const rest = u.pathname.slice('/__preview/'.length);
+          const slashIdx = rest.indexOf('/');
+          const portStr = slashIdx === -1 ? rest : rest.slice(0, slashIdx);
+          const subPath = slashIdx === -1 ? '/' : rest.slice(slashIdx);
+          const portNum = Number(portStr);
           if (portNum > 0) {
             return { port: portNum, path: (subPath || '/') + (u.search || '') + (u.hash || '') };
           }
@@ -476,25 +480,25 @@ export function buildPreviewShims(): string {
       } catch (e) { void e; }
       return null;
     }
-    if (trimmed.indexOf('/__preview/') === 0) {
-      var restRel = trimmed.slice('/__preview/'.length);
-      var sIdx = restRel.indexOf('/');
-      var pStr = sIdx === -1 ? restRel : restRel.slice(0, sIdx);
-      var sPath = sIdx === -1 ? '/' : restRel.slice(sIdx);
-      var pNum = Number(pStr);
+    if (trimmed.startsWith('/__preview/')) {
+      const restRel = trimmed.slice('/__preview/'.length);
+      const sIdx = restRel.indexOf('/');
+      const pStr = sIdx === -1 ? restRel : restRel.slice(0, sIdx);
+      const sPath = sIdx === -1 ? '/' : restRel.slice(sIdx);
+      const pNum = Number(pStr);
       if (pNum > 0) {
         return { port: pNum, path: sPath || '/' };
       }
     }
-    var cleaned = trimmed.indexOf('./') === 0 ? trimmed.slice(2) : trimmed;
-    var pathPart = cleaned.charAt(0) === '/' ? cleaned : '/' + cleaned;
+    const cleaned = trimmed.startsWith('./') ? trimmed.slice(2) : trimmed;
+    const pathPart = cleaned.startsWith('/') ? cleaned : '/' + cleaned;
     return { port: null, path: pathPart };
   }
 
   function formatEvalError(err) {
     if (err instanceof Error) {
-      var name = err.name ? String(err.name) : 'Error';
-      var message = err.message ? String(err.message) : '';
+      const name = err.name ? String(err.name) : 'Error';
+      const message = err.message ? String(err.message) : '';
       return {
         error: message ? name + ': ' + message : name,
         stack: err.stack ? String(err.stack) : null
@@ -522,29 +526,29 @@ export function buildPreviewShims(): string {
 
   window.addEventListener('message', function (event) {
     if (event && event.source && event.source !== window.parent) return;
-    var data = event && event.data;
+    const data = event && event.data;
     if (!data || typeof data !== 'object') return;
     if (data.type === 'codelab:preview-fetch-res' && data.reqId) {
-      var entry = pendingFetches.get(data.reqId);
+      const entry = pendingFetches.get(data.reqId);
       if (!entry) return;
       pendingFetches.delete(data.reqId);
       entry.resolve(data);
     } else if (data.type === 'codelab:preview-eval' && data.reqId && typeof data.code === 'string') {
-      var reqId = String(data.reqId);
-      var code = data.code;
-      var settled = false;
-      var finish = function (ok, payload) {
+      const reqId = String(data.reqId);
+      const code = data.code;
+      let settled = false;
+      const finish = function (ok, payload) {
         if (settled) return;
         settled = true;
         postEvalResult(reqId, ok, payload);
       };
       try {
-        var result;
+        let result;
         try {
           result = (0, eval)(code);
         } catch (syntaxErr) {
-          var trimmed = code.trim();
-          if (syntaxErr instanceof SyntaxError && trimmed.charAt(0) === '{' && trimmed.charAt(trimmed.length - 1) === '}') {
+          const trimmed = code.trim();
+          if (syntaxErr instanceof SyntaxError && trimmed.startsWith('{') && trimmed.endsWith('}')) {
             result = (0, eval)('(' + code + ')');
           } else {
             throw syntaxErr;
@@ -569,26 +573,26 @@ export function buildPreviewShims(): string {
   });
 
   if (typeof window.fetch === 'function') {
-    var origFetch = window.fetch.bind(window);
+    const origFetch = window.fetch.bind(window);
     window.fetch = function (input, init) {
-      var urlStr = typeof input === 'string' ? input : (input && typeof input.url === 'string' ? input.url : String(input || ''));
-      var target = parseLoopbackTarget(urlStr);
+      const urlStr = typeof input === 'string' ? input : (input && typeof input.url === 'string' ? input.url : String(input || ''));
+      const target = parseLoopbackTarget(urlStr);
       // Only bridge via postMessage when running inside a sandboxed/srcdoc document or targeting localhost
-      var isOpaque = false;
+      let isOpaque = false;
       try {
-        var lowerUrl = urlStr.toLowerCase();
-        var isLocalTarget = lowerUrl.indexOf('http://localhost') === 0 || lowerUrl.indexOf('http://127.0.0.1') === 0 || lowerUrl.indexOf('http://0.0.0.0') === 0;
+        const lowerUrl = urlStr.toLowerCase();
+        const isLocalTarget = lowerUrl.startsWith('http://localhost') || lowerUrl.startsWith('http://127.0.0.1') || lowerUrl.startsWith('http://0.0.0.0');
         isOpaque = (window.location.origin === 'null' || window.location.protocol === 'about:' || isLocalTarget);
       } catch (e) { isOpaque = true; void e; }
       if (!target || !isOpaque || window.parent === window) {
         return origFetch(input, init);
       }
       return new Promise(function (resolve, reject) {
-        var reqId = 'clf_' + (++fetchSeq) + '_' + Date.now();
-        var method = (init && init.method) || (input && input.method) || 'GET';
-        var headersObj = {};
+        const reqId = 'clf_' + (++fetchSeq) + '_' + Date.now();
+        const method = (init && init.method) || (input && input.method) || 'GET';
+        const headersObj = {};
         try {
-          var rawH = (init && init.headers) || (input && input.headers);
+          const rawH = (init && init.headers) || (input && input.headers);
           if (rawH) {
             if (typeof rawH.forEach === 'function') {
               rawH.forEach(function (v, k) { headersObj[k] = v; });
@@ -599,8 +603,8 @@ export function buildPreviewShims(): string {
             }
           }
         } catch (e) { void e; }
-        var bodyStr = (init && init.body !== undefined && init.body !== null) ? String(init.body) : undefined;
-        var timer = setTimeout(function () {
+        const bodyStr = (init && init.body !== undefined && init.body !== null) ? String(init.body) : undefined;
+        const timer = setTimeout(function () {
           if (pendingFetches.has(reqId)) {
             pendingFetches.delete(reqId);
             origFetch(input, init).then(resolve, reject);
@@ -613,17 +617,17 @@ export function buildPreviewShims(): string {
               reject(new TypeError(String(payload.error)));
               return;
             }
-            var status = Number(payload && payload.status) || 200;
-            var resHeaders = (payload && payload.headers) || { 'content-type': 'text/plain; charset=utf-8' };
-            var isNullBodyStatus = status === 101 || status === 204 || status === 205 || status === 304;
-            var rawBody = payload ? payload.body : undefined;
-            var isBinaryBody = rawBody instanceof ArrayBuffer || ArrayBuffer.isView(rawBody) || Object.prototype.toString.call(rawBody) === '[object ArrayBuffer]';
-            var body = (isNullBodyStatus || rawBody === null) ? null : (isBinaryBody ? rawBody : (rawBody !== undefined ? String(rawBody) : ''));
+            const status = Number(payload && payload.status) || 200;
+            const resHeaders = (payload && payload.headers) || { 'content-type': 'text/plain; charset=utf-8' };
+            const isNullBodyStatus = status === 101 || status === 204 || status === 205 || status === 304;
+            const rawBody = payload ? payload.body : undefined;
+            const isBinaryBody = rawBody instanceof ArrayBuffer || ArrayBuffer.isView(rawBody) || Object.prototype.toString.call(rawBody) === '[object ArrayBuffer]';
+            const body = (isNullBodyStatus || rawBody === null) ? null : (isBinaryBody ? rawBody : (rawBody !== undefined ? String(rawBody) : ''));
             try {
               resolve(new Response(body, { status: status, statusText: String((payload && payload.statusText) || 'OK'), headers: resHeaders }));
             } catch (err) {
               void err;
-              var decodeText = function () {
+              const decodeText = function () {
                 if (body === null || body === undefined) return '';
                 if (typeof body === 'string') return body;
                 if (body instanceof ArrayBuffer || ArrayBuffer.isView(body) || Object.prototype.toString.call(body) === '[object ArrayBuffer]') {
@@ -631,7 +635,7 @@ export function buildPreviewShims(): string {
                 }
                 return String(body);
               };
-              var toArrayBuffer = function () {
+              const toArrayBuffer = function () {
                 if (body instanceof ArrayBuffer || Object.prototype.toString.call(body) === '[object ArrayBuffer]') {
                   return body.slice(0);
                 }
@@ -674,15 +678,15 @@ export function buildPreviewShims(): string {
   // Intercept relative <a href> clicks so multi-page navigation works inside srcdoc/preview
   document.addEventListener('click', function (event) {
     if (!event || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    var el = event.target;
+    let el = event.target;
     while (el && el.tagName !== 'A') el = el.parentElement;
     if (!el || !el.getAttribute) return;
-    var href = el.getAttribute('href');
-    var targetAttr = el.getAttribute('target');
+    const href = el.getAttribute('href');
+    const targetAttr = el.getAttribute('target');
     if (!href || targetAttr === '_blank' || el.hasAttribute('download')) return;
-    var lowerHref = href.toLowerCase();
-    if (href.charAt(0) === '#' || lowerHref.indexOf('mailto:') === 0 || lowerHref.indexOf('tel:') === 0 || lowerHref.indexOf('javascript:') === 0 || lowerHref.indexOf('data:') === 0 || lowerHref.indexOf('blob:') === 0) return;
-    var parsed = parseLoopbackTarget(href);
+    const lowerHref = href.toLowerCase();
+    if (href.startsWith('#') || lowerHref.startsWith('mailto:') || lowerHref.startsWith('tel:') || lowerHref.startsWith('javascript:') || lowerHref.startsWith('data:') || lowerHref.startsWith('blob:')) return;
+    const parsed = parseLoopbackTarget(href);
     if (!parsed) return;
     event.preventDefault();
     try {
@@ -697,13 +701,14 @@ export function buildPreviewShims(): string {
   // Sync SPA history.pushState / replaceState with the preview omni-address bar
   try {
     ['pushState', 'replaceState'].forEach(function (method) {
-      var orig = history[method];
+      const orig = history[method];
       if (typeof orig !== 'function') return;
-      history[method] = function (state, title, url) {
-        var ret;
-        try { ret = orig.apply(history, arguments); } catch (e) { void e; }
+      history[method] = function (...args) {
+        let ret;
+        try { ret = orig.call(history, ...args); } catch (e) { void e; }
+        const url = args[2];
         if (url !== undefined && url !== null) {
-          var parsed = parseLoopbackTarget(String(url));
+          const parsed = parseLoopbackTarget(String(url));
           if (parsed) {
             try {
               parent.postMessage({
