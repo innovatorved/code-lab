@@ -827,93 +827,92 @@ export const PYTHON_COMPLETIONS_AND_HOVERS: Record<string, PythonSymbolDoc> = {
   }
 };
 
-let _pyWorkspaceFilesGetter: (() => Record<string, string>) | null = null;
+const PYTHON_SOURCE_FILE_RE = /\.py$/i;
 
-function collectWorkspacePythonSymbols(currentModelValue: string, currentUriPath = 'main.py') {
-  const files: Record<string, string> = _pyWorkspaceFilesGetter
-    ? { ...(_pyWorkspaceFilesGetter() || {}) }
-    : {};
-  const cleanCurrent =
-    String(currentUriPath || 'main.py')
-      .replace(/^file:\/\/\/workspace\//, '')
-      .replace(/^\/workspace\//, '')
-      .replace(/^\/+/, '') || 'main.py';
-  if (currentModelValue) {
-    files[cleanCurrent] = currentModelValue;
+function lookupPythonBuiltin(
+  word: string,
+  builtins: Record<
+    string,
+    { label: string; detail: string; documentation: string }
+  > = PYTHON_COMPLETIONS_AND_HOVERS
+) {
+  for (const k of Object.keys(builtins)) {
+    if (k === word || k.endsWith('.' + word)) return builtins[k];
   }
+  return null;
+}
 
-  const defs: Array<{
-    name: string;
-    kind: 'function' | 'class' | 'method' | 'module';
-    detail: string;
-    doc: string;
-    params: string[];
-    file: string;
-    line: number;
-    col: number;
-  }> = [];
+export interface PythonWorkspaceSymbol {
+  name: string;
+  kind: 'function' | 'class' | 'method' | 'module';
+  detail: string;
+  doc: string;
+  params: string[];
+  file: string;
+  line: number;
+  col: number;
+}
 
-  for (const [filePath, src] of Object.entries(files)) {
-    if (!/\.py$/i.test(filePath)) continue;
-    const modName = filePath.replace(/\.py$/i, '').replace(/\//g, '.');
-    defs.push({
-      name: modName.split('.').pop() || modName,
-      kind: 'module',
-      detail: `module ${modName}`,
-      doc: `Workspace Python module \`${filePath}\``,
-      params: [],
-      file: filePath,
-      line: 1,
-      col: 1
-    });
+function extractPythonFileSymbols(src: string, filePath: string): PythonWorkspaceSymbol[] {
+  const defs: PythonWorkspaceSymbol[] = [];
+  const modName = filePath.replace(/\.py$/i, '').replace(/\//g, '.');
+  defs.push({
+    name: modName.split('.').pop() || modName,
+    kind: 'module',
+    detail: `module ${modName}`,
+    doc: `Workspace Python module \`${filePath}\``,
+    params: [],
+    file: filePath,
+    line: 1,
+    col: 1
+  });
 
-    const lines = String(src || '').split('\n');
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      const fnMatch = line.match(
-        /^(\s*)(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)(?:\s*->\s*([^:]+))?\s*:/
-      );
-      if (fnMatch) {
-        const indent = fnMatch[1].length;
-        const name = fnMatch[2];
-        const rawParams = fnMatch[3].trim();
-        const ret = fnMatch[4] ? ` -> ${fnMatch[4].trim()}` : '';
-        const params = rawParams
-          ? rawParams
-              .split(',')
-              .map((p) => p.trim())
-              .filter((p) => p && p !== 'self' && p !== 'cls')
-          : [];
-        // Check optional docstring on following line
-        const nextTrim = (lines[i + 1] || '').trim();
-        const docMatch = nextTrim.match(/^(?:"""|''')([\s\S]*?)(?:"""|''')?$/);
-        defs.push({
-          name,
-          kind: indent > 0 ? 'method' : 'function',
-          detail: `def ${name}(${rawParams})${ret}`,
-          doc: docMatch && docMatch[1] ? docMatch[1].trim() : `Defined in \`${filePath}:${i + 1}\``,
-          params,
-          file: filePath,
-          line: i + 1,
-          col: line.indexOf(name) + 1
-        });
-        continue;
-      }
-      const clsMatch = line.match(/^\s*class\s+([A-Za-z_][A-Za-z0-9_]*)(?:\(([^)]*)\))?\s*:/);
-      if (clsMatch) {
-        const name = clsMatch[1];
-        const bases = clsMatch[2] ? `(${clsMatch[2].trim()})` : '';
-        defs.push({
-          name,
-          kind: 'class',
-          detail: `class ${name}${bases}`,
-          doc: `Class defined in \`${filePath}:${i + 1}\``,
-          params: [],
-          file: filePath,
-          line: i + 1,
-          col: line.indexOf(name) + 1
-        });
-      }
+  const lines = String(src || '').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const fnMatch = line.match(
+      /^(\s*)(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)(?:\s*->\s*([^:]+))?\s*:/
+    );
+    if (fnMatch) {
+      const indent = fnMatch[1].length;
+      const name = fnMatch[2];
+      const rawParams = fnMatch[3].trim();
+      const ret = fnMatch[4] ? ` -> ${fnMatch[4].trim()}` : '';
+      const params = rawParams
+        ? rawParams
+            .split(',')
+            .map((p) => p.trim())
+            .filter((p) => p && p !== 'self' && p !== 'cls')
+        : [];
+      // Check optional docstring on following line
+      const nextTrim = (lines[i + 1] || '').trim();
+      const docMatch = nextTrim.match(/^(?:"""|''')([\s\S]*?)(?:"""|''')?$/);
+      defs.push({
+        name,
+        kind: indent > 0 ? 'method' : 'function',
+        detail: `def ${name}(${rawParams})${ret}`,
+        doc: docMatch && docMatch[1] ? docMatch[1].trim() : `Defined in \`${filePath}:${i + 1}\``,
+        params,
+        file: filePath,
+        line: i + 1,
+        col: line.indexOf(name) + 1
+      });
+      continue;
+    }
+    const clsMatch = line.match(/^\s*class\s+([A-Za-z_][A-Za-z0-9_]*)(?:\(([^)]*)\))?\s*:/);
+    if (clsMatch) {
+      const name = clsMatch[1];
+      const bases = clsMatch[2] ? `(${clsMatch[2].trim()})` : '';
+      defs.push({
+        name,
+        kind: 'class',
+        detail: `class ${name}${bases}`,
+        doc: `Class defined in \`${filePath}:${i + 1}\``,
+        params: [],
+        file: filePath,
+        line: i + 1,
+        col: line.indexOf(name) + 1
+      });
     }
   }
   return defs;
@@ -932,9 +931,10 @@ export function registerMonacoPythonLanguageService(
       languageId: 'python',
       displayName: 'Python',
       defaultFilename: 'main.py',
-      triggerCharacters: ['.', ' '],
+      triggerCharacters: ['.'],
       builtins: PYTHON_COMPLETIONS_AND_HOVERS,
-      collectWorkspaceSymbols: collectWorkspacePythonSymbols,
+      filePattern: PYTHON_SOURCE_FILE_RE,
+      extractFileSymbols: extractPythonFileSymbols,
       resolveWorkspaceSymbolKind: (kind, CIK) =>
         kind === 'class'
           ? (CIK.Class ?? 5)
@@ -942,9 +942,6 @@ export function registerMonacoPythonLanguageService(
             ? (CIK.Module ?? 8)
             : (CIK.Function ?? 1),
       filterWorkspaceSymbol: (sym) => sym.kind !== 'module',
-      onWorkspaceFilesGetter: (getter) => {
-        _pyWorkspaceFilesGetter = getter;
-      },
       provideMemberCompletions({ fullSource, linePrefix, range, CIK, CITR }) {
         // `self.` attribute & method completion inside classes
         if (!/self\.[A-Za-z0-9_]*$/.test(linePrefix)) return null;
@@ -972,17 +969,14 @@ export function registerMonacoPythonLanguageService(
           range
         }));
       },
-      lookupBuiltinHover(word, builtins) {
-        for (const k of Object.keys(builtins)) {
-          if (k === word || k.endsWith('.' + word)) {
-            return builtins[k];
-          }
-        }
-        return null;
-      },
+      lookupBuiltinHover: lookupPythonBuiltin,
       signatureHelpProvider: {
         signatureHelpTriggerCharacters: ['(', ','],
-        provideSignatureHelp(model: PythonMonacoModelLike, position: MonacoPositionLike) {
+        provideSignatureHelp(
+          model: PythonMonacoModelLike,
+          position: MonacoPositionLike,
+          getWorkspaceSymbols
+        ) {
           const linePrefix = String(model.getLineContent?.(position.lineNumber) || '').slice(
             0,
             position.column - 1
@@ -992,44 +986,37 @@ export function registerMonacoPythonLanguageService(
           const fnName = callMatch[1];
           const activeParam = (callMatch[2].match(/,/g) || []).length;
 
-          const builtinKey = Object.keys(PYTHON_COMPLETIONS_AND_HOVERS).find(
-            (k) => k === fnName || k.endsWith('.' + fnName)
-          );
-          if (builtinKey) {
-            const doc = PYTHON_COMPLETIONS_AND_HOVERS[builtinKey];
-            const inner = doc.detail.match(/\(([^)]*)\)/)?.[1] || '';
-            const params = inner ? inner.split(',').map((p) => ({ label: p.trim() })) : [];
-            return {
-              value: {
-                signatures: [
-                  { label: doc.detail, documentation: doc.documentation, parameters: params }
-                ],
-                activeSignature: 0,
-                activeParameter: Math.min(activeParam, Math.max(0, params.length - 1))
-              },
-              dispose() {}
-            };
+          const makeSig = (label: string, documentation: string, params: string[]) => ({
+            value: {
+              signatures: [{ label, documentation, parameters: params.map((p) => ({ label: p })) }],
+              activeSignature: 0,
+              activeParameter: Math.min(activeParam, Math.max(0, params.length - 1))
+            },
+            dispose() {}
+          });
+
+          const builtinDoc = lookupPythonBuiltin(fnName);
+          if (builtinDoc) {
+            const inner = builtinDoc.detail.match(/\(([^)]*)\)/)?.[1] || '';
+            return makeSig(
+              builtinDoc.detail,
+              builtinDoc.documentation,
+              inner ? inner.split(',').map((p) => p.trim()) : []
+            );
           }
 
-          const wsDefs = collectWorkspacePythonSymbols(
-            model.getValue?.() || '',
-            model.uri?.path || 'main.py'
-          );
-          const wsFn = wsDefs.find(
-            (d) => d.name === fnName && (d.kind === 'function' || d.kind === 'method')
-          );
-          if (wsFn) {
-            const params = wsFn.params.map((p) => ({ label: p }));
-            return {
-              value: {
-                signatures: [{ label: wsFn.detail, documentation: wsFn.doc, parameters: params }],
-                activeSignature: 0,
-                activeParameter: Math.min(activeParam, Math.max(0, params.length - 1))
-              },
-              dispose() {}
-            };
-          }
-          return null;
+          if (!getWorkspaceSymbols) return null;
+          const snapshot = getWorkspaceSymbols(model.getValue?.() || '', model.uri?.path);
+          const indexed = snapshot.byName.get(fnName);
+          const wsFn =
+            indexed && (indexed.kind === 'function' || indexed.kind === 'method')
+              ? indexed
+              : indexed
+                ? snapshot.symbols.find(
+                    (d) => d.name === fnName && (d.kind === 'function' || d.kind === 'method')
+                  )
+                : undefined;
+          return wsFn ? makeSig(wsFn.detail, wsFn.doc, wsFn.params) : null;
         }
       }
     },

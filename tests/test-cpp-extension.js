@@ -1123,6 +1123,156 @@ async function main() {
     assert.equal(defRes.range.startLineNumber, 1);
   });
 
+  await test('5.4b C++ Monaco service caches per-file symbols, invalidates selectively, preserves precedence, and updates getter', () => {
+    const providers = { completion: 0, hover: 0, definition: 0 };
+    let completionProvider = null;
+    let hoverProvider = null;
+    let definitionProvider = null;
+    const mockMonaco = {
+      Uri: { file: (p) => ({ path: p }) },
+      languages: {
+        CompletionItemKind: { Method: 0, Function: 1, Field: 4, Struct: 6 },
+        CompletionItemInsertTextRule: { InsertAsSnippet: 4 },
+        registerCompletionItemProvider(_lang, provider) {
+          providers.completion++;
+          completionProvider = provider;
+        },
+        registerHoverProvider(_lang, provider) {
+          providers.hover++;
+          hoverProvider = provider;
+        },
+        registerDefinitionProvider(_lang, provider) {
+          providers.definition++;
+          definitionProvider = provider;
+        }
+      }
+    };
+
+    const alphaSrc = 'int alphaOnly(int x) { return x; }\nint sharedFn(int a) { return a; }\n';
+    const betaSrc =
+      'int betaOnly(int y) { return y; }\nint sharedFn(int a, int b) { return a + b; }\n';
+    const notesSrc = 'int notACppFile() { return 0; }\n';
+    const wsFiles = {
+      'alpha.hpp': alphaSrc,
+      'beta.hpp': betaSrc,
+      'notes.txt': notesSrc
+    };
+
+    assert.equal(
+      cppExtMod.registerMonacoCppLanguageService(mockMonaco, () => wsFiles),
+      true
+    );
+
+    const parseCounts = new Map();
+    const origSplit = String.prototype.split;
+    String.prototype.split = function (sep, limit) {
+      if (sep === '\n') {
+        const key = String(this);
+        parseCounts.set(key, (parseCounts.get(key) || 0) + 1);
+      }
+      return origSplit.call(this, sep, limit);
+    };
+
+    try {
+      const mainSrc = 'int main() { return sharedFn(1); }';
+      const makeModel = (word) => ({
+        uri: { path: '/workspace/main.cpp' },
+        getValue: () => mainSrc,
+        getLineContent: () => mainSrc,
+        getWordUntilPosition: () => ({ startColumn: 1, endColumn: 1 }),
+        getWordAtPosition: () => ({ word, startColumn: 21, endColumn: 21 + word.length })
+      });
+
+      // Repeated completion, hover, and definition calls parse each unchanged file once
+      const comp1 = completionProvider.provideCompletionItems(makeModel('sharedFn'), {
+        lineNumber: 1,
+        column: 1
+      });
+      const comp2 = completionProvider.provideCompletionItems(makeModel('sharedFn'), {
+        lineNumber: 1,
+        column: 1
+      });
+      assert.ok(comp1.suggestions.some((s) => s.label === 'alphaOnly'));
+      assert.ok(comp2.suggestions.some((s) => s.label === 'betaOnly'));
+      assert.ok(!comp1.suggestions.some((s) => s.label === 'notACppFile'));
+
+      const hover1 = hoverProvider.provideHover(makeModel('sharedFn'), {
+        lineNumber: 1,
+        column: 22
+      });
+      const hover2 = hoverProvider.provideHover(makeModel('betaOnly'), {
+        lineNumber: 1,
+        column: 22
+      });
+      assert.ok(hover1 && hover1.contents[0].value.includes('int sharedFn(int a)'));
+      assert.ok(hover2 && hover2.contents[0].value.includes('int betaOnly(int y)'));
+
+      const def1 = definitionProvider.provideDefinition(makeModel('sharedFn'), {
+        lineNumber: 1,
+        column: 22
+      });
+      assert.ok(def1 && def1.uri.path === '/workspace/alpha.hpp');
+      assert.equal(def1.range.startLineNumber, 2);
+
+      assert.equal(parseCounts.get(alphaSrc), 1, 'alpha.hpp should be parsed once');
+      assert.equal(parseCounts.get(betaSrc), 1, 'beta.hpp should be parsed once');
+      assert.equal(parseCounts.get(notesSrc) || 0, 0, 'non-C++ file should never be parsed');
+
+      // Editing beta.hpp invalidates only beta.hpp
+      const betaSrcV2 =
+        'int betaRenamed(int z) { return z; }\nint sharedFn(int a, int b) { return a * b; }\n';
+      wsFiles['beta.hpp'] = betaSrcV2;
+      const defBetaV2 = definitionProvider.provideDefinition(makeModel('betaRenamed'), {
+        lineNumber: 1,
+        column: 22
+      });
+      assert.ok(defBetaV2 && defBetaV2.uri.path === '/workspace/beta.hpp');
+      assert.equal(
+        definitionProvider.provideDefinition(makeModel('betaOnly'), { lineNumber: 1, column: 22 }),
+        null
+      );
+      assert.equal(parseCounts.get(alphaSrc), 1, 'unchanged alpha.hpp must not be reparsed');
+      assert.equal(parseCounts.get(betaSrcV2), 1, 'edited beta.hpp should be parsed once');
+
+      // Deleting alpha.hpp evicts its symbols without reparsing beta.hpp
+      delete wsFiles['alpha.hpp'];
+      assert.equal(
+        definitionProvider.provideDefinition(makeModel('alphaOnly'), { lineNumber: 1, column: 22 }),
+        null
+      );
+      const defSharedAfterDelete = definitionProvider.provideDefinition(makeModel('sharedFn'), {
+        lineNumber: 1,
+        column: 22
+      });
+      assert.ok(defSharedAfterDelete && defSharedAfterDelete.uri.path === '/workspace/beta.hpp');
+      assert.equal(parseCounts.get(betaSrcV2), 1, 'remaining beta.hpp must not be reparsed');
+
+      // Re-registering with a new workspace getter updates the active getter without duplicate registration
+      const nextWsFiles = {
+        'gamma.hpp': 'int gammaOnly() { return 42; }\n'
+      };
+      assert.equal(
+        cppExtMod.registerMonacoCppLanguageService(mockMonaco, () => nextWsFiles),
+        true
+      );
+      assert.deepEqual(providers, { completion: 1, hover: 1, definition: 1 });
+      const defGamma = definitionProvider.provideDefinition(makeModel('gammaOnly'), {
+        lineNumber: 1,
+        column: 22
+      });
+      assert.ok(defGamma && defGamma.uri.path === '/workspace/gamma.hpp');
+      assert.equal(
+        definitionProvider.provideDefinition(makeModel('betaRenamed'), {
+          lineNumber: 1,
+          column: 22
+        }),
+        null
+      );
+    } finally {
+      String.prototype.split = origSplit;
+    }
+  });
+
   await test('5.5 installCppExtension lint handler, 3-mode factory, and public export remain intact', () => {
     assert.equal(typeof cppExtMod.installCppExtension, 'function');
 

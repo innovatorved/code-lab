@@ -3198,8 +3198,6 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
   }
 };
 
-let _cppWorkspaceFilesGetter: (() => Record<string, string>) | null = null;
-
 const CPP_STL_CONTAINER_MEMBERS: Record<
   string,
   Array<{ name: string; detail: string; insert?: string; doc: string }>
@@ -3488,68 +3486,59 @@ function inferCppLocalContainerKind(source: string, ident: string): string | nul
   return raw;
 }
 
-function collectWorkspaceCppSymbols(currentSource: string, currentPath = 'main.cpp') {
-  const files: Record<string, string> = _cppWorkspaceFilesGetter
-    ? { ...(_cppWorkspaceFilesGetter() || {}) }
-    : {};
-  const cleanCurrent =
-    String(currentPath || 'main.cpp')
-      .replace(/^file:\/\/\/workspace\//, '')
-      .replace(/^\/workspace\//, '')
-      .replace(/^\/+/, '') || 'main.cpp';
-  if (currentSource) files[cleanCurrent] = currentSource;
+const CPP_SOURCE_FILE_RE = /\.(?:cpp|cc|cxx|c|h|hpp|hxx)$/i;
 
-  const symbols: Array<{
-    name: string;
-    kind: 'function' | 'struct' | 'class';
-    detail: string;
-    file: string;
-    line: number;
-    col: number;
-    params: string[];
-  }> = [];
-  for (const [filePath, src] of Object.entries(files)) {
-    if (!/\.(?:cpp|cc|cxx|c|h|hpp|hxx)$/i.test(filePath)) continue;
-    const lines = String(src || '').split('\n');
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('#')) continue;
-      const scMatch = line.match(/^\s*(struct|class)\s+([A-Za-z_][A-Za-z0-9_]*)/);
-      if (scMatch) {
-        symbols.push({
-          name: scMatch[2],
-          kind: scMatch[1] as 'struct' | 'class',
-          detail: `${scMatch[1]} ${scMatch[2]}`,
-          file: filePath,
-          line: i + 1,
-          col: line.indexOf(scMatch[2]) + 1,
-          params: []
-        });
-        continue;
-      }
-      const fnMatch = line.match(
-        /^\s*(?:template\s*<[^>]+>\s*)?(?:inline\s+|static\s+|constexpr\s+)*([A-Za-z_][A-Za-z0-9_:<>,&\s*]*?)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^;{}]*)\)\s*(?:const\s*)?(?:noexcept\s*)?[{;]/
-      );
-      if (fnMatch && !/^(?:if|for|while|switch|catch|return)$/.test(fnMatch[2])) {
-        const ret = fnMatch[1].trim();
-        const name = fnMatch[2];
-        const rawParams = fnMatch[3].trim();
-        symbols.push({
-          name,
-          kind: 'function',
-          detail: `${ret} ${name}(${rawParams})`,
-          file: filePath,
-          line: i + 1,
-          col: line.indexOf(name) + 1,
-          params: rawParams
-            ? rawParams
-                .split(',')
-                .map((p) => p.trim())
-                .filter(Boolean)
-            : []
-        });
-      }
+export interface CppWorkspaceSymbol {
+  name: string;
+  kind: 'function' | 'struct' | 'class';
+  detail: string;
+  file: string;
+  line: number;
+  col: number;
+  params: string[];
+}
+
+function extractCppFileSymbols(src: string, filePath: string): CppWorkspaceSymbol[] {
+  const symbols: CppWorkspaceSymbol[] = [];
+  const lines = String(src || '').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('#')) continue;
+    const scMatch = line.match(/^\s*(struct|class)\s+([A-Za-z_][A-Za-z0-9_]*)/);
+    if (scMatch) {
+      symbols.push({
+        name: scMatch[2],
+        kind: scMatch[1] as 'struct' | 'class',
+        detail: `${scMatch[1]} ${scMatch[2]}`,
+        file: filePath,
+        line: i + 1,
+        col: line.indexOf(scMatch[2]) + 1,
+        params: []
+      });
+      continue;
+    }
+    const fnMatch = line.match(
+      /^\s*(?:template\s*<[^>]+>\s*)?(?:inline\s+|static\s+|constexpr\s+)*([A-Za-z_][A-Za-z0-9_:<>,&\s*]*?)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^;{}]*)\)\s*(?:const\s*)?(?:noexcept\s*)?[{;]/
+    );
+    if (fnMatch && !/^(?:if|for|while|switch|catch|return)$/.test(fnMatch[2])) {
+      const ret = fnMatch[1].trim();
+      const name = fnMatch[2];
+      const rawParams = fnMatch[3].trim();
+      symbols.push({
+        name,
+        kind: 'function',
+        detail: `${ret} ${name}(${rawParams})`,
+        file: filePath,
+        line: i + 1,
+        col: line.indexOf(name) + 1,
+        params: rawParams
+          ? rawParams
+              .split(',')
+              .map((p) => p.trim())
+              .filter(Boolean)
+          : []
+      });
     }
   }
   return symbols;
@@ -3570,12 +3559,10 @@ export function registerMonacoCppLanguageService(
       defaultFilename: 'main.cpp',
       triggerCharacters: ['.', ':', '>', '<'],
       builtins: CPP_COMPLETIONS_AND_HOVERS,
-      collectWorkspaceSymbols: collectWorkspaceCppSymbols,
+      filePattern: CPP_SOURCE_FILE_RE,
+      extractFileSymbols: extractCppFileSymbols,
       resolveWorkspaceSymbolKind: (kind, CIK) =>
         kind === 'function' ? (CIK.Function ?? 1) : (CIK.Struct ?? 6),
-      onWorkspaceFilesGetter: (getter) => {
-        _cppWorkspaceFilesGetter = getter;
-      },
       provideMemberCompletions({ fullSource, linePrefix, range, CIK, CITR }) {
         // Member access `vec.` or `node->`
         const memberMatch = linePrefix.match(

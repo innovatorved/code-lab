@@ -54,9 +54,32 @@ export interface MonacoModelLike {
   getLineContent: (lineNumber: number) => string;
 }
 
-export interface MonacoSignatureHelpProviderConfig {
+export interface WorkspaceSymbolIndex<
+  TSym extends WorkspaceLanguageSymbol = WorkspaceLanguageSymbol
+> {
+  get: (name: string) => TSym | undefined;
+}
+
+export interface WorkspaceSymbolSnapshot<
+  TSym extends WorkspaceLanguageSymbol = WorkspaceLanguageSymbol
+> {
+  readonly symbols: readonly TSym[];
+  byName: WorkspaceSymbolIndex<TSym>;
+}
+
+export type WorkspaceSymbolAccessor<
+  TSym extends WorkspaceLanguageSymbol = WorkspaceLanguageSymbol
+> = (source: string, uriPath?: string) => WorkspaceSymbolSnapshot<TSym>;
+
+export interface MonacoSignatureHelpProviderConfig<
+  TSym extends WorkspaceLanguageSymbol = WorkspaceLanguageSymbol
+> {
   signatureHelpTriggerCharacters: string[];
-  provideSignatureHelp: (model: MonacoModelLike, position: MonacoPositionLike) => unknown;
+  provideSignatureHelp: (
+    model: MonacoModelLike,
+    position: MonacoPositionLike,
+    getWorkspaceSymbols?: WorkspaceSymbolAccessor<TSym>
+  ) => unknown;
 }
 
 export interface MonacoLanguageServiceInstance {
@@ -144,7 +167,9 @@ export interface MonacoLanguageServiceConfig<
   defaultFilename: string;
   triggerCharacters: string[];
   builtins: Record<string, LanguageSymbolDoc>;
-  collectWorkspaceSymbols: (source: string, uriPath?: string) => TSym[];
+  filePattern?: RegExp;
+  extractFileSymbols?: (source: string, filePath: string) => TSym[];
+  collectWorkspaceSymbols?: (source: string, uriPath?: string) => TSym[];
   resolveWorkspaceSymbolKind: (kind: string, CIK: MonacoEnumRecord) => number;
   provideMemberCompletions?: (
     ctx: MemberCompletionContext
@@ -154,7 +179,7 @@ export interface MonacoLanguageServiceConfig<
     builtins: Record<string, LanguageSymbolDoc>
   ) => LanguageSymbolDoc | null;
   filterWorkspaceSymbol?: (sym: TSym) => boolean;
-  signatureHelpProvider?: MonacoSignatureHelpProviderConfig;
+  signatureHelpProvider?: MonacoSignatureHelpProviderConfig<TSym>;
   onWorkspaceFilesGetter?: (getter: () => Record<string, string>) => void;
 }
 
@@ -189,15 +214,27 @@ export interface LanguageExtensionFactoryConfig<
   install: (workbench: TWorkbench, options?: TOptions) => TInstallResult;
 }
 
-const _monacoInstancesByLanguage = new Map<string, WeakSet<object>>();
+interface MonacoLanguageRegistry {
+  instances: WeakSet<object>;
+  states: WeakMap<object, { getWorkspaceFiles: (() => Record<string, string>) | null }>;
+}
 
-function getLanguageInstances(languageId: string): WeakSet<object> {
-  let instances = _monacoInstancesByLanguage.get(languageId);
-  if (!instances) {
-    instances = new WeakSet<object>();
-    _monacoInstancesByLanguage.set(languageId, instances);
+const _monacoRegistriesByLanguage = new Map<string, MonacoLanguageRegistry>();
+
+function getLanguageRegistry(languageId: string): MonacoLanguageRegistry {
+  let reg = _monacoRegistriesByLanguage.get(languageId);
+  if (!reg) {
+    reg = { instances: new WeakSet<object>(), states: new WeakMap() };
+    _monacoRegistriesByLanguage.set(languageId, reg);
   }
-  return instances;
+  return reg;
+}
+
+function normalizeWorkspacePath(uriPath: string | undefined, defaultFilename: string): string {
+  return (
+    String(uriPath || defaultFilename).replace(/^(?:file:\/\/)?\/workspace\/+|^\/+/, '') ||
+    defaultFilename
+  );
 }
 
 function defaultBuiltinHoverLookup(
@@ -209,7 +246,8 @@ function defaultBuiltinHoverLookup(
 
 /**
  * Registers Monaco completion, hover, optional signature help, and workspace definition
- * providers for a language extension with per-language WeakSet idempotency guarding.
+ * providers for a language extension with per-language WeakSet idempotency guarding,
+ * shared per-file symbol caching, O(1) name indexing, and memoized builtin templates.
  */
 export function registerMonacoLanguageService<
   TSym extends WorkspaceLanguageSymbol = WorkspaceLanguageSymbol
@@ -224,16 +262,183 @@ export function registerMonacoLanguageService<
   const monaco = monacoInstance as MonacoLanguageServiceInstance | null | undefined;
   if (!monaco || !monaco.languages) return false;
 
-  const instances = getLanguageInstances(config.languageId);
-  if (instances.has(monaco)) return true;
+  const { instances, states } = getLanguageRegistry(config.languageId);
+  if (instances.has(monaco)) {
+    if (typeof getWorkspaceFiles === 'function') {
+      const existingState = states.get(monaco);
+      if (existingState) existingState.getWorkspaceFiles = getWorkspaceFiles;
+    }
+    return true;
+  }
   instances.add(monaco);
+
+  const serviceState = {
+    getWorkspaceFiles: typeof getWorkspaceFiles === 'function' ? getWorkspaceFiles : null
+  };
+  states.set(monaco, serviceState);
 
   const symbolFilter = config.filterWorkspaceSymbol || (() => true);
   const builtinHoverLookup = config.lookupBuiltinHover || defaultBuiltinHoverLookup;
 
+  const fileCache = new Map<string, { source: string; symbols: TSym[] }>();
+  let prevBgPaths: string[] = [];
+  let bgIndex = new Map<string, { sym: TSym; order: number }>();
+
+  let activePath = '';
+  let activeOrder = -1;
+  let activeSymbols: TSym[] = [];
+  let activeIndex = new Map<string, TSym>();
+  let mergedSymbols: TSym[] | null = null;
+
+  const lookupByName: WorkspaceSymbolIndex<TSym> = {
+    get(name: string): TSym | undefined {
+      const bgHit = bgIndex.get(name);
+      const actHit = activeIndex.get(name);
+      return actHit && (!bgHit || activeOrder <= bgHit.order) ? actHit : bgHit?.sym;
+    }
+  };
+
+  const cachedSnapshot: WorkspaceSymbolSnapshot<TSym> = {
+    get symbols(): readonly TSym[] {
+      if (mergedSymbols === null) {
+        const next: TSym[] = [];
+        for (let i = 0; i < prevBgPaths.length; i++) {
+          if (i === activeOrder && activeSymbols.length) next.push(...activeSymbols);
+          const entry = fileCache.get(prevBgPaths[i]);
+          if (entry) next.push(...entry.symbols);
+        }
+        if (activeOrder >= prevBgPaths.length && activeSymbols.length) {
+          next.push(...activeSymbols);
+        }
+        mergedSymbols = next;
+      }
+      return mergedSymbols;
+    },
+    byName: lookupByName
+  };
+
+  const getWorkspaceSnapshot: WorkspaceSymbolAccessor<TSym> = (
+    currentSource: string,
+    currentUriPath?: string
+  ) => {
+    const extractFileSymbols = config.extractFileSymbols;
+    if (!extractFileSymbols) {
+      const symbols = config.collectWorkspaceSymbols
+        ? config.collectWorkspaceSymbols(currentSource, currentUriPath || config.defaultFilename)
+        : [];
+      const byName = new Map<string, TSym>();
+      for (const sym of symbols) {
+        if (!byName.has(sym.name) && symbolFilter(sym)) byName.set(sym.name, sym);
+      }
+      return { symbols, byName };
+    }
+
+    const syncFile = (filePath: string, src: string): boolean => {
+      const cached = fileCache.get(filePath);
+      if (cached && cached.source === src) return false;
+      fileCache.set(filePath, { source: src, symbols: extractFileSymbols(src, filePath) });
+      return true;
+    };
+
+    const wsFiles = serviceState.getWorkspaceFiles ? serviceState.getWorkspaceFiles() || {} : {};
+    const cleanCurrent = normalizeWorkspacePath(currentUriPath, config.defaultFilename);
+    const filePattern = config.filePattern;
+    const hasActiveOverride =
+      Boolean(currentSource) && (!filePattern || filePattern.test(cleanCurrent));
+
+    let bgChanged = false;
+    const bgPaths: string[] = [];
+    let nextActiveOrder = -1;
+
+    for (const filePath in wsFiles) {
+      if (!Object.hasOwn(wsFiles, filePath)) continue;
+      if (filePath === cleanCurrent && hasActiveOverride) {
+        nextActiveOrder = bgPaths.length;
+        continue;
+      }
+      if (filePattern && !filePattern.test(filePath)) continue;
+
+      const rawSrc = wsFiles[filePath];
+      const src = typeof rawSrc === 'string' ? rawSrc : String(rawSrc || '');
+      if (prevBgPaths[bgPaths.length] !== filePath) bgChanged = true;
+      bgPaths.push(filePath);
+      if (syncFile(filePath, src)) bgChanged = true;
+    }
+
+    if (bgPaths.length !== prevBgPaths.length) bgChanged = true;
+
+    let activeChanged = false;
+    if (hasActiveOverride) {
+      if (nextActiveOrder === -1) nextActiveOrder = bgPaths.length;
+      const reparsed = syncFile(cleanCurrent, currentSource);
+      if (reparsed || activePath !== cleanCurrent || activeOrder !== nextActiveOrder) {
+        activePath = cleanCurrent;
+        activeOrder = nextActiveOrder;
+        activeSymbols = fileCache.get(cleanCurrent)!.symbols;
+        activeChanged = true;
+      }
+    } else if (activePath || activeSymbols.length) {
+      activePath = '';
+      activeOrder = -1;
+      activeSymbols = [];
+      activeIndex = new Map<string, TSym>();
+      activeChanged = true;
+    }
+
+    if (fileCache.size > bgPaths.length + (hasActiveOverride ? 1 : 0)) {
+      const keepSet = new Set(bgPaths);
+      if (hasActiveOverride) keepSet.add(cleanCurrent);
+      for (const key of fileCache.keys()) {
+        if (!keepSet.has(key)) {
+          fileCache.delete(key);
+          bgChanged = true;
+        }
+      }
+    }
+
+    if (bgChanged) {
+      bgIndex = new Map<string, { sym: TSym; order: number }>();
+      for (let i = 0; i < bgPaths.length; i++) {
+        for (const sym of fileCache.get(bgPaths[i])!.symbols) {
+          if (!bgIndex.has(sym.name) && symbolFilter(sym)) {
+            bgIndex.set(sym.name, { sym, order: i });
+          }
+        }
+      }
+      prevBgPaths = bgPaths;
+      mergedSymbols = null;
+    }
+
+    if (activeChanged) {
+      if (hasActiveOverride) {
+        activeIndex = new Map<string, TSym>();
+        for (const sym of activeSymbols) {
+          if (!activeIndex.has(sym.name) && symbolFilter(sym)) activeIndex.set(sym.name, sym);
+        }
+      }
+      mergedSymbols = null;
+    }
+
+    return cachedSnapshot;
+  };
+
   try {
     const CIK = monaco.languages.CompletionItemKind || {};
     const CITR = monaco.languages.CompletionItemInsertTextRule || {};
+
+    const baseSeen = new Set<string>();
+    const builtinTemplates = Object.keys(config.builtins).map((key) => {
+      const item = config.builtins[key];
+      baseSeen.add(item.label);
+      return {
+        label: item.label,
+        kind: CIK.Function ?? 1,
+        detail: item.detail,
+        documentation: { value: item.documentation },
+        insertText: item.insertText || item.label,
+        insertTextRules: CITR.InsertAsSnippet
+      };
+    });
 
     monaco.languages.registerCompletionItemProvider(config.languageId, {
       triggerCharacters: config.triggerCharacters,
@@ -264,27 +469,13 @@ export function registerMonacoLanguageService<
           }
         }
 
-        const seen = new Set<string>();
-        const suggestions: Array<Record<string, unknown>> = Object.keys(config.builtins).map(
-          (key) => {
-            const item = config.builtins[key];
-            seen.add(item.label);
-            return {
-              label: item.label,
-              kind: CIK.Function ?? 1,
-              detail: item.detail,
-              documentation: { value: item.documentation },
-              insertText: item.insertText || item.label,
-              insertTextRules: CITR.InsertAsSnippet,
-              range
-            };
-          }
-        );
+        const seen = new Set<string>(baseSeen);
+        const suggestions: Array<Record<string, unknown>> = builtinTemplates.map((tpl) => ({
+          ...tpl,
+          range
+        }));
 
-        const wsSyms = config.collectWorkspaceSymbols(
-          fullSource,
-          model.uri?.path || config.defaultFilename
-        );
+        const { symbols: wsSyms } = getWorkspaceSnapshot(fullSource, model.uri?.path);
         for (const sym of wsSyms) {
           if (seen.has(sym.name)) continue;
           seen.add(sym.name);
@@ -308,16 +499,17 @@ export function registerMonacoLanguageService<
       provideHover(model: MonacoModelLike, position: MonacoPositionLike) {
         const word = model.getWordAtPosition(position);
         if (!word) return null;
+        const range: MonacoWordRange = {
+          startLineNumber: position.lineNumber,
+          endLineNumber: position.lineNumber,
+          startColumn: word.startColumn,
+          endColumn: word.endColumn
+        };
 
         const item = builtinHoverLookup(word.word, config.builtins);
         if (item) {
           return {
-            range: {
-              startLineNumber: position.lineNumber,
-              endLineNumber: position.lineNumber,
-              startColumn: word.startColumn,
-              endColumn: word.endColumn
-            },
+            range,
             contents: [
               { value: `**${item.label}** — \`${item.detail}\`` },
               { value: item.documentation }
@@ -325,19 +517,11 @@ export function registerMonacoLanguageService<
           };
         }
 
-        const wsSyms = config.collectWorkspaceSymbols(
-          model.getValue?.() || '',
-          model.uri?.path || config.defaultFilename
-        );
-        const wsHit = wsSyms.find((s) => s.name === word.word && symbolFilter(s));
+        const { byName } = getWorkspaceSnapshot(model.getValue?.() || '', model.uri?.path);
+        const wsHit = byName.get(word.word);
         if (wsHit) {
           return {
-            range: {
-              startLineNumber: position.lineNumber,
-              endLineNumber: position.lineNumber,
-              startColumn: word.startColumn,
-              endColumn: word.endColumn
-            },
+            range,
             contents: [
               { value: `\`\`\`${config.languageId}\n${wsHit.detail}\n\`\`\`` },
               { value: wsHit.doc ?? `Defined in \`${wsHit.file}:${wsHit.line}\`` }
@@ -352,10 +536,13 @@ export function registerMonacoLanguageService<
       config.signatureHelpProvider &&
       typeof monaco.languages.registerSignatureHelpProvider === 'function'
     ) {
-      monaco.languages.registerSignatureHelpProvider(
-        config.languageId,
-        config.signatureHelpProvider
-      );
+      const sigProvider = config.signatureHelpProvider;
+      monaco.languages.registerSignatureHelpProvider(config.languageId, {
+        signatureHelpTriggerCharacters: sigProvider.signatureHelpTriggerCharacters,
+        provideSignatureHelp(model: MonacoModelLike, position: MonacoPositionLike) {
+          return sigProvider.provideSignatureHelp(model, position, getWorkspaceSnapshot);
+        }
+      });
     }
 
     if (typeof monaco.languages.registerDefinitionProvider === 'function' && monaco.Uri) {
@@ -363,11 +550,8 @@ export function registerMonacoLanguageService<
         provideDefinition(model: MonacoModelLike, position: MonacoPositionLike) {
           const word = model.getWordAtPosition(position);
           if (!word) return null;
-          const wsSyms = config.collectWorkspaceSymbols(
-            model.getValue?.() || '',
-            model.uri?.path || config.defaultFilename
-          );
-          const hit = wsSyms.find((s) => s.name === word.word && symbolFilter(s));
+          const { byName } = getWorkspaceSnapshot(model.getValue?.() || '', model.uri?.path);
+          const hit = byName.get(word.word);
           if (!hit) return null;
           const uri =
             typeof monaco.Uri?.file === 'function'
