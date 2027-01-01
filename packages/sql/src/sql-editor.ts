@@ -1130,7 +1130,10 @@ export function createSqlEditor(
     setSchema(nextSchema: SqlSchema | null): void {
       schema = nextSchema;
       if (nextSchema?.dialect) {
-        instance.setDialect(nextSchema.dialect);
+        const nextDialect: SqlDialect = nextSchema.dialect === 'sqlite' ? 'sqlite' : 'postgres';
+        if (nextDialect !== dialect) {
+          instance.setDialect(nextDialect);
+        }
       }
     },
 

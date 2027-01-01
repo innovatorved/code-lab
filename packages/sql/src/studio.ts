@@ -208,14 +208,20 @@ function findWorkspaceSqlFile(files: Record<string, string>, targetName: string)
   return '';
 }
 
+export interface IntrospectSqliteSchemaOptions {
+  readonly includeSeed?: boolean;
+}
+
 export function introspectSqliteSchema(
   SqliteDbCtor: SqliteDatabaseCtor | null | undefined,
   files: Record<string, string>,
-  dialect: SqlDialect = 'sqlite'
+  dialect: SqlDialect = 'sqlite',
+  options?: IntrospectSqliteSchemaOptions
 ): SqlSchema | null {
   if (typeof SqliteDbCtor !== 'function' || !files) return null;
+  const includeSeed = options?.includeSeed !== false;
   const schemaSql = findWorkspaceSqlFile(files, 'schema.sql');
-  const seedSql = findWorkspaceSqlFile(files, 'seed.sql');
+  const seedSql = includeSeed ? findWorkspaceSqlFile(files, 'seed.sql') : '';
   if (!schemaSql.trim() && !seedSql.trim()) return null;
 
   let db: SqliteDatabaseLike;
@@ -233,7 +239,7 @@ export function introspectSqliteSchema(
       void _err;
     }
   }
-  if (seedSql.trim()) {
+  if (includeSeed && seedSql.trim()) {
     try {
       db.exec(seedSql);
     } catch (_err) {
@@ -344,13 +350,19 @@ export function introspectSqliteSchema(
       }
     }
 
-    const rowCount = Array.isArray(meta?.rows) ? meta.rows.length : 0;
-    tables.push({
-      name: tableName,
-      rowCount,
-      columns,
-      indexes: indexes.length > 0 ? indexes : undefined
-    });
+    const tableSchema: SqlTableSchema = includeSeed
+      ? {
+          name: tableName,
+          rowCount: Array.isArray(meta?.rows) ? meta.rows.length : 0,
+          columns,
+          indexes: indexes.length > 0 ? indexes : undefined
+        }
+      : {
+          name: tableName,
+          columns,
+          indexes: indexes.length > 0 ? indexes : undefined
+        };
+    tables.push(tableSchema);
   }
 
   return {
@@ -1012,7 +1024,10 @@ export interface SqlStudioHost {
   _closeMobileDrawers: () => void;
   _insertSqlIdentifierAtCursor: (id: string) => boolean;
   _getEffectiveSqlSchema: () => SqlSchema | null;
-  _refreshIntrospectedSqlSchema: (opts?: { forceOverride?: boolean }) => SqlSchema | null;
+  _refreshIntrospectedSqlSchema: (opts?: {
+    forceOverride?: boolean;
+    includeSeed?: boolean;
+  }) => SqlSchema | null;
   _restoreSqlFromHistory: (id: string | null) => boolean;
   _rerunSqlFromHistory: (id: string | null) => Promise<unknown>;
   _scheduleSaveState: () => void;
@@ -1073,7 +1088,10 @@ export function dispatchSqlStudioAction(
   histId: string | null
 ): boolean {
   if (action === 'sql-schema-refresh') {
-    host._refreshIntrospectedSqlSchema({ forceOverride: !host._sqlSchemaExplicit });
+    host._refreshIntrospectedSqlSchema({
+      forceOverride: !host._sqlSchemaExplicit,
+      includeSeed: true
+    });
     return true;
   }
   if (action === 'sql-schema-toggle-collapse') {

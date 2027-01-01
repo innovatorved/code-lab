@@ -1868,10 +1868,11 @@ async function main() {
       assert.ok(treeEl.innerHTML.includes('invoices'), 'setSqlSchema updates Schema Explorer DOM');
       assert.equal(wb._lastSyncedSchema.tables[0].name, 'invoices', 'setSqlSchema syncs editor');
 
-      // Editing schema.sql re-introspects and updates both Schema Explorer & editor
+      // Editing schema.sql re-introspects after the 250ms debounce window and updates both Schema Explorer & editor
       wb.files['schema.sql'] =
         'CREATE TABLE projects (id INTEGER PRIMARY KEY, slug TEXT NOT NULL);';
       wb._notifyCodeChange('schema.sql', wb.files['schema.sql']);
+      await new Promise((r) => setTimeout(r, 300));
       assert.ok(
         treeEl.innerHTML.includes('projects'),
         'editing schema.sql refreshes Schema Explorer'
@@ -2041,6 +2042,234 @@ async function main() {
       } finally {
         globalThis.localStorage.setItem = origSetItem;
       }
+    }
+  );
+
+  await runTest(
+    '[S20] SQL schema refresh debounces rapid edits, skips seed.sql on schema.sql edits, defers hidden sidebar work, and guards setSchema re-highlighting',
+    async () => {
+      // 1. introspectSqliteSchema with includeSeed: false skips seed.sql and omits rowCount
+      const SqliteDb = CodeLabRuntime.createSqliteDatabase(null, () => '/workspace');
+      const executedSql = [];
+      class TrackingSqliteDb extends SqliteDb {
+        exec(sql) {
+          executedSql.push(String(sql));
+          return super.exec(sql);
+        }
+      }
+      const sqlFiles = {
+        'schema.sql': 'CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL);',
+        'seed.sql': "INSERT INTO users (id, name) VALUES (1, 'Ada'), (2, 'Grace'), (3, 'Linus');"
+      };
+
+      const schemaOnly = CodeLabSql.introspectSqliteSchema(TrackingSqliteDb, sqlFiles, 'sqlite', {
+        includeSeed: false
+      });
+      assert.ok(
+        schemaOnly && schemaOnly.tables.length === 1,
+        'schema-only introspection finds table'
+      );
+      assert.equal(
+        'rowCount' in schemaOnly.tables[0],
+        false,
+        'includeSeed: false omits rowCount on returned tables'
+      );
+      assert.equal(
+        executedSql.some((s) => s.includes('INSERT INTO users')),
+        false,
+        'includeSeed: false does not execute seed.sql'
+      );
+      assert.equal(
+        CodeLabSql.renderSqlSchemaTreeHtml(schemaOnly).includes('users'),
+        true,
+        'renderSqlSchemaTreeHtml renders tables cleanly without rowCount'
+      );
+
+      executedSql.length = 0;
+      const fullSchema = CodeLabSql.introspectSqliteSchema(TrackingSqliteDb, sqlFiles, 'sqlite');
+      assert.equal(fullSchema.tables[0].rowCount, 3, 'default introspection includes rowCount');
+      assert.equal(
+        executedSql.some((s) => s.includes('INSERT INTO users')),
+        true,
+        'default introspection executes seed.sql'
+      );
+
+      // 2. SqlEditorInstance.setSchema skips renderHighlight() when dialect is unchanged
+      const edHost = doc.createElement('div');
+      doc.body.appendChild(edHost);
+      const editor = CodeLabSql.createSqlEditor(edHost, {
+        value: 'SELECT * FROM users;',
+        dialect: 'sqlite',
+        schema: fullSchema
+      });
+      const highlightEl = edHost.querySelector('.cl-sql-backdrop');
+      assert.ok(highlightEl, 'SQL editor highlight element exists');
+      let highlightWrites = 0;
+      const origInnerHtmlDesc = Object.getOwnPropertyDescriptor(
+        Object.getPrototypeOf(highlightEl),
+        'innerHTML'
+      );
+      let curHighlightHtml = highlightEl.innerHTML;
+      Object.defineProperty(highlightEl, 'innerHTML', {
+        configurable: true,
+        get() {
+          return origInnerHtmlDesc?.get ? origInnerHtmlDesc.get.call(this) : curHighlightHtml;
+        },
+        set(val) {
+          highlightWrites += 1;
+          curHighlightHtml = val;
+          if (origInnerHtmlDesc?.set) origInnerHtmlDesc.set.call(this, val);
+        }
+      });
+      editor.setSchema(schemaOnly);
+      assert.equal(editor.getSchema(), schemaOnly, 'setSchema updates schema reference');
+      assert.equal(
+        highlightWrites,
+        0,
+        'setSchema with same dialect does not invoke renderHighlight()'
+      );
+      editor.setSchema({ dialect: 'postgres', tables: schemaOnly.tables });
+      assert.equal(editor.getDialect(), 'postgres', 'setSchema updates dialect when changed');
+      assert.ok(highlightWrites > 0, 'setSchema with different dialect invokes renderHighlight()');
+      editor.destroy();
+
+      // 3. Workbench debouncing, cached rowCount preservation, hidden sidebar deferral, manual refresh, and destroy cleanup
+      localStorageStore.clear();
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
+      const wb = new CodeLabWorkbench(mountEl, {
+        lang: 'sql',
+        sqlDialect: 'sqlite',
+        persistState: false,
+        files: {
+          'schema.sql': 'CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL);',
+          'seed.sql': "INSERT INTO users (id, email) VALUES (1, 'a@b.io'), (2, 'c@d.io');",
+          'query.sql': 'SELECT * FROM users;'
+        }
+      });
+
+      const treeEl = mountEl.querySelector('#cl-sql-schema-tree');
+      assert.equal(
+        treeEl.innerHTML,
+        '',
+        'SQL Schema tree DOM is skipped while Explorer sidebar is active'
+      );
+
+      // Open SQL Schema sidebar to populate initial schema + cached rowCount (2)
+      wb.setSidebarView('sql-schema', { ensureOpen: true, focus: false });
+      assert.ok(treeEl.innerHTML.includes('2 rows'), 'initial open renders rowCount');
+
+      const introspectCalls = [];
+      const origIntrospect = wb._introspectWorkspaceSqlSchema.bind(wb);
+      wb._introspectWorkspaceSqlSchema = (opts) => {
+        introspectCalls.push(opts || null);
+        return origIntrospect(opts);
+      };
+
+      // 20 rapid edits to schema.sql -> at most 1 debounced introspection with includeSeed: false, preserving rowCount
+      for (let i = 0; i < 20; i++) {
+        wb.files['schema.sql'] =
+          `CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL, bio_${i} TEXT); CREATE TABLE audit (id INTEGER PRIMARY KEY);`;
+        wb._notifyCodeChange('schema.sql', wb.files['schema.sql']);
+      }
+      assert.equal(
+        introspectCalls.length,
+        0,
+        'rapid schema.sql edits do not introspect synchronously'
+      );
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(
+        introspectCalls.length,
+        1,
+        '20 rapid schema.sql edits trigger exactly 1 debounced introspection'
+      );
+      assert.equal(
+        introspectCalls[0]?.includeSeed,
+        false,
+        'schema.sql live edit calls introspection with includeSeed: false'
+      );
+      const usersAfterSchemaEdit = wb._introspectedSqlSchema.tables.find((t) => t.name === 'users');
+      const auditAfterSchemaEdit = wb._introspectedSqlSchema.tables.find((t) => t.name === 'audit');
+      assert.equal(
+        usersAfterSchemaEdit.rowCount,
+        2,
+        'cached rowCount preserved for matching table after schema.sql edit'
+      );
+      assert.equal(
+        'rowCount' in auditAfterSchemaEdit,
+        false,
+        'newly added table omits rowCount until seed refresh'
+      );
+
+      // Switch to Explorer sidebar (hide SQL Schema sidebar) and make 20 rapid edits to seed.sql
+      wb.setSidebarView('explorer', { ensureOpen: true, focus: false });
+      introspectCalls.length = 0;
+      const treeHtmlBeforeHiddenSeed = treeEl.innerHTML;
+      for (let i = 0; i < 20; i++) {
+        wb.files['seed.sql'] =
+          "INSERT INTO users (id, email) VALUES (1, 'a@b.io'), (2, 'c@d.io'), (3, 'e@f.io'), (4, 'g@h.io');";
+        wb._notifyCodeChange('seed.sql', wb.files['seed.sql']);
+      }
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(
+        introspectCalls.length,
+        0,
+        'seed.sql edits while SQL Schema sidebar is hidden do not run introspection'
+      );
+      assert.equal(
+        wb._sqlSeedRowCountsStale,
+        true,
+        'seed.sql edit while sidebar is hidden marks row counts stale'
+      );
+      assert.equal(
+        treeEl.innerHTML,
+        treeHtmlBeforeHiddenSeed,
+        'hidden SQL Schema sidebar skips #cl-sql-schema-tree innerHTML replacement'
+      );
+
+      // Opening SQL Schema sidebar triggers exactly one full refresh with updated row counts
+      wb.setSidebarView('sql-schema', { ensureOpen: true, focus: false });
+      assert.equal(
+        introspectCalls.length,
+        1,
+        'opening SQL Schema sidebar triggers one refresh for stale seed row counts'
+      );
+      assert.notEqual(
+        introspectCalls[0]?.includeSeed,
+        false,
+        'opening stale sidebar runs full introspection with seed'
+      );
+      assert.ok(
+        treeEl.innerHTML.includes('4 rows'),
+        'sidebar shows updated rowCount after opening'
+      );
+
+      // Manual refresh action executes immediately with includeSeed: true
+      introspectCalls.length = 0;
+      wb.files['seed.sql'] =
+        "INSERT INTO users (id, email) VALUES (1, 'a@b.io'), (2, 'c@d.io'), (3, 'e@f.io'), (4, 'g@h.io'), (5, 'i@j.io');";
+      CodeLabSql.dispatchSqlStudioAction(wb, 'sql-schema-refresh', null);
+      assert.equal(
+        introspectCalls.length,
+        1,
+        'manual sql-schema-refresh runs immediately without debounce'
+      );
+      assert.ok(
+        treeEl.innerHTML.includes('5 rows'),
+        'manual refresh updates sidebar row counts immediately'
+      );
+
+      // destroy() cancels pending debounce timer so no introspection fires after destroy
+      introspectCalls.length = 0;
+      wb.files['schema.sql'] = 'CREATE TABLE destroyed_check (id INTEGER PRIMARY KEY);';
+      wb._notifyCodeChange('schema.sql', wb.files['schema.sql']);
+      wb.destroy();
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(
+        introspectCalls.length,
+        0,
+        'pending debounce timer does not execute after destroy()'
+      );
     }
   );
 
