@@ -232,6 +232,21 @@ test('release workflow enforces least-privilege permissions and npm OIDC provena
   );
   assert.match(
     releaseYml,
+    /^\s+CURRENT_REF:\s*\$\{\{\s*github\.ref\s*\}\}\r?$/m,
+    '.github/workflows/release.yml must pass github.ref via CURRENT_REF env variable in verify'
+  );
+  assert.match(
+    releaseYml,
+    /^\s+if \[ "\$DRY_RUN" != "true" \] && \[ "\$CURRENT_REF" != "refs\/heads\/main" \]; then\r?$/m,
+    '.github/workflows/release.yml verify job must block non-dry-run releases outside refs/heads/main'
+  );
+  assert.match(
+    releaseYml,
+    /^\s+if:\s*\$\{\{\s*!inputs\.dry_run\s*&&\s*github\.ref\s*==\s*'refs\/heads\/main'\s*\}\}\r?$/m,
+    ".github/workflows/release.yml publish job must gate execution on !inputs.dry_run && github.ref == 'refs/heads/main'"
+  );
+  assert.match(
+    releaseYml,
     /^\s+environment:\s*npm-release\r?$/m,
     '.github/workflows/release.yml must gate publishing behind the `npm-release` environment'
   );
