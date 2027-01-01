@@ -404,6 +404,177 @@ async function run() {
     ]);
   });
 
+  await test('Starter validator rejects empty titles, code-lab fallbacks, and minified source lines', () => {
+    function validateStarterTemplate(tpl) {
+      const title = typeof tpl.title === 'string' ? tpl.title.trim() : '';
+      if (!title) {
+        throw new Error(`Starter "${tpl.id}" has an empty title`);
+      }
+      if (title.toLowerCase() === 'code-lab' || title.toLowerCase() === 'cloud-ide') {
+        throw new Error(`Starter "${tpl.id}" uses generic fallback title "${title}"`);
+      }
+      if (title === tpl.id) {
+        throw new Error(`Starter "${tpl.id}" uses raw id as title`);
+      }
+      for (const [fileName, content] of Object.entries(tpl.files || {})) {
+        if (typeof content !== 'string' || !content.trim()) {
+          throw new Error(`Starter "${tpl.id}" file "${fileName}" is empty`);
+        }
+        const lines = content.replace(/\r\n/g, '\n').split('\n');
+        const nonEmptyLines = lines.filter((line) => line.trim().length > 0);
+        if (nonEmptyLines.length < 2) {
+          throw new Error(`Starter "${tpl.id}" file "${fileName}" is a single-line minified file`);
+        }
+        for (const [idx, line] of lines.entries()) {
+          if (line.length > 100) {
+            throw new Error(
+              `Starter "${tpl.id}" file "${fileName}" line ${idx + 1} exceeds 100 chars (${line.length})`
+            );
+          }
+          if (
+            fileName.endsWith('.html') &&
+            /<\/(?:head|title|body|main|h1|button)><[a-z]/i.test(line)
+          ) {
+            throw new Error(
+              `Starter "${tpl.id}" file "${fileName}" line ${idx + 1} contains minified HTML tags`
+            );
+          }
+          if (fileName.endsWith('.css') && /\{[^}]*;[^}]*\}/.test(line)) {
+            throw new Error(
+              `Starter "${tpl.id}" file "${fileName}" line ${idx + 1} contains minified CSS rules`
+            );
+          }
+          if (
+            /\.(?:js|ts|tsx|cpp)$/.test(fileName) &&
+            !/^\s*for\s*\(/.test(line) &&
+            (line.match(/;/g) || []).length >= 2
+          ) {
+            throw new Error(
+              `Starter "${tpl.id}" file "${fileName}" line ${idx + 1} contains multiple minified statements`
+            );
+          }
+        }
+      }
+    }
+
+    for (const tpl of CodeLab.DEFAULT_WELCOME_TEMPLATES) {
+      validateStarterTemplate(tpl);
+    }
+
+    assert.throws(
+      () =>
+        validateStarterTemplate({
+          id: 'bad-empty-title',
+          title: '   ',
+          files: { 'a.js': 'const x = 1;\nconsole.log(x);\n' }
+        }),
+      /empty title/i
+    );
+    assert.throws(
+      () =>
+        validateStarterTemplate({
+          id: 'bad-fallback-title',
+          title: 'code-lab',
+          files: { 'a.js': 'const x = 1;\nconsole.log(x);\n' }
+        }),
+      /generic fallback title/i
+    );
+    assert.throws(
+      () =>
+        validateStarterTemplate({
+          id: 'bad-single-line',
+          title: 'Valid Starter',
+          files: { 'styles.css': 'body{font-family:system-ui;padding:24px}\n' }
+        }),
+      /single-line minified/i
+    );
+    assert.throws(
+      () =>
+        validateStarterTemplate({
+          id: 'bad-minified-html',
+          title: 'Valid Starter',
+          files: {
+            'index.html':
+              '<!doctype html>\n<html><head><title>A</title></head><body><main></main></body></html>\n'
+          }
+        }),
+      /minified HTML/i
+    );
+    assert.throws(
+      () =>
+        validateStarterTemplate({
+          id: 'bad-minified-js',
+          title: 'Valid Starter',
+          files: {
+            'app.js': 'const first = 1;\nconst second = 2; console.log(first + second);\n'
+          }
+        }),
+      /multiple minified statements/i
+    );
+  });
+
+  await test('Cloud IDE index.astro passes canonical starter titles and updates title/banner in ensureIde', () => {
+    const indexAstro = fs.readFileSync(
+      path.join(ROOT, 'examples', 'cloud-ide', 'src', 'pages', 'index.astro'),
+      'utf8'
+    );
+
+    // Every featured demo helper must resolve its descriptor via getDemoDescriptorByLabId and pass title
+    for (const fnName of [
+      'openSystemDesignDemo',
+      'openFrameworkDemo',
+      'openLanguageDemo',
+      'openSqlDemo'
+    ]) {
+      const start = indexAstro.indexOf(`function ${fnName}(`);
+      assert.ok(start !== -1, `Missing function ${fnName} in index.astro`);
+      const body = indexAstro.slice(start, start + 1200);
+      assert.ok(
+        body.includes('getDemoDescriptorByLabId('),
+        `${fnName} must resolve descriptor via getDemoDescriptorByLabId`
+      );
+      assert.ok(
+        /ensureIde\(\{[\s\S]*?\btitle\b/.test(body),
+        `${fnName} must pass title to ensureIde`
+      );
+    }
+
+    // All 6 canonical demo descriptors must define non-generic titles
+    const descStart = indexAstro.indexOf('function getDemoDescriptorByLabId(');
+    assert.ok(descStart !== -1, 'Missing getDemoDescriptorByLabId in index.astro');
+    const descBody = indexAstro.slice(descStart, descStart + 2600);
+    for (const expectedTitle of [
+      'SQL Studio',
+      'React + TypeScript Demo',
+      'L7 Load Balancer & Chaos Cluster',
+      'URL Shortener',
+      'C++20 WASI',
+      'Python 3.12'
+    ]) {
+      assert.ok(
+        descBody.includes(expectedTitle),
+        `getDemoDescriptorByLabId missing canonical title containing "${expectedTitle}"`
+      );
+    }
+
+    // ensureIde must sync ideInstance.title, topbar badge, and terminal ready banner
+    const ensureStart = indexAstro.indexOf('function ensureIde(');
+    assert.ok(ensureStart !== -1, 'Missing ensureIde in index.astro');
+    const ensureBlock = indexAstro.slice(Math.max(0, ensureStart - 1800), ensureStart + 900);
+    assert.ok(
+      ensureBlock.includes('syncIdeTitleAndBanner(ideInstance'),
+      'ensureIde must sync title and banner when reusing an existing IDE instance'
+    );
+    assert.ok(
+      ensureBlock.includes('[CodeLab] Virtual Node.js v22 Runtime ready ('),
+      'ensureIde title sync must update the terminal ready banner'
+    );
+    assert.ok(
+      ensureBlock.includes('updateTopbarWorkspaceLabel('),
+      'ensureIde must update the topbar workspace badge'
+    );
+  });
+
   console.log(`\nResults: ${passed} passed, ${failed} failed\n`);
   if (failed > 0) process.exit(1);
 }

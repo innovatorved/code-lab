@@ -2160,11 +2160,65 @@
         }
       }
 
+      function syncIdeTitleAndBanner(ide, nextTitle) {
+        if (!ide) return;
+        const cleanTitle = typeof nextTitle === 'string' ? nextTitle.trim() : '';
+        if (cleanTitle) {
+          ide.title = cleanTitle;
+          if (typeof ide._updateTopbarBrandTitle === 'function') {
+            ide._updateTopbarBrandTitle();
+          }
+          const readyPrefix = '[CodeLab] Virtual Node.js v22 Runtime ready (';
+          const nextBanner = `${readyPrefix}${cleanTitle}).`;
+          let bannerUpdated = false;
+          if (Array.isArray(ide.terminalLogs)) {
+            for (const entry of ide.terminalLogs) {
+              if (
+                entry &&
+                entry.type === 'system' &&
+                typeof entry.text === 'string' &&
+                entry.text.startsWith(readyPrefix)
+              ) {
+                if (entry.text !== nextBanner) {
+                  entry.text = nextBanner;
+                  bannerUpdated = true;
+                }
+                break;
+              }
+            }
+          }
+          if (bannerUpdated) {
+            const termLogEl =
+              ide.container && typeof ide.container.querySelector === 'function'
+                ? ide.container.querySelector('#cl-terminal-log')
+                : null;
+            if (termLogEl) {
+              const firstSysLine = termLogEl.querySelector('.codelab-log-line.system');
+              if (firstSysLine && typeof firstSysLine.textContent === 'string' && firstSysLine.textContent.startsWith(readyPrefix)) {
+                firstSysLine.textContent = nextBanner;
+              }
+            }
+            if (ide._xtermEngine && typeof ide._xtermEngine.syncDomMirrorWithLogs === 'function') {
+              ide._xtermEngine.syncDomMirrorWithLogs(ide.terminalLogs);
+            }
+          }
+        }
+        updateTopbarWorkspaceLabel(cleanTitle || ide.title || ide.labId);
+      }
+
       function ensureIde(options = {}) {
+        const requestedLabId = options.labId || (ideInstance && ideInstance.labId) || 'cloud-ide';
+        const demoDesc = getDemoDescriptorByLabId(requestedLabId);
+        const explicitTitle =
+          (typeof options.title === 'string' && options.title.trim()) ||
+          (demoDesc && demoDesc.title) ||
+          '';
         if (ideInstance && (!options.labId || ideInstance.labId === options.labId)) {
+          syncIdeTitleAndBanner(ideInstance, explicitTitle);
           return ideInstance;
         }
         const targetLabId = options.labId || 'cloud-ide';
+        const resolvedTitle = explicitTitle || 'code-lab';
         if (ideInstance && ideInstance.labId !== targetLabId) {
           if (typeof ideInstance.saveWorkspace === 'function') {
             try {
@@ -2205,8 +2259,9 @@
               targetLabId.startsWith('snapshot-')
           );
           ideInstance = window.CodeLab.mount(mountEl, {
+            ...options,
             labId: targetLabId,
-            title: options.title || 'code-lab',
+            title: resolvedTitle,
             fullbleed: true,
             // Omit `previewDock` so desktop viewports (>= 1024px) inherit the
             // responsive right-split default while honoring saved preferences
@@ -2221,8 +2276,7 @@
               'README.md': '# Welcome to code-lab v0.11.0\n\n- **Settings UI & Workspace JSON**: Press `Cmd+,` / `Ctrl+,` (or click **Settings** in the top bar) to configure editor, terminal, and SQL dialect preferences, backed by `.codelab/settings.json`.\n- **SQL Studio & Guided Labs**: Open the **SQL Studio** demo from the home screen or run `sqlite3` directly in the POSIX terminal.\n- **Multi-Runtime Terminal**: Click `+` in the terminal drawer header for multiple sessions, or run `git clone <owner/repo>`, `node`, `bun`, `python3`, or `clang++`.\n',
               '.codelab/settings.json': '{\n  "sql.defaultDialect": "sqlite"\n}\n'
             }),
-            entry: isBlank ? null : (options.entry || 'demo.js'),
-            ...options
+            entry: isBlank ? null : (options.entry || 'demo.js')
           });
           if (ideInstance && typeof ideInstance.on === 'function') {
             ideInstance.on('theme-change', (detail) => {
@@ -2274,7 +2328,7 @@
             });
           }
         }
-        updateTopbarWorkspaceLabel(options.title || (ideInstance && ideInstance.title) || targetLabId);
+        updateTopbarWorkspaceLabel(explicitTitle || (ideInstance && ideInstance.title) || targetLabId);
         // Exposed for the demo console and for end-to-end tests that need the
         // live instance.
         window.__codelabIde = ideInstance;
@@ -2555,10 +2609,12 @@
         }
         const isShortener = kind === 'sd-shortener';
         const labId = isShortener ? 'sd-shortener-demo' : 'sd-cluster-demo';
-        const demoFiles = isShortener ? SD_SHORTENER_DEMO_FILES : SD_CLUSTER_DEMO_FILES;
-        const entryFile = isShortener ? 'server.js' : 'cluster.js';
+        const desc = getDemoDescriptorByLabId(labId);
+        const demoFiles = (desc && desc.files) || (isShortener ? SD_SHORTENER_DEMO_FILES : SD_CLUSTER_DEMO_FILES);
+        const entryFile = (desc && desc.entry) || (isShortener ? 'server.js' : 'cluster.js');
+        const title = (desc && desc.title) || labId;
         const hadSaved = hasSavedFilesForLab(labId);
-        const ide = ensureIde({ labId, files: demoFiles, entry: entryFile });
+        const ide = ensureIde({ labId, title, files: demoFiles, entry: entryFile });
         hideLandingOverlay({ restoreFocus: false });
         if (opts.forceReset && ide && typeof ide.setFiles === 'function') {
           ide.setFiles(demoFiles);
@@ -2590,9 +2646,13 @@
         if (!window.CodeLab) {
           return runWhenCodeLabReady(() => openFrameworkDemo(opts));
         }
-        const labId = 'react-demo';
+        const desc = getDemoDescriptorByLabId('react-demo');
+        const labId = (desc && desc.labId) || 'react-demo';
+        const demoFiles = (desc && desc.files) || REACT_DEMO_FILES;
+        const entryFile = (desc && desc.entry) || 'main.tsx';
+        const title = (desc && desc.title) || 'React + TypeScript Demo';
         const hadSaved = hasSavedFilesForLab(labId);
-        const ide = ensureIde({ labId, files: REACT_DEMO_FILES, entry: 'main.tsx' });
+        const ide = ensureIde({ labId, title, files: demoFiles, entry: entryFile });
         hideLandingOverlay({ restoreFocus: false });
         if (opts.forceReset && ide && typeof ide.setFiles === 'function') {
           ide.setFiles(REACT_DEMO_FILES);
@@ -2625,10 +2685,13 @@
         }
         const isCpp = kind === 'cpp';
         const labId = isCpp ? 'cpp-wasi-demo' : 'python-pyodide-demo';
-        const demoFiles = isCpp ? CPP_DEMO_FILES : PYTHON_DEMO_FILES;
-        const entryFile = isCpp ? 'main.cpp' : 'main.py';
+        const desc = getDemoDescriptorByLabId(labId);
+        const demoFiles = (desc && desc.files) || (isCpp ? CPP_DEMO_FILES : PYTHON_DEMO_FILES);
+        const entryFile = (desc && desc.entry) || (isCpp ? 'main.cpp' : 'main.py');
+        const title = (desc && desc.title) || labId;
+        const language = (desc && desc.language) || (isCpp ? 'cpp' : 'py');
         const hadSaved = hasSavedFilesForLab(labId);
-        const ide = ensureIde({ labId, files: demoFiles, entry: entryFile, language: isCpp ? 'cpp' : 'py' });
+        const ide = ensureIde({ labId, title, files: demoFiles, entry: entryFile, language });
         hideLandingOverlay({ restoreFocus: false });
         if (opts.forceReset && ide && typeof ide.setFiles === 'function') {
           ide.setFiles(demoFiles);

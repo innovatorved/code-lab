@@ -170,6 +170,63 @@ test.describe('Static /github/ Routing & Built-In Starter Catalog', () => {
     // Launch a new starter
     await page.click('#landing-starter-grid .starter-card[data-demo="vanilla-web"]');
     await expect(page.locator('#landing-overlay')).toBeHidden({ timeout: 15_000 });
+    await expect(page.locator('#cloud-topbar-workspace')).toContainText('Vanilla HTML / CSS / JS');
+  });
+
+  test('Featured starters display canonical titles in topbar & terminal banner and update on switch', async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    const cases: Array<{ demo: string; title: string }> = [
+      { demo: 'python', title: 'Python 3.12 · Async & VFS' },
+      { demo: 'cpp', title: 'C++20 WASI · DSA Benchmark' },
+      { demo: 'react', title: 'React + TypeScript Demo' },
+      { demo: 'sd-cluster', title: 'L7 Load Balancer & Chaos Cluster' },
+      { demo: 'sd-shortener', title: 'URL Shortener · SQLite + Singleflight' }
+    ];
+
+    for (const item of cases) {
+      await page.goto(`/cloud-ide?demo=${item.demo}`);
+      await expect(page.locator('#landing-overlay')).toBeHidden({ timeout: 15_000 });
+      await expect(page.locator('#cloud-topbar-workspace')).toHaveText(item.title);
+      const terminalReady = await page.evaluate(() => {
+        const ide = (window as any).__codelabIde;
+        const firstSys = Array.isArray(ide?.terminalLogs)
+          ? ide.terminalLogs.find((l: any) => l && l.type === 'system')
+          : null;
+        return { title: ide?.title || '', banner: firstSys?.text || '' };
+      });
+      expect(terminalReady.title).toBe(item.title);
+      expect(terminalReady.banner).toContain(item.title);
+      expect(terminalReady.banner).not.toContain('(code-lab)');
+    }
+
+    // Switch from the active starter to another starter via the launcher
+    await page.click('#open-launcher-btn');
+    await expect(page.locator('#landing-overlay')).toBeVisible();
+    await page.click('#landing-starter-grid .starter-card[data-demo="python"]');
+    await expect(page.locator('#landing-overlay')).toBeHidden({ timeout: 15_000 });
+    await expect(page.locator('#cloud-topbar-workspace')).toHaveText('Python 3.12 · Async & VFS');
+  });
+
+  test('General built-in starters open formatted multi-line files without horizontal scrolling at 1280x800', async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    await page.goto('/cloud-ide?demo=vanilla-web');
+    await expect(page.locator('#landing-overlay')).toBeHidden({ timeout: 15_000 });
+    await expect(page.locator('#cloud-topbar-workspace')).toHaveText('Vanilla HTML / CSS / JS');
+
+    const files = await page.evaluate(() => (window as any).__codelabIde?.files || {});
+    for (const name of ['index.html', 'styles.css', 'app.js']) {
+      const content = String(files[name] || '');
+      const lines = content.split('\n').filter((line) => line.trim().length > 0);
+      expect(lines.length).toBeGreaterThanOrEqual(4);
+      const maxLen = Math.max(...lines.map((line) => line.length));
+      expect(maxLen).toBeLessThanOrEqual(85);
+    }
   });
 
   test('Core workbench Welcome tab renders built-in searchable catalog by default and honors welcomeTemplates: []', async ({
