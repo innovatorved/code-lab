@@ -53,15 +53,44 @@ import {
   type MonacoTsDefaultsLike,
   type MonacoUriLike
 } from './intellisense-meta';
+import {
+  expandEmmetAbbreviation,
+  formatSnippetPreview,
+  getEmmetCompletionAtPosition,
+  type EmmetExpansionResult,
+  type EmmetSyntax
+} from './emmet-adapter';
+import {
+  BUILTIN_SNIPPETS,
+  createWorkspaceSnippetLoader,
+  getBuiltinSnippetsForLanguage,
+  isWorkspaceSnippetFile,
+  matchesSnippetScope,
+  parseWorkspaceCodeSnippets,
+  type ResolvedSnippet,
+  type SnippetDefinition,
+  type WorkspaceSnippetCache
+} from './snippets';
 
 export {
+  BUILTIN_SNIPPETS,
+  createWorkspaceSnippetLoader,
+  expandEmmetAbbreviation,
+  formatSnippetPreview,
+  getBuiltinSnippetsForLanguage,
+  getEmmetCompletionAtPosition,
   getLanguageDisplayLabel,
   getLanguageDisplayLabelById,
   getMonacoLanguageForFile,
+  isWorkspaceSnippetFile,
+  matchesSnippetScope,
   MONACO_LANGUAGE_LABELS,
   normalizeWorkspaceRelPath,
+  parseWorkspaceCodeSnippets,
   SUPPORTED_MONACO_LANGUAGES,
   toWorkspaceModelUri,
+  type EmmetExpansionResult,
+  type EmmetSyntax,
   type MonacoChangeEventLike,
   type MonacoEditorLike,
   type MonacoLanguageEntry,
@@ -70,7 +99,10 @@ export {
   type MonacoRangeLike,
   type MonacoTextModelLike,
   type MonacoTsDefaultsLike,
-  type MonacoUriLike
+  type MonacoUriLike,
+  type ResolvedSnippet,
+  type SnippetDefinition,
+  type WorkspaceSnippetCache
 };
 
 export interface WorkspaceFilesGetter {
@@ -1717,72 +1749,6 @@ export function attachAutoCloseTagBehavior(
   return sub || { dispose: () => {} };
 }
 
-function expandSimpleEmmet(abbr: string): string | null {
-  const clean = abbr.trim();
-  if (clean === '!' || clean === 'html:5') {
-    return [
-      '<!DOCTYPE html>',
-      '<html lang="en">',
-      '<head>',
-      '  <meta charset="UTF-8" />',
-      '  <meta name="viewport" content="width=device-width, initial-scale=1.0" />',
-      '  <title>${1:Document}</title>',
-      '</head>',
-      '<body>',
-      '  $0',
-      '</body>',
-      '</html>'
-    ].join('\n');
-  }
-  // Support tag#id.class1.class2*count and parent>child*count
-  const parts = clean.split('>');
-  if (parts.length > 3) return null;
-
-  const parseSegment = (
-    seg: string
-  ): { tag: string; id: string; classes: string[]; count: number } | null => {
-    const m = seg.match(
-      /^([a-zA-Z][a-zA-Z0-9-]*)?(?:#([a-zA-Z0-9_-]+))?((?:\.[a-zA-Z0-9_-]+)*)(?:\*(\d+))?$/
-    );
-    if (!m) return null;
-    const tag = m[1] || (m[2] || m[3] ? 'div' : '');
-    if (!tag) return null;
-    const id = m[2] || '';
-    const classes = m[3] ? m[3].slice(1).split('.').filter(Boolean) : [];
-    const count = Math.min(12, Math.max(1, Number(m[4] || 1)));
-    if (parts.length === 1 && !m[2] && classes.length === 0 && !m[4]) return null;
-    return { tag, id, classes, count };
-  };
-
-  const parsed = parts.map(parseSegment);
-  if (parsed.some((p) => !p)) return null;
-
-  const renderNode = (idx: number, indent: string, tabStopRef: { n: number }): string => {
-    const node = parsed[idx]!;
-    const attrs = [
-      node.id ? ` id="${node.id}"` : '',
-      node.classes.length ? ` class="${node.classes.join(' ')}"` : ''
-    ].join('');
-    const lines: string[] = [];
-    for (let i = 0; i < node.count; i++) {
-      if (VOID_HTML_TAGS.has(node.tag.toLowerCase())) {
-        lines.push(`${indent}<${node.tag}${attrs} />`);
-      } else if (idx < parsed.length - 1) {
-        lines.push(
-          `${indent}<${node.tag}${attrs}>\n${renderNode(idx + 1, indent + '  ', tabStopRef)}\n${indent}</${node.tag}>`
-        );
-      } else {
-        const stop = `\${${tabStopRef.n}}`;
-        tabStopRef.n++;
-        lines.push(`${indent}<${node.tag}${attrs}>${stop}</${node.tag}>`);
-      }
-    }
-    return lines.join('\n');
-  };
-
-  return renderNode(0, '', { n: 1 });
-}
-
 function collectCssVariables(
   files: Record<string, string>
 ): Map<string, { value: string; file: string }> {
@@ -1985,42 +1951,141 @@ export function initializeMonacoIntelligence(
   const CIK = monaco.languages.CompletionItemKind || {};
   const CITR = monaco.languages.CompletionItemInsertTextRule || {};
 
-  // 3. HTML Emmet abbreviation expansion
+  // 3. Emmet 2.0 abbreviation expansion (HTML, JSX/TSX, CSS, SCSS, Less)
+  const buildEmmetSuggestion = (
+    result: EmmetExpansionResult,
+    lineNumber: number,
+    docFence: string
+  ): Record<string, unknown> => ({
+    label: result.abbreviation,
+    kind: CIK.Snippet ?? 27,
+    detail: 'Emmet Abbreviation',
+    documentation: {
+      value: `\`\`\`${docFence}\n${result.preview}\n\`\`\``
+    },
+    insertText: result.expanded,
+    insertTextRules: CITR.InsertAsSnippet ?? 4,
+    sortText: `!0_${result.abbreviation}`,
+    range: {
+      startLineNumber: lineNumber,
+      startColumn: result.startColumn,
+      endLineNumber: lineNumber,
+      endColumn: result.endColumn
+    }
+  });
+
   monaco.languages.registerCompletionItemProvider('html', {
-    triggerCharacters: ['!', '.', '#', '*', '>'],
+    triggerCharacters: ['!', '.', '#', '*', '>', '+', ']', '}', ')'],
     provideCompletionItems(model: MonacoTextModelLike, position: MonacoPositionLike) {
-      const linePrefix = String(model.getLineContent(position.lineNumber) || '').slice(
-        0,
-        position.column - 1
-      );
-      const abbrMatch = linePrefix.match(/(?:^|\s)(!|html:5|[a-zA-Z.#][a-zA-Z0-9.#*>-]*)$/);
-      if (!abbrMatch) return { suggestions: [] };
-      const abbr = abbrMatch[1];
-      const expanded = expandSimpleEmmet(abbr);
-      if (!expanded) return { suggestions: [] };
-      const startCol = position.column - abbr.length;
+      const result = getEmmetCompletionAtPosition(model, position, 'html');
+      if (!result) return { suggestions: [] };
       return {
-        suggestions: [
-          {
-            label: `${abbr} (Emmet)`,
-            kind: CIK.Snippet ?? 27,
-            detail: 'Emmet Abbreviation',
-            documentation: {
-              value: '```html\n' + expanded.replace(/\$\{\d+:?([^}]*)\}|\$0/g, '$1') + '\n```'
-            },
-            insertText: expanded,
-            insertTextRules: CITR.InsertAsSnippet ?? 4,
-            range: {
-              startLineNumber: position.lineNumber,
-              startColumn: startCol,
-              endLineNumber: position.lineNumber,
-              endColumn: position.column
-            }
-          }
-        ]
+        suggestions: [buildEmmetSuggestion(result, position.lineNumber, 'html')]
       };
     }
   });
+
+  for (const scriptLang of ['javascript', 'typescript'] as const) {
+    monaco.languages.registerCompletionItemProvider(scriptLang, {
+      triggerCharacters: ['.', '#', '*', '>', '+', ']', '}', ')'],
+      provideCompletionItems(model: MonacoTextModelLike, position: MonacoPositionLike) {
+        const relPath = fromWorkspaceModelUri(model.uri);
+        if (!relPath || !/\.(?:jsx|tsx)$/i.test(relPath)) {
+          return { suggestions: [] };
+        }
+        const result = getEmmetCompletionAtPosition(model, position, 'jsx');
+        if (!result) return { suggestions: [] };
+        const fence = relPath.toLowerCase().endsWith('.tsx') ? 'tsx' : 'jsx';
+        return {
+          suggestions: [buildEmmetSuggestion(result, position.lineNumber, fence)]
+        };
+      }
+    });
+  }
+
+  for (const cssLang of ['css', 'scss', 'less'] as const) {
+    monaco.languages.registerCompletionItemProvider(cssLang, {
+      triggerCharacters: ['-', '+', '!', '#'],
+      provideCompletionItems(model: MonacoTextModelLike, position: MonacoPositionLike) {
+        const result = getEmmetCompletionAtPosition(model, position, cssLang);
+        if (!result) return { suggestions: [] };
+        return {
+          suggestions: [buildEmmetSuggestion(result, position.lineNumber, cssLang)]
+        };
+      }
+    });
+  }
+
+  // 3b. Built-in & Workspace `.vscode/*.code-snippets` Completion Providers
+  const workspaceSnippetLoader = createWorkspaceSnippetLoader(parseJsoncSafe);
+  const SNIPPET_LANGUAGES = [
+    'html',
+    'css',
+    'scss',
+    'less',
+    'javascript',
+    'typescript',
+    'json',
+    'markdown',
+    'python',
+    'cpp',
+    'sql'
+  ] as const;
+
+  for (const snipLang of SNIPPET_LANGUAGES) {
+    monaco.languages.registerCompletionItemProvider(snipLang, {
+      provideCompletionItems(model: MonacoTextModelLike, position: MonacoPositionLike) {
+        const linePrefix = String(model.getLineContent(position.lineNumber) || '').slice(
+          0,
+          position.column - 1
+        );
+        // Avoid cluttering CSS `--var` custom property suggestions
+        if (
+          (snipLang === 'css' || snipLang === 'scss' || snipLang === 'less') &&
+          /(?:var\(\s*|--)[a-zA-Z0-9_-]*$/.test(linePrefix)
+        ) {
+          return { suggestions: [] };
+        }
+
+        const relPath = fromWorkspaceModelUri(model.uri);
+        const word = model.getWordUntilPosition(position);
+        const range = {
+          startLineNumber: position.lineNumber,
+          startColumn: word.startColumn,
+          endLineNumber: position.lineNumber,
+          endColumn: word.endColumn
+        };
+        const docFence =
+          relPath && relPath.toLowerCase().endsWith('.tsx')
+            ? 'tsx'
+            : relPath && relPath.toLowerCase().endsWith('.jsx')
+              ? 'jsx'
+              : snipLang;
+
+        const builtins = getBuiltinSnippetsForLanguage(snipLang, relPath);
+        const workspaceSnips = workspaceSnippetLoader
+          .getSnippets(getCurrentFiles())
+          .filter((s) => matchesSnippetScope(s.scopes, snipLang, relPath));
+
+        const suggestions: Array<Record<string, unknown>> = [];
+        for (const snip of [...workspaceSnips, ...builtins]) {
+          const isWorkspace = snip.source !== 'Built-in Snippet';
+          suggestions.push({
+            label: snip.prefix,
+            kind: CIK.Snippet ?? 27,
+            detail: isWorkspace ? `${snip.description} (${snip.source})` : snip.description,
+            documentation: {
+              value: `${snip.description}\n\n\`\`\`${docFence}\n${snip.preview}\n\`\`\``
+            },
+            insertText: snip.body,
+            insertTextRules: CITR.InsertAsSnippet ?? 4,
+            range
+          });
+        }
+        return { suggestions };
+      }
+    });
+  }
 
   // 4. Cross-file CSS Custom Property (`--var`) completions & hover
   for (const cssLang of ['css', 'scss', 'less']) {
