@@ -18,7 +18,7 @@ The `main` branch is protected by an active GitHub Repository Ruleset stored in 
 
 ## Local Verification Commands (CI Parity)
 
-Run these commands locally before opening or updating a pull request (including release version bumps). They mirror `.github/workflows/ci.yml` and `CONTRIBUTING.md`. Note that `.githooks/pre-commit` only runs Prettier, lint, and strict typecheck — it does **not** run `tests/run-all.js` (including `tests/test-version-sync.js`):
+Run these commands locally before opening or updating a pull request (including release version bumps). They mirror `.github/workflows/ci.yml`, `.github/workflows/release.yml`, and `CONTRIBUTING.md`. Note that `.githooks/pre-commit` only runs Prettier, lint, and strict typecheck — it does **not** run `tests/run-all.js` (including `tests/test-version-sync.js`):
 
 ```bash
 # 1. Install dependencies (automatically activates .githooks/pre-commit via core.hooksPath)

@@ -162,6 +162,8 @@ bun run pack:check
 
 Open a pull request into `main`, wait for all 5 required CI checks (including `tests/test-version-sync.js`) to pass, and merge the pull request before triggering `.github/workflows/release.yml`.
 
+The release workflow also verifies that a clean rebuild of `dist/` and `examples/cloud-ide/public/dist/` is byte-for-byte reproducible via `sha256sum` before packing the release tarball.
+
 ### Triggering `.github/workflows/release.yml`
 
 1. Open **Actions → Release → Run workflow** on the `main` branch.
