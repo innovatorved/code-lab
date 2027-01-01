@@ -911,6 +911,255 @@ async function main() {
     }
   );
 
+  // ── F14: Bounded Editor Navigation History, Last Edit Location & Go Menu ──
+  await runTest(
+    '[F14] tracks bounded navigation history across files/lines, truncates forward stack, and coalesces same-line moves',
+    () => {
+      const { wb, cleanup } = mountFreshWorkbench({
+        labId: 'vw-f14-nav-history',
+        lang: 'js',
+        mode: 'sandbox',
+        files: {
+          'a.js': Array.from({ length: 20 }, (_, i) => `const a${i + 1} = ${i + 1};`).join('\n'),
+          'b.js': Array.from({ length: 20 }, (_, i) => `const b${i + 1} = ${i + 1};`).join('\n'),
+          'c.js': Array.from({ length: 20 }, (_, i) => `const c${i + 1} = ${i + 1};`).join('\n')
+        }
+      });
+      try {
+        wb.openFile('a.js');
+        wb._revealLineColInActiveEditor(10, 4);
+        wb.openFile('b.js');
+        wb._revealLineColInActiveEditor(15, 7);
+
+        // Back from b.js:15:7 -> b.js:1:1 -> a.js:10:4 -> a.js:1:1
+        assert.equal(wb.navigateBack(), true);
+        assert.equal(wb.activeFile, 'b.js');
+        assert.equal(wb.cursorPos.lineNumber, 1);
+
+        assert.equal(wb.navigateBack(), true);
+        assert.equal(wb.activeFile, 'a.js');
+        assert.equal(wb.cursorPos.lineNumber, 10);
+        assert.equal(wb.cursorPos.column, 4);
+
+        // Forward goes back to b.js:1:1, then b.js:15:7
+        assert.equal(wb.navigateForward(), true);
+        assert.equal(wb.activeFile, 'b.js');
+        assert.equal(wb.cursorPos.lineNumber, 1);
+
+        assert.equal(wb.navigateForward(), true);
+        assert.equal(wb.activeFile, 'b.js');
+        assert.equal(wb.cursorPos.lineNumber, 15);
+        assert.equal(wb.cursorPos.column, 7);
+        assert.equal(wb.navigateForward(), false);
+
+        // Navigate back once, then jump to c.js -> forward stack must be truncated
+        assert.equal(wb.navigateBack(), true);
+        wb.openFile('c.js');
+        assert.equal(wb.activeFile, 'c.js');
+        assert.equal(wb.navigateForward(), false);
+
+        // Same-line coalescing should not flood the stack
+        const lenBeforeSameLine = wb._navHistory.length;
+        wb._revealLineColInActiveEditor(5, 2);
+        const lenAfterJump = wb._navHistory.length;
+        assert.equal(lenAfterJump, lenBeforeSameLine + 1);
+        wb._revealLineColInActiveEditor(5, 8);
+        assert.equal(wb._navHistory.length, lenAfterJump);
+        assert.equal(wb._navHistory[wb._navHistoryIndex].column, 8);
+
+        // Multi-line cursor jump via Monaco onDidChangeCursorPosition
+        let cursorCb = null;
+        wb.monaco = {};
+        wb._attachMonacoEditorListeners(
+          {
+            onDidChangeCursorPosition: (cb) => {
+              cursorCb = cb;
+            }
+          },
+          'primary'
+        );
+        assert.equal(typeof cursorCb, 'function');
+        const lenBeforeCursor = wb._navHistory.length;
+        // Single-line step (5 -> 6) should not push a new history entry
+        cursorCb({ position: { lineNumber: 6, column: 1 } });
+        assert.equal(wb._navHistory.length, lenBeforeCursor);
+        // Multi-line jump (6 -> 18) pushes origin (6) and destination (18)
+        cursorCb({ position: { lineNumber: 18, column: 3 } });
+        assert.ok(wb._navHistory.length > lenBeforeCursor);
+        assert.equal(wb.navigateBack(), true);
+        assert.equal(wb.cursorPos.lineNumber, 6);
+
+        // Bounded at 50 entries
+        for (let i = 0; i < 65; i++) {
+          wb._revealLineColInActiveEditor((i % 19) + 1, 1);
+        }
+        assert.ok(
+          wb._navHistory.length <= 50,
+          `expected <= 50 entries, got ${wb._navHistory.length}`
+        );
+        assert.equal(wb._navHistoryIndex, wb._navHistory.length - 1);
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[F14] tracks lastEditLocation, clamps restored bounds, and cleans up after deleteFile/renameFile',
+    () => {
+      const { host, wb, cleanup } = mountFreshWorkbench({
+        labId: 'vw-f14-last-edit-lifecycle',
+        lang: 'js',
+        mode: 'sandbox',
+        files: {
+          'first.js': 'line1\nline2\nline3\nline4\nline5',
+          'second.js': 'alpha\nbeta\ngamma\ndelta'
+        }
+      });
+      try {
+        wb.openFile('first.js');
+        const fb = host.querySelector('#cl-fallback-editor');
+        assert.ok(fb, 'fallback editor must exist');
+        fb.value = 'line1\nline2\nline3_edited\nline4\nline5';
+        fb.selectionStart = 'line1\nline2\nline3_edited'.length;
+        fb.selectionEnd = fb.selectionStart;
+        fb.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+
+        assert.ok(wb._lastEditLocation, 'lastEditLocation must be recorded on fallback input');
+        assert.equal(wb._lastEditLocation.filename, 'first.js');
+        assert.equal(wb._lastEditLocation.lineNumber, 3);
+        assert.equal(wb._lastEditLocation.column, 13);
+
+        // Switch to second.js and jump back to last edit location
+        wb.openFile('second.js');
+        assert.equal(wb.activeFile, 'second.js');
+        assert.equal(wb.navigateToLastEditLocation(), true);
+        assert.equal(wb.activeFile, 'first.js');
+        assert.equal(wb.cursorPos.lineNumber, 3);
+        assert.equal(wb.cursorPos.column, 13);
+
+        // Shrink first.js so saved line/column exceed bounds -> clamping must keep valid line/col
+        wb.files['first.js'] = 'short';
+        wb.openFile('second.js');
+        assert.equal(wb.navigateToLastEditLocation(), true);
+        assert.equal(wb.activeFile, 'first.js');
+        assert.equal(wb.cursorPos.lineNumber, 1);
+        assert.equal(wb.cursorPos.column, 6);
+
+        // Rename file remaps history and lastEditLocation
+        assert.equal(wb.renameFile('first.js', 'renamed.js'), true);
+        assert.equal(wb._lastEditLocation.filename, 'renamed.js');
+        assert.ok(wb._navHistory.some((e) => e.filename === 'renamed.js'));
+        assert.ok(!wb._navHistory.some((e) => e.filename === 'first.js'));
+
+        wb.openFile('second.js');
+        assert.equal(wb.navigateBack(), true);
+        assert.equal(wb.activeFile, 'renamed.js');
+
+        // Delete file prunes history entries and clears lastEditLocation
+        assert.equal(wb.deleteFile('renamed.js', { force: true }), true);
+        assert.equal(wb._lastEditLocation, null);
+        assert.ok(!wb._navHistory.some((e) => e.filename === 'renamed.js'));
+        assert.equal(wb.navigateToLastEditLocation(), false);
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[F14] registers navigation commands, Go menu entries, and default shortcuts with preventDefault',
+    async () => {
+      const { host, wb, cleanup } = mountFreshWorkbench({
+        labId: 'vw-f14-menu-shortcuts',
+        lang: 'js',
+        mode: 'sandbox',
+        files: {
+          'one.js': 'const one = 1;\nconst two = 2;\n',
+          'two.js': 'const three = 3;\nconst four = 4;\n'
+        }
+      });
+      try {
+        // Commands registered
+        assert.ok(wb.commands.hasCommand('workbench.action.navigateBack'));
+        assert.ok(wb.commands.hasCommand('workbench.action.navigateForward'));
+        assert.ok(wb.commands.hasCommand('workbench.action.navigateToLastEditLocation'));
+
+        // Go menu includes Back, Forward, Last Edit Location
+        const menus = wb._getTopbarMenuDefinitions();
+        const goCmds = menus.go.filter((item) => !item.divider).map((item) => item.cmd);
+        assert.equal(goCmds[0], 'go:back');
+        assert.equal(goCmds[1], 'go:forward');
+        assert.equal(goCmds[2], 'go:last-edit');
+
+        // Keybinding resolution (arrow keys, Ctrl+-, shifted Ctrl+Shift+-, and Ctrl+k Ctrl+q)
+        assert.equal(
+          wb.keybindings.resolve({ key: 'ArrowLeft', altKey: true })?.command,
+          'workbench.action.navigateBack'
+        );
+        assert.equal(
+          wb.keybindings.resolve({ key: 'Left', altKey: true })?.command,
+          'workbench.action.navigateBack'
+        );
+        assert.equal(
+          wb.keybindings.resolve({ key: 'ArrowRight', altKey: true })?.command,
+          'workbench.action.navigateForward'
+        );
+        assert.equal(
+          wb.keybindings.resolve({ key: '-', code: 'Minus', ctrlKey: true })?.command,
+          'workbench.action.navigateBack'
+        );
+        assert.equal(
+          wb.keybindings.resolve({ key: '_', code: 'Minus', ctrlKey: true, shiftKey: true })
+            ?.command,
+          'workbench.action.navigateForward'
+        );
+        assert.equal(wb.keybindings.resolve({ key: 'k', ctrlKey: true }), undefined);
+        assert.equal(wb.keybindings.hasPendingChord(), true);
+        assert.equal(
+          wb.keybindings.resolve({ key: 'q', ctrlKey: true })?.command,
+          'workbench.action.navigateToLastEditLocation'
+        );
+
+        // Keydown handler calls preventDefault() and executes navigateBack/Forward
+        wb.openFile('one.js');
+        wb.openFile('two.js');
+        assert.equal(wb.activeFile, 'two.js');
+
+        const root = host.querySelector('.codelab') || host;
+        const backEvt = new DOMEvent('keydown', {
+          key: 'ArrowLeft',
+          altKey: true,
+          bubbles: true,
+          cancelable: true
+        });
+        root.dispatchEvent(backEvt);
+        await new Promise((r) => setTimeout(r, 0));
+        assert.equal(backEvt.defaultPrevented, true);
+        assert.equal(wb.activeFile, 'one.js');
+
+        const fwdEvt = new DOMEvent('keydown', {
+          key: 'ArrowRight',
+          altKey: true,
+          bubbles: true,
+          cancelable: true
+        });
+        root.dispatchEvent(fwdEvt);
+        await new Promise((r) => setTimeout(r, 0));
+        assert.equal(fwdEvt.defaultPrevented, true);
+        assert.equal(wb.activeFile, 'two.js');
+
+        // Go menu commands dispatch properly
+        wb._executeTopbarMenuCommand('go:back');
+        assert.equal(wb.activeFile, 'one.js');
+        wb._executeTopbarMenuCommand('go:forward');
+        assert.equal(wb.activeFile, 'two.js');
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
   console.log('\n' + '─'.repeat(78));
   if (failed === 0) {
     console.log(`M2 VS Code Workbench Suite Complete: ${passed} passed, 0 failed`);
