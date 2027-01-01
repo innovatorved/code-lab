@@ -2127,7 +2127,8 @@ class CodeLabWorkbench {
     this.paletteMode = 'commands';
     this.paletteSelectedIndex = 0;
     this._symbolCache = new Map();
-    this._stepDecorations = [];
+    this._stepDecorations = null;
+    this._stepDecorationsEditor = null;
     this.cursorPos = { lineNumber: 1, column: 1 };
     this.lastRunDurationMs = null;
     this.runtimeStatusState = 'idle';
@@ -2412,7 +2413,6 @@ class CodeLabWorkbench {
     this._scmStashMessageDraft = '';
     this._scmStashIncludeUntracked = false;
     this._conflictDecorations = null;
-    this._conflictDecorationIds = [];
     this._conflictCodeLensDisposable = null;
     this._conflictCommandDisposables = [];
     this._sidebarHadFocusOnPointerDown = undefined;
@@ -3005,6 +3005,17 @@ class CodeLabWorkbench {
       sec._autoCloseTagDisposable = null;
     }
     if (sec.editor) {
+      if (this._stepDecorationsEditor === sec.editor) {
+        if (this._stepDecorations && typeof this._stepDecorations.clear === 'function') {
+          try {
+            this._stepDecorations.clear();
+          } catch (_err) {
+            void _err;
+          }
+        }
+        this._stepDecorations = null;
+        this._stepDecorationsEditor = null;
+      }
       try {
         sec.editor.dispose();
       } catch (_err) {
@@ -21903,11 +21914,6 @@ class CodeLabWorkbench {
       } else {
         this._gitGutterDecorations.set(decorations);
       }
-    } else if (typeof this.editor.deltaDecorations === 'function') {
-      this._gitGutterDecorationIds = this.editor.deltaDecorations(
-        this._gitGutterDecorationIds || [],
-        decorations
-      );
     }
     this._updateEditorConflictDecorations();
   }
@@ -29467,12 +29473,30 @@ class CodeLabWorkbench {
               lineNumber: range.startLineNumber,
               column: range.startColumn
             });
-            this._stepDecorations = targetEditor.deltaDecorations(this._stepDecorations || [], [
-              {
-                range: new this.monaco.Range(range.startLineNumber, 1, range.startLineNumber, 1),
-                options: { isWholeLine: true, className: 'codelab-target-line-highlight' }
+            if (typeof targetEditor.createDecorationsCollection === 'function') {
+              const stepDecs = [
+                {
+                  range: new this.monaco.Range(range.startLineNumber, 1, range.startLineNumber, 1),
+                  options: { isWholeLine: true, className: 'codelab-target-line-highlight' }
+                }
+              ];
+              if (this._stepDecorationsEditor !== targetEditor) {
+                if (this._stepDecorations && typeof this._stepDecorations.clear === 'function') {
+                  try {
+                    this._stepDecorations.clear();
+                  } catch (_err) {
+                    void _err;
+                  }
+                }
+                this._stepDecorations = targetEditor.createDecorationsCollection(stepDecs);
+                this._stepDecorationsEditor = targetEditor;
+              } else if (this._stepDecorations && typeof this._stepDecorations.set === 'function') {
+                this._stepDecorations.set(stepDecs);
+              } else {
+                this._stepDecorations = targetEditor.createDecorationsCollection(stepDecs);
+                this._stepDecorationsEditor = targetEditor;
               }
-            ]);
+            }
             targetEditor.focus();
             break;
           }
@@ -39227,11 +39251,6 @@ class CodeLabWorkbench {
         } catch (_err) {
           void _err;
         }
-      } else if (
-        typeof this.editor.deltaDecorations === 'function' &&
-        this._conflictDecorationIds?.length
-      ) {
-        this._conflictDecorationIds = this.editor.deltaDecorations(this._conflictDecorationIds, []);
       }
     };
     if (
@@ -39294,11 +39313,6 @@ class CodeLabWorkbench {
       } else {
         this._conflictDecorations.set(decorations);
       }
-    } else if (typeof this.editor.deltaDecorations === 'function') {
-      this._conflictDecorationIds = this.editor.deltaDecorations(
-        this._conflictDecorationIds || [],
-        decorations
-      );
     }
   }
 
@@ -45816,6 +45830,31 @@ class CodeLabWorkbench {
         this.logger.debug('diffManager.closeInlineDiff failed during destroy.', err);
       }
     }
+    if (this._stepDecorations && typeof this._stepDecorations.clear === 'function') {
+      try {
+        this._stepDecorations.clear();
+      } catch (_err) {
+        void _err;
+      }
+    }
+    this._stepDecorations = null;
+    this._stepDecorationsEditor = null;
+    if (this._gitGutterDecorations && typeof this._gitGutterDecorations.clear === 'function') {
+      try {
+        this._gitGutterDecorations.clear();
+      } catch (_err) {
+        void _err;
+      }
+    }
+    this._gitGutterDecorations = null;
+    if (this._conflictDecorations && typeof this._conflictDecorations.clear === 'function') {
+      try {
+        this._conflictDecorations.clear();
+      } catch (_err) {
+        void _err;
+      }
+    }
+    this._conflictDecorations = null;
     this._disposeSecondaryMonacoEditor();
     if (Array.isArray(this.editorGroups)) {
       for (const grp of this.editorGroups) {

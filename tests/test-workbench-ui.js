@@ -5287,6 +5287,315 @@ async function runTier4() {
       }
     }
   );
+
+  await registerTest(
+    'tier4',
+    'T4.27',
+    'Workbench decorations use createDecorationsCollection with split-editor lifecycle, teardown, and safe mock-editor guards',
+    () => {
+      const makeMockEditor = ({ withCollection = true, fileGetter = () => '' } = {}) => {
+        const createdCollections = [];
+        let deltaCalls = 0;
+        let disposed = false;
+        const model = {
+          getValue: () => fileGetter(),
+          findMatches: (query) => {
+            const lines = String(fileGetter() || '').split('\n');
+            for (let i = 0; i < lines.length; i++) {
+              const col = lines[i].indexOf(query);
+              if (col !== -1) {
+                return [
+                  {
+                    range: {
+                      startLineNumber: i + 1,
+                      startColumn: col + 1,
+                      endLineNumber: i + 1,
+                      endColumn: col + query.length + 1
+                    }
+                  }
+                ];
+              }
+            }
+            return [];
+          }
+        };
+        const editor = {
+          _createdCollections: createdCollections,
+          _getDeltaCalls: () => deltaCalls,
+          _isDisposed: () => disposed,
+          getModel: () => model,
+          setModel() {},
+          getValue: () => fileGetter(),
+          setValue() {},
+          revealLineInCenter() {},
+          setPosition() {},
+          focus() {},
+          layout() {},
+          updateOptions() {},
+          saveViewState: () => null,
+          restoreViewState() {},
+          dispose() {
+            disposed = true;
+          },
+          deltaDecorations() {
+            deltaCalls++;
+            throw new Error('Deprecated deltaDecorations must not be called');
+          }
+        };
+        if (withCollection) {
+          editor.createDecorationsCollection = (initial = []) => {
+            const col = {
+              items: Array.isArray(initial) ? initial.slice() : [],
+              setCalls: 0,
+              clearCalls: 0,
+              set(next = []) {
+                col.setCalls++;
+                col.items = Array.isArray(next) ? next.slice() : [];
+              },
+              clear() {
+                col.clearCalls++;
+                col.items = [];
+              }
+            };
+            createdCollections.push(col);
+            return col;
+          };
+        }
+        return editor;
+      };
+
+      const MockRange = class MockRange {
+        constructor(startLineNumber, startColumn, endLineNumber, endColumn) {
+          this.startLineNumber = startLineNumber;
+          this.startColumn = startColumn;
+          this.endLineNumber = endLineNumber;
+          this.endColumn = endColumn;
+        }
+      };
+
+      const { workbench: wb } = createTestLab({
+        persistState: false,
+        files: {
+          'a.js': 'const a = 1;\n// TODO (Step 1)\nfunction alpha() {}\n',
+          'b.js': 'const b = 2;\n// TODO (Step 2)\nfunction beta() {}\n'
+        },
+        activeFile: 'a.js'
+      });
+
+      const { workbench: wbNoCol } = createTestLab({
+        persistState: false,
+        files: {
+          'a.js':
+            '<<<<<<< HEAD\nconst a = 1;\n=======\nconst a = 2;\n>>>>>>> branch\nfunction alpha() {}\n'
+        },
+        activeFile: 'a.js'
+      });
+
+      try {
+        assert.equal(wb._stepDecorations, null, '_stepDecorations should initialize to null');
+        assert.equal(
+          wb._stepDecorationsEditor,
+          null,
+          '_stepDecorationsEditor should initialize to null'
+        );
+        assert.equal(
+          wb._conflictDecorationIds,
+          undefined,
+          '_conflictDecorationIds should be removed'
+        );
+
+        const primaryEditor = makeMockEditor({
+          withCollection: true,
+          fileGetter: () => wb.files[wb.activeFile] || ''
+        });
+        wb.monaco = { Range: MockRange };
+        wb.editor = primaryEditor;
+        wb.editorGroups[0].editor = primaryEditor;
+
+        // 1. openFile creates step decoration collection on primary editor and reuses via .set()
+        wb.openFile('a.js', 'alpha');
+        assert.equal(primaryEditor._getDeltaCalls(), 0, 'openFile must not call deltaDecorations');
+        assert.equal(
+          primaryEditor._createdCollections.length,
+          1,
+          'openFile should create a decorations collection'
+        );
+        const primaryStepCol = primaryEditor._createdCollections[0];
+        assert.equal(wb._stepDecorations, primaryStepCol);
+        assert.equal(wb._stepDecorationsEditor, primaryEditor);
+        assert.equal(primaryStepCol.items.length, 1);
+        assert.equal(primaryStepCol.items[0].options.className, 'codelab-target-line-highlight');
+
+        wb.openFile('a.js', 'alpha');
+        assert.equal(
+          primaryEditor._createdCollections.length,
+          1,
+          'Repeat openFile on same editor should reuse existing collection'
+        );
+        assert.equal(primaryStepCol.setCalls, 1, 'Repeat openFile should call .set()');
+        assert.equal(primaryStepCol.clearCalls, 0);
+
+        // 2. Switching openFile to secondary split editor clears prior collection and binds new one
+        wb.splitEditor('b.js');
+        const secGroup = wb._getSecondaryGroup();
+        assert.ok(secGroup, 'Secondary editor group should exist after splitEditor');
+        const secondaryEditor = makeMockEditor({
+          withCollection: true,
+          fileGetter: () => wb.files['b.js'] || ''
+        });
+        secGroup.editor = secondaryEditor;
+        wb.activeGroupId = secGroup.id;
+
+        wb.openFile('b.js', 'beta');
+        assert.equal(
+          primaryStepCol.clearCalls,
+          1,
+          'Switching step highlights to secondary editor must clear primary collection'
+        );
+        assert.equal(secondaryEditor._getDeltaCalls(), 0);
+        assert.equal(secondaryEditor._createdCollections.length, 1);
+        const secondaryStepCol = secondaryEditor._createdCollections[0];
+        assert.equal(wb._stepDecorations, secondaryStepCol);
+        assert.equal(wb._stepDecorationsEditor, secondaryEditor);
+
+        // 3. _disposeSecondaryMonacoEditor clears and nulls step decorations bound to secondary editor
+        wb._disposeSecondaryMonacoEditor();
+        assert.equal(
+          secondaryStepCol.clearCalls,
+          1,
+          '_disposeSecondaryMonacoEditor must clear secondary step decorations'
+        );
+        assert.equal(secondaryEditor._isDisposed(), true);
+        assert.equal(wb._stepDecorations, null);
+        assert.equal(wb._stepDecorationsEditor, null);
+
+        // Re-bind step decorations to primary and verify disposing another secondary editor does not clear primary
+        wb.activeGroupId = wb.editorGroups[0].id;
+        wb.openFile('a.js', 'alpha');
+        const reboundPrimaryStepCol = wb._stepDecorations;
+        assert.equal(wb._stepDecorationsEditor, primaryEditor);
+        const spareSecondaryEditor = makeMockEditor({ withCollection: true });
+        secGroup.editor = spareSecondaryEditor;
+        wb._disposeSecondaryMonacoEditor();
+        assert.equal(
+          reboundPrimaryStepCol.clearCalls,
+          0,
+          'Disposing secondary editor must not clear primary step decorations'
+        );
+        assert.equal(wb._stepDecorationsEditor, primaryEditor);
+
+        // 4. _updateEditorGitGutter uses createDecorationsCollection (.set() on updates)
+        const gs = wb._getGitState();
+        assert.ok(gs, '_getGitState() should return git state object');
+        gs.initialized = true;
+        gs.headFiles = { 'a.js': 'const a = 0;\n' };
+        wb._updateEditorGitGutter();
+        assert.equal(primaryEditor._getDeltaCalls(), 0);
+        assert.ok(wb._gitGutterDecorations, '_gitGutterDecorations should be created');
+        assert.equal(
+          wb._gitGutterDecorationIds,
+          undefined,
+          '_gitGutterDecorationIds should not be set'
+        );
+        const gutterCol = wb._gitGutterDecorations;
+        assert.ok(gutterCol.items.length > 0, 'Git gutter should produce decorations');
+
+        wb._updateEditorGitGutter();
+        assert.equal(gutterCol.setCalls, 1, 'Subsequent git gutter update should call .set()');
+
+        // 5. _updateEditorConflictDecorations uses createDecorationsCollection (.set() and .clear())
+        wb.files['a.js'] = '<<<<<<< HEAD\nconst a = 1;\n=======\nconst a = 2;\n>>>>>>> branch\n';
+        wb._updateEditorConflictDecorations();
+        assert.equal(primaryEditor._getDeltaCalls(), 0);
+        assert.ok(wb._conflictDecorations, '_conflictDecorations should be created');
+        assert.equal(
+          wb._conflictDecorationIds,
+          undefined,
+          '_conflictDecorationIds should not be set'
+        );
+        const conflictCol = wb._conflictDecorations;
+        assert.equal(
+          conflictCol.items.length,
+          5,
+          'Conflict block should produce 5 whole-line decorations'
+        );
+
+        wb._updateEditorConflictDecorations();
+        assert.equal(conflictCol.setCalls, 1, 'Subsequent conflict update should call .set()');
+
+        wb.files['a.js'] = 'const a = 2;\n';
+        wb._updateEditorConflictDecorations();
+        assert.equal(
+          conflictCol.clearCalls,
+          1,
+          'Resolving conflicts should clear _conflictDecorations'
+        );
+
+        // 6. destroy() clears and nulls all decoration collections
+        wb.files['a.js'] = '<<<<<<< HEAD\nconst a = 1;\n=======\nconst a = 2;\n>>>>>>> branch\n';
+        wb._updateEditorConflictDecorations();
+        const prevStepClears = reboundPrimaryStepCol.clearCalls;
+        const prevGutterClears = gutterCol.clearCalls;
+        const prevConflictClears = conflictCol.clearCalls;
+
+        wb.destroy();
+        assert.equal(
+          reboundPrimaryStepCol.clearCalls,
+          prevStepClears + 1,
+          'destroy() must clear _stepDecorations'
+        );
+        assert.equal(
+          gutterCol.clearCalls,
+          prevGutterClears + 1,
+          'destroy() must clear _gitGutterDecorations'
+        );
+        assert.equal(
+          conflictCol.clearCalls,
+          prevConflictClears + 1,
+          'destroy() must clear _conflictDecorations'
+        );
+        assert.equal(wb._stepDecorations, null);
+        assert.equal(wb._stepDecorationsEditor, null);
+        assert.equal(wb._gitGutterDecorations, null);
+        assert.equal(wb._conflictDecorations, null);
+
+        // 7. Mock editor without createDecorationsCollection skips safely and never calls deltaDecorations
+        const mockWithoutCol = makeMockEditor({
+          withCollection: false,
+          fileGetter: () => wbNoCol.files[wbNoCol.activeFile] || ''
+        });
+        wbNoCol.monaco = { Range: MockRange };
+        wbNoCol.editor = mockWithoutCol;
+        wbNoCol.editorGroups[0].editor = mockWithoutCol;
+        const gsNoCol = wbNoCol._getGitState();
+        assert.ok(gsNoCol, '_getGitState() should return git state object for wbNoCol');
+        gsNoCol.initialized = true;
+        gsNoCol.headFiles = { 'a.js': 'const a = 0;\n' };
+
+        assert.doesNotThrow(() => {
+          wbNoCol.openFile('a.js', 'alpha');
+          wbNoCol._updateEditorGitGutter();
+          wbNoCol._updateEditorConflictDecorations();
+        }, 'Decoration helpers must skip safely when createDecorationsCollection is absent');
+        assert.equal(mockWithoutCol._getDeltaCalls(), 0);
+        assert.equal(wbNoCol._stepDecorations, null);
+        assert.equal(wbNoCol._stepDecorationsEditor, null);
+        assert.equal(wbNoCol._gitGutterDecorations || null, null);
+        assert.equal(wbNoCol._conflictDecorations, null);
+      } finally {
+        try {
+          wb.destroy();
+        } catch (_err) {
+          void _err;
+        }
+        try {
+          wbNoCol.destroy();
+        } catch (_err) {
+          void _err;
+        }
+      }
+    }
+  );
 }
 
 // ── Main Test Runner Execution & Reporting ───────────────────────────────────
