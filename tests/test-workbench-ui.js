@@ -5679,6 +5679,227 @@ async function runTier4() {
       }
     }
   );
+
+  await registerTest(
+    'tier4',
+    'T4.28',
+    'Terminal history sanitizer enforces caps, deduplicates consecutive entries, scrubs secrets, and handles corrupt input',
+    () => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const wb = new CodeLabWorkbench(container, {
+        labId: 'repl-history-sanitize-test',
+        blank: true,
+        persistState: false
+      });
+      try {
+        // Corrupt / non-array inputs return empty array
+        assert.deepEqual(wb._sanitizeReplHistory(null), []);
+        assert.deepEqual(wb._sanitizeReplHistory(undefined), []);
+        assert.deepEqual(wb._sanitizeReplHistory('ls -la'), []);
+        assert.deepEqual(wb._sanitizeReplHistory({ a: 'ls' }), []);
+        assert.deepEqual(wb._sanitizeReplHistory(42), []);
+
+        // Filtering non-strings, blanks, consecutive duplicates, and secret patterns
+        const mixed = [
+          null,
+          123,
+          '   ',
+          '',
+          '  ls -la  ',
+          'ls -la',
+          'echo hello',
+          'curl -H "Authorization: Bearer super_secret_token_12345" https://api.example.com',
+          'export API_KEY=my_secret_key_value',
+          'PASSWORD=hunter2 ./deploy.sh',
+          'mycli --token=abcdef123456',
+          'mycli --password secretpass',
+          'curl https://alice:s3cr3t@api.example.com/v1',
+          'echo ghp_1234567890abcdef1234567890abcdef1234',
+          'echo sk-live-1234567890abcdef123456',
+          'echo AKIA1234567890ABCDEF',
+          'export NODE_ENV=production',
+          'mkdir -p src/components',
+          'echo hello'
+        ];
+        assert.deepEqual(
+          wb._sanitizeReplHistory(mixed),
+          [
+            'ls -la',
+            'echo hello',
+            'export NODE_ENV=production',
+            'mkdir -p src/components',
+            'echo hello'
+          ],
+          'Sanitizer must drop blanks, non-strings, consecutive duplicates, and secrets while keeping safe commands'
+        );
+
+        // 4096-character cap per command
+        const longCmd = 'echo ' + 'a'.repeat(5000);
+        const sanitizedLong = wb._sanitizeReplHistory([longCmd]);
+        assert.equal(sanitizedLong.length, 1);
+        assert.equal(
+          sanitizedLong[0].length,
+          4096,
+          'Each persisted command must be capped at 4096 characters'
+        );
+
+        // 200-entry cap keeps latest 200 entries
+        const many = [];
+        for (let i = 1; i <= 240; i++) {
+          many.push(`echo cmd-${i}`);
+        }
+        const bounded = wb._sanitizeReplHistory(many);
+        assert.equal(bounded.length, 200, 'Sanitizer must cap history at 200 entries');
+        assert.equal(bounded[0], 'echo cmd-41', 'Sanitizer must retain the latest 200 entries');
+        assert.equal(bounded[199], 'echo cmd-240');
+      } finally {
+        wb.destroy();
+      }
+    }
+  );
+
+  await registerTest(
+    'tier4',
+    'T4.28',
+    'Terminal command history persists across reloads, hydrates PTY/sessions without double-push, and falls back on corrupt state',
+    async () => {
+      const labId = 'repl-persist-1';
+      let storageKey = '';
+
+      // 1. Run commands in first workbench instance and persist snapshot
+      const c1 = document.createElement('div');
+      document.body.appendChild(c1);
+      const wb1 = new CodeLabWorkbench(c1, {
+        labId,
+        blank: true,
+        persistState: true
+      });
+      storageKey = wb1._storageKey();
+      localStorage.removeItem(storageKey);
+      try {
+        let scheduledCount = 0;
+        const origSchedule = wb1._scheduleSaveState.bind(wb1);
+        wb1._scheduleSaveState = (...args) => {
+          scheduledCount++;
+          return origSchedule(...args);
+        };
+
+        await wb1._handleReplCommand('echo alpha');
+        await wb1._handleReplCommand('echo beta');
+        await wb1._handleReplCommand('echo beta'); // consecutive dup should not re-push
+        await wb1._handleReplCommand('export API_KEY=topsecret123');
+        await wb1._handleReplCommand('echo gamma');
+
+        assert.ok(
+          scheduledCount >= 3,
+          '_handleReplCommand must call _scheduleSaveState when appending commands'
+        );
+        // Secret remains usable in memory for current session, but is scrubbed on save
+        assert.ok(
+          wb1.replHistory.includes('export API_KEY=topsecret123'),
+          'In-memory replHistory may retain current session command'
+        );
+
+        wb1._saveState({ flushFiles: true });
+        const rawSaved = JSON.parse(localStorage.getItem(storageKey) || '{}');
+        assert.deepEqual(
+          rawSaved.replHistory,
+          ['echo alpha', 'echo beta', 'echo gamma'],
+          'Persisted snapshot must include sanitized replHistory without secrets'
+        );
+      } finally {
+        wb1.destroy();
+      }
+
+      // 2. Reload into second workbench instance with same labId
+      const c2 = document.createElement('div');
+      document.body.appendChild(c2);
+      const wb2 = new CodeLabWorkbench(c2, {
+        labId,
+        blank: true,
+        persistState: true
+      });
+      try {
+        assert.deepEqual(
+          wb2.replHistory,
+          ['echo alpha', 'echo beta', 'echo gamma'],
+          'Reloaded workbench must hydrate persisted replHistory'
+        );
+        if (wb2.ptyEngine) {
+          assert.deepEqual(
+            wb2.ptyEngine.history,
+            ['echo alpha', 'echo beta', 'echo gamma'],
+            'PTYTerminalEngine must be seeded with persisted history'
+          );
+          assert.notEqual(
+            wb2.ptyEngine.history,
+            wb2.replHistory,
+            'PTYTerminalEngine must receive a shallow copy to prevent shared-reference double pushes'
+          );
+          // Submitting via ptyEngine must not double-push into either array
+          wb2.ptyEngine.buffer = 'echo delta';
+          wb2.ptyEngine.cursor = wb2.ptyEngine.buffer.length;
+          wb2.ptyEngine.submitLine();
+          await new Promise((r) => setTimeout(r, 20));
+          assert.equal(
+            wb2.ptyEngine.history.filter((c) => c === 'echo delta').length,
+            1,
+            'ptyEngine.history must contain submitted command exactly once'
+          );
+          assert.equal(
+            wb2.replHistory.filter((c) => c === 'echo delta').length,
+            1,
+            'wb.replHistory must contain submitted command exactly once'
+          );
+        }
+
+        // New terminal session inherits workspace history without sharing reference
+        const sess1Id = wb2._activeTerminalSessionId || 'session-1';
+        const sess2Id = wb2.createTerminalSession('bash-2');
+        assert.deepEqual(
+          wb2.replHistory.slice(0, 3),
+          ['echo alpha', 'echo beta', 'echo gamma'],
+          'New terminal tab must inherit workspace replHistory'
+        );
+        await wb2._handleReplCommand('echo only-in-tab-2', { sessionId: sess2Id });
+        wb2.switchTerminalSession(sess1Id);
+        assert.equal(
+          wb2.replHistory.includes('echo only-in-tab-2'),
+          false,
+          'Switching back to session 1 must preserve per-session history isolation'
+        );
+      } finally {
+        wb2.destroy();
+      }
+
+      // 3. Corrupt savedState.replHistory falls back cleanly
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify({
+          replHistory: { corrupt: true },
+          updatedAt: Date.now()
+        })
+      );
+      const c3 = document.createElement('div');
+      document.body.appendChild(c3);
+      const wb3 = new CodeLabWorkbench(c3, {
+        labId,
+        blank: true,
+        persistState: true
+      });
+      try {
+        assert.deepEqual(
+          wb3.replHistory,
+          [],
+          'Corrupt savedState.replHistory must fall back to an empty array'
+        );
+      } finally {
+        wb3.destroy();
+        localStorage.removeItem(storageKey);
+      }
+    }
+  );
 }
 
 // ── Main Test Runner Execution & Reporting ───────────────────────────────────
