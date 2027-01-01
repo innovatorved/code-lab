@@ -10884,11 +10884,11 @@ class CodeLabWorkbench {
           const owner = tabBtn.closest('.codelab-tab') || tabBtn;
           const tabKey = owner.dataset.clTab || tabBtn.dataset.clTab;
           if (tabKey === '__settings__') {
-            this._activeScmDiffFile = null;
+            this._dismissActiveInlineDiffs({ skipSync: true });
             this.activeTab = '__settings__';
             this._syncActiveFileToView();
           } else if (tabKey === '__welcome__') {
-            this._activeScmDiffFile = null;
+            this._dismissActiveInlineDiffs({ skipSync: true });
             this.activeTab = '__welcome__';
             this._syncActiveFileToView();
           } else {
@@ -22591,8 +22591,56 @@ class CodeLabWorkbench {
     }
   }
 
+  _dismissActiveInlineDiffs(opts: { skipSync?: boolean } = {}) {
+    const skipSync = Boolean(opts && opts.skipSync);
+    let dismissed = false;
+
+    if (this._activeScmDiffFile) {
+      this._activeScmDiffFile = null;
+      this._activeScmDiffStaged = false;
+      this._activeScmDiffOptions = null;
+      dismissed = true;
+    }
+
+    if (
+      this._diffManager &&
+      this._diffManager.isActive &&
+      typeof this._diffManager.closeInlineDiff === 'function'
+    ) {
+      try {
+        this._diffManager.closeInlineDiff({ skipSync: true });
+        dismissed = true;
+      } catch (err) {
+        if (this.logger && typeof this.logger.debug === 'function') {
+          this.logger.debug('diffManager.closeInlineDiff failed during dismissal.', err);
+        }
+      }
+    }
+
+    if (
+      this._scmDiffManager &&
+      this._scmDiffManager.isActive &&
+      typeof this._scmDiffManager.closeInlineDiff === 'function'
+    ) {
+      try {
+        this._scmDiffManager.closeInlineDiff({ skipSync: true });
+        dismissed = true;
+      } catch (err) {
+        if (this.logger && typeof this.logger.debug === 'function') {
+          this.logger.debug('scmDiffManager.closeInlineDiff failed during dismissal.', err);
+        }
+      }
+    }
+
+    if (dismissed && !skipSync && typeof this._syncActiveFileToView === 'function') {
+      this._syncActiveFileToView();
+    }
+
+    return dismissed;
+  }
+
   openWelcomeTab() {
-    this._activeScmDiffFile = null;
+    this._dismissActiveInlineDiffs({ skipSync: true });
     this.welcomeTabOpen = true;
     this.activeTab = '__welcome__';
     this._syncActiveFileToView();
@@ -22896,7 +22944,7 @@ class CodeLabWorkbench {
 
     // Non-destructive Welcome Tab
     if (this.welcomeTabOpen && this.activeTab === '__welcome__') {
-      this._activeScmDiffFile = null;
+      this._dismissActiveInlineDiffs({ skipSync: true });
       if (monacoHost) monacoHost.style.display = 'none';
       if (sqlHost) sqlHost.style.display = 'none';
       if (fallbackWrap) fallbackWrap.style.display = 'none';
@@ -22929,7 +22977,7 @@ class CodeLabWorkbench {
 
     // Non-destructive Settings Tab: hide code surfaces via display:none WITHOUT calling editor.setModel(null) or disposing!
     if (this.settingsTabOpen && this.activeTab === '__settings__') {
-      this._activeScmDiffFile = null;
+      this._dismissActiveInlineDiffs({ skipSync: true });
       if (monacoHost) monacoHost.style.display = 'none';
       if (sqlHost) sqlHost.style.display = 'none';
       if (fallbackWrap) fallbackWrap.style.display = 'none';
@@ -22996,14 +23044,8 @@ class CodeLabWorkbench {
       this._updateStatusBar();
       return;
     }
-    if (this._scmDiffManager && typeof this._scmDiffManager.closeInlineDiff === 'function') {
-      try {
-        this._scmDiffManager.closeInlineDiff({ skipSync: true });
-      } catch (_err) {
-        void _err;
-      }
-    }
-    if (inlineDiffHost && !(this._diffManager && this._diffManager.isActive)) {
+    this._dismissActiveInlineDiffs({ skipSync: true });
+    if (inlineDiffHost) {
       inlineDiffHost.hidden = true;
       if (inlineDiffHost.style) inlineDiffHost.style.display = 'none';
     }
@@ -23267,6 +23309,7 @@ class CodeLabWorkbench {
         if (typeof primaryEditor.layout === 'function') primaryEditor.layout();
       } else if (fallbackWrap && fallbackEl) {
         fallbackWrap.style.display = 'flex';
+        if (fallbackEl.style) fallbackEl.style.display = '';
         const desiredVal = this.files[primaryFile] || '';
         if (fallbackEl.value !== desiredVal) {
           fallbackEl.value = desiredVal;
@@ -25312,7 +25355,7 @@ class CodeLabWorkbench {
 
       const welcomeTabBtn = e.target.closest('[data-cl-tab="__welcome__"]');
       if (welcomeTabBtn) {
-        this._activeScmDiffFile = null;
+        this._dismissActiveInlineDiffs({ skipSync: true });
         this.activeTab = '__welcome__';
         this._syncActiveFileToView();
         return;
@@ -25320,7 +25363,7 @@ class CodeLabWorkbench {
 
       const settingsTabBtn = e.target.closest('[data-cl-tab="__settings__"]');
       if (settingsTabBtn) {
-        this._activeScmDiffFile = null;
+        this._dismissActiveInlineDiffs({ skipSync: true });
         this.activeTab = '__settings__';
         this._syncActiveFileToView();
         return;
@@ -30145,7 +30188,7 @@ class CodeLabWorkbench {
 
   openFile(filename, symbolToFind = '', opts = null) {
     if (!this.files || this.files[filename] === undefined) return;
-    this._activeScmDiffFile = null;
+    this._dismissActiveInlineDiffs({ skipSync: true });
     const targetGroupId =
       opts && opts.groupId === 'secondary' && this._isSplitOpen()
         ? 'secondary'
@@ -37453,7 +37496,11 @@ class CodeLabWorkbench {
     if (!uiDialogs || typeof uiDialogs.SettingsDialogController !== 'function') {
       const reqToken = (this._settingsLoadToken = (this._settingsLoadToken || 0) + 1);
       const startModalSeq = this._modalOpenSeq || 0;
-      this._activeScmDiffFile = null;
+      if (typeof this._dismissActiveInlineDiffs === 'function') {
+        this._dismissActiveInlineDiffs({ skipSync: true });
+      } else {
+        this._activeScmDiffFile = null;
+      }
       this.settingsTabOpen = true;
       this.activeTab = '__settings__';
       this._settingsChunkLoading = true;
@@ -37484,7 +37531,11 @@ class CodeLabWorkbench {
       });
     }
     this._settingsChunkLoading = false;
-    this._activeScmDiffFile = null;
+    if (typeof this._dismissActiveInlineDiffs === 'function') {
+      this._dismissActiveInlineDiffs({ skipSync: true });
+    } else {
+      this._activeScmDiffFile = null;
+    }
     this.settingsTabOpen = true;
     this.activeTab = '__settings__';
     this._syncActiveFileToView();
@@ -40343,6 +40394,7 @@ class CodeLabWorkbench {
       .trim()
       .replace(/^\/+/, '');
     if (!cleanRel) return false;
+    this._dismissActiveInlineDiffs({ skipSync: true });
     if (this.activeTab === '__settings__' || this.activeTab === '__welcome__') {
       this.activeTab = this.activeFile || null;
     }
@@ -40360,7 +40412,7 @@ class CodeLabWorkbench {
     this._activeScmDiffOptions = null;
     if (this._scmDiffManager && typeof this._scmDiffManager.closeInlineDiff === 'function') {
       try {
-        this._scmDiffManager.closeInlineDiff();
+        this._scmDiffManager.closeInlineDiff({ skipSync: true });
       } catch (_err) {
         void _err;
       }
@@ -40453,7 +40505,7 @@ class CodeLabWorkbench {
 
     if (this._scmDiffManager && typeof this._scmDiffManager.closeInlineDiff === 'function') {
       try {
-        this._scmDiffManager.closeInlineDiff();
+        this._scmDiffManager.closeInlineDiff({ skipSync: true });
       } catch (_err) {
         void _err;
       }
@@ -46923,7 +46975,7 @@ class CodeLabWorkbench {
     }
     if (this._scmDiffManager && typeof this._scmDiffManager.closeInlineDiff === 'function') {
       try {
-        this._scmDiffManager.closeInlineDiff();
+        this._scmDiffManager.closeInlineDiff({ skipSync: true });
       } catch (_err) {
         void _err;
       }
@@ -46931,7 +46983,7 @@ class CodeLabWorkbench {
     }
     if (this._diffManager && typeof this._diffManager.closeInlineDiff === 'function') {
       try {
-        this._diffManager.closeInlineDiff();
+        this._diffManager.closeInlineDiff({ skipSync: true });
       } catch (err) {
         this.logger.debug('diffManager.closeInlineDiff failed during destroy.', err);
       }

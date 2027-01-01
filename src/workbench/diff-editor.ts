@@ -69,6 +69,7 @@ export interface DiffWorkbenchHost {
   lang?: string;
   _editorFontSize?: number | string;
   activeFile?: string;
+  activeTab?: string | null;
   files: Record<string, string>;
   starterFiles?: Record<string, string>;
   solutionFiles?: Record<string, string>;
@@ -264,6 +265,7 @@ export class CodeLabDiffEditorManager {
   private diffEditor: DiffMonacoEditorLike | null = null;
   private originalModel: DiffMonacoTextModelLike | null = null;
   private modifiedModel: DiffMonacoTextModelLike | null = null;
+  private editableModifiedFile: string | null = null;
   public isActive = false;
   public activeFile = '';
   public currentTarget: 'starter' | 'solution' | 'git' | 'custom' = 'solution';
@@ -452,6 +454,7 @@ export class CodeLabDiffEditorManager {
       }
       this.modifiedModel = null;
     }
+    this.editableModifiedFile = null;
   }
 
   /**
@@ -473,6 +476,7 @@ export class CodeLabDiffEditorManager {
 
     this.isActive = true;
     this.activeFile = editableFile || opts.languageFile || opts.modifiedLabel || '';
+    this.editableModifiedFile = editableFile;
     this.currentTarget = 'custom';
     this.renderSideBySide = getDiffRenderSideBySidePreference();
 
@@ -596,6 +600,7 @@ export class CodeLabDiffEditorManager {
     this._disposeEditorModels();
     this.isActive = true;
     this.activeFile = opts.relPath;
+    this.editableModifiedFile = null;
     this.currentTarget = 'git';
     this.renderSideBySide =
       typeof opts.sideBySide === 'boolean' ? opts.sideBySide : getDiffRenderSideBySidePreference();
@@ -665,6 +670,7 @@ export class CodeLabDiffEditorManager {
     if (!hosts) return false;
     const { diffContainer } = hosts;
     this.isActive = true;
+    this.editableModifiedFile = file;
 
     const safeFile = escapeHtml(file);
     const starterMap =
@@ -860,16 +866,61 @@ export class CodeLabDiffEditorManager {
       diffContainer.hidden = true;
       diffContainer.style.display = 'none';
     }
+    if (
+      this.editableModifiedFile &&
+      this.modifiedModel &&
+      typeof this.modifiedModel.getValue === 'function' &&
+      this.workbench.files &&
+      Object.hasOwn(this.workbench.files, this.editableModifiedFile)
+    ) {
+      const latestVal = this.modifiedModel.getValue();
+      if (this.workbench.files[this.editableModifiedFile] !== latestVal) {
+        this.syncFileToWorkbench(this.editableModifiedFile, latestVal);
+      }
+    }
     this._disposeEditorModels();
-    const isWelcomeActive = this.workbench.activeFile === '__welcome__';
+
+    if (opts && opts.skipSync) {
+      return;
+    }
+
+    const activeTab = this.workbench.activeTab;
+    const isWelcomeActive = activeTab === '__welcome__';
+    const isSettingsActive = activeTab === '__settings__';
+    const isSpecialTabActive = isWelcomeActive || isSettingsActive;
+
     const welcomeHost = this.workbench.container?.querySelector<HTMLElement>('#cl-welcome-host');
+    const settingsHost = this.workbench.container?.querySelector<HTMLElement>('#cl-settings-host');
+    const legacyEditorHost =
+      this.workbench.container?.querySelector<HTMLElement>('#cl-editor-host') || null;
     const editorHost =
-      this.workbench.container?.querySelector<HTMLElement>('#cl-editor-host') ||
-      this.workbench.container?.querySelector<HTMLElement>('#cl-monaco-host');
+      legacyEditorHost || this.workbench.container?.querySelector<HTMLElement>('#cl-monaco-host');
     const fallbackTextarea =
       this.workbench.container?.querySelector<HTMLElement>('#cl-fallback-editor');
-    if (isWelcomeActive && welcomeHost) {
-      welcomeHost.style.display = 'flex';
+
+    if (wasActive && typeof this.workbench._syncActiveFileToView === 'function') {
+      if (!isSpecialTabActive) {
+        if (legacyEditorHost) {
+          legacyEditorHost.style.display = '';
+        }
+        if (fallbackTextarea) {
+          fallbackTextarea.style.display = '';
+        }
+      }
+      this.workbench._syncActiveFileToView();
+      return;
+    }
+
+    if (isWelcomeActive) {
+      if (welcomeHost) {
+        welcomeHost.hidden = false;
+        welcomeHost.style.display = 'block';
+      }
+    } else if (isSettingsActive) {
+      if (settingsHost) {
+        settingsHost.hidden = false;
+        settingsHost.style.display = 'block';
+      }
     } else {
       if (editorHost) {
         editorHost.style.display = '';
@@ -877,14 +928,6 @@ export class CodeLabDiffEditorManager {
       if (fallbackTextarea) {
         fallbackTextarea.style.display = '';
       }
-    }
-    if (
-      wasActive &&
-      !(opts && opts.skipSync) &&
-      !isWelcomeActive &&
-      typeof this.workbench._syncActiveFileToView === 'function'
-    ) {
-      this.workbench._syncActiveFileToView();
     }
   }
 }
