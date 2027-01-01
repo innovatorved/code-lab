@@ -597,6 +597,18 @@ export class LocalDirectoryBackend implements IFsBackend {
     return this.enqueueWrite(() => this.writeBytesDirect(relPath, bytes));
   }
 
+  public async writeBinaryFile(rawPath: string, bytes: Uint8Array): Promise<LocalFileMeta> {
+    const relPath = normalizeRelativePath(rawPath);
+    if (!relPath) {
+      throw new CodeLabError('ERR_INVALID_ARGUMENT', 'File path must not be empty');
+    }
+    if (!(bytes instanceof Uint8Array)) {
+      throw new CodeLabError('ERR_INVALID_ARGUMENT', 'Binary content must be a Uint8Array');
+    }
+    const copy = new Uint8Array(bytes);
+    return this.enqueueWrite(() => this.writeBytesDirect(relPath, copy));
+  }
+
   public async createDirectory(rawPath: string): Promise<void> {
     const relPath = normalizeRelativePath(rawPath);
     if (!relPath) return;
