@@ -5876,14 +5876,73 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
   // =========================================================================
   // 8. FAST TYPESCRIPT & ESM-TO-CJS TRANSPILER
   // =========================================================================
+  const REGEX_PREFIX_OPS = new Set('(,=:[!&|?{};+-*/%~^<>');
+  const REGEX_PREFIX_KEYWORDS = new Set([
+    'return',
+    'throw',
+    'case',
+    'in',
+    'of',
+    'typeof',
+    'instanceof',
+    'void',
+    'delete',
+    'await',
+    'yield'
+  ]);
+  const TRANSPILE_CACHE_MAX_ENTRIES = 256;
+  const TRANSPILE_CACHE_MAX_CHARS = 8 * 1024 * 1024;
+  const transpileCache = new Map<string, { output: string; chars: number }>();
+  let transpileCacheChars = 0;
+
+  function setTranspileCache(key: string, output: string): string {
+    const entryChars = key.length + output.length;
+    if (entryChars > TRANSPILE_CACHE_MAX_CHARS) return output;
+    const existing = transpileCache.get(key);
+    if (existing !== undefined) {
+      transpileCacheChars -= existing.chars;
+      transpileCache.delete(key);
+    }
+    while (
+      transpileCache.size > 0 &&
+      (transpileCache.size >= TRANSPILE_CACHE_MAX_ENTRIES ||
+        transpileCacheChars + entryChars > TRANSPILE_CACHE_MAX_CHARS)
+    ) {
+      const oldestKey = transpileCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = transpileCache.get(oldestKey);
+      if (oldest) transpileCacheChars -= oldest.chars;
+      transpileCache.delete(oldestKey);
+    }
+    transpileCache.set(key, { output, chars: entryChars });
+    transpileCacheChars += entryChars;
+    return output;
+  }
+
   function transpileTS(source, filename = 'module.ts', opts: any = {}) {
     // `keepEsm` leaves `import`/`export` statements intact so the output can run
     // natively in a browser as an ES module (used by the built-in preview server).
     const keepEsm = Boolean(opts && (opts.keepEsm || opts.expressionOnly));
     const expressionOnly = Boolean(opts && opts.expressionOnly);
+    const isTsExt = /\.(ts|tsx|mts|cts)$/i.test(filename || '');
+    const isJsxExt = /\.(jsx|tsx)$/i.test(filename || '');
+    const canCache =
+      !expressionOnly && typeof source === 'string' && source.length <= TRANSPILE_CACHE_MAX_CHARS;
+    const cacheKey = canCache
+      ? `${(isTsExt ? 1 : 0) | (isJsxExt ? 2 : 0) | (keepEsm ? 4 : 0)}:${source}`
+      : '';
+    if (canCache) {
+      const cached = transpileCache.get(cacheKey);
+      if (cached !== undefined) {
+        transpileCache.delete(cacheKey);
+        transpileCache.set(cacheKey, cached);
+        return cached.output;
+      }
+    }
+
     const isTS =
       expressionOnly ||
-      /\.(ts|tsx|mts|cts)$/i.test(filename) ||
+      isTsExt ||
       /^[ \t]*(?:export\s+)?(?:abstract\s+class\s+[A-Za-z_$]|declare\s+(?:const|let|var|function|class|namespace|module|global)\b|interface\s+[A-Za-z_$][A-Za-z0-9_$]*|type\s+[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<[^>]*>)?\s*=|enum\s+[A-Za-z_$][A-Za-z0-9_$]*\s*\{|namespace\s+[A-Za-z_$][A-Za-z0-9_$]*\s*\{)/m.test(
         source
       );
@@ -5893,8 +5952,10 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         /\bexport\s*\{/.test(source) ||
         /\bimport\s*\{/.test(source) ||
         /\bexport\s+default\b/.test(source));
-    const hasJsx = detectJsxSyntax(source, filename);
-    if (!isTS && !hasESM && !hasJsx) return source;
+    const hasJsx = isJsxExt || detectJsxSyntax(source, '');
+    if (!isTS && !hasESM && !hasJsx) {
+      return canCache ? setTranspileCache(cacheKey, source) : source;
+    }
 
     // JSX/TSX must be rewritten before masking so JSX text is kept verbatim.
     if (hasJsx) {
@@ -5917,27 +5978,29 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
             source;
         }
       } else if (!isTS && !hasESM) {
-        return source;
+        return canCache ? setTranspileCache(cacheKey, source) : source;
       }
     }
 
     // Step 1: Mask strings, template literals, regex literals, and comments so transforms never corrupt literals
     const placeholders = [];
+    let lastNonWsChar = '';
+    let lastWord = '';
+    let inWord = false;
+
     const mask = (str) => {
       const id = `\x00__LIT_${placeholders.length}__\x00`;
       placeholders.push(str);
+      lastNonWsChar = '\0';
+      lastWord = '';
+      inWord = false;
       return id;
     };
 
-    const canPrecedeRegex = (prefix) => {
-      const trimmed = prefix.trimEnd();
-      if (!trimmed) return true;
-      const lastChar = trimmed[trimmed.length - 1];
-      if ('(,=:[!&|?{};+-*/%~^<>'.includes(lastChar)) return true;
-      return /\b(?:return|throw|case|in|of|typeof|instanceof|void|delete|await|yield)$/.test(
-        trimmed
-      );
-    };
+    const canPrecedeRegex = () =>
+      lastNonWsChar === '' ||
+      REGEX_PREFIX_OPS.has(lastNonWsChar) ||
+      (lastWord !== '' && REGEX_PREFIX_KEYWORDS.has(lastWord));
 
     let code = '';
     let i = 0;
@@ -5963,7 +6026,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         continue;
       }
       // Regex literal `/.../flags`
-      if (ch === '/' && next !== '/' && next !== '*' && next !== '=' && canPrecedeRegex(code)) {
+      if (ch === '/' && next !== '/' && next !== '*' && next !== '=' && canPrecedeRegex()) {
         let j = i + 1;
         let inCharClass = false;
         let validRegex = false;
@@ -6108,6 +6171,27 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         continue;
       }
       code += ch;
+      const c = ch.charCodeAt(0);
+      if (c === 32 || (c >= 9 && c <= 13) || (c >= 128 && /\s/.test(ch))) {
+        inWord = false;
+      } else if (
+        (c >= 65 && c <= 90) ||
+        (c >= 97 && c <= 122) ||
+        (c >= 48 && c <= 57) ||
+        c === 95
+      ) {
+        lastNonWsChar = ch;
+        if (inWord) {
+          if (lastWord.length <= 10) lastWord += ch;
+        } else {
+          lastWord = ch;
+          inWord = true;
+        }
+      } else {
+        lastNonWsChar = ch;
+        lastWord = '';
+        inWord = false;
+      }
       i++;
     }
 
@@ -6922,7 +7006,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
 
     // Restore masked literals
     code = code.replace(/\x00__LIT_(\d+)__\x00/g, (_, idx) => placeholders[Number(idx)]);
-    return code;
+    return canCache ? setTranspileCache(cacheKey, code) : code;
   }
 
   // =========================================================================

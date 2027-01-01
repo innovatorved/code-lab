@@ -863,6 +863,134 @@ async function runTests() {
     }
   );
 
+  // 18. Transpiler O(1) slash disambiguation & LRU cache isolation
+  await check(
+    'TS: O(1) slash disambiguation after operators, keywords, identifiers, Unicode whitespace, comments, and masked literals',
+    async () => {
+      const res = await runtime.executeInVirtualRuntime({
+        entry: 'slash-cases.ts',
+        files: {
+          'slash-cases.ts': `
+            // Operators before regex literals (containing TS-like ':' and '!' to verify masking)
+            const rEq: RegExp = /a:b!c/i;
+            const rParen = (/x:y!/g);
+            const rArr = [/m:n!/, /p:q!/];
+            const rTernary = true ? /yes:1!/ : /no:2!/;
+            const rLogic = false || /or:3!/;
+            const rNot = !/not:4!/.test('x');
+
+            // Keywords before regex literals (including ASCII and Unicode whitespace)
+            function retRegex(): RegExp { return /ret:1!/; }
+            function retUnicodeWs(): RegExp { return\u00a0\u2003\u3000/uni:2!/; }
+            function caseRegex(v: number): RegExp {
+              switch (v) {
+                case 1: return /case:3!/;
+                default: return /def:4!/;
+              }
+            }
+            const tOf: string = typeof /typ:5!/;
+            const vOp: undefined = void /void:6!/;
+            async function awaitRegex(): Promise<RegExp> {
+              return await /await:7!/;
+            }
+            function* yieldRegex(): Generator<RegExp> {
+              yield /yield:8!/;
+            }
+            const hasIn = 'a' in { a: 1 } && /in:9!/.test('in:9!');
+            let ofHit = false;
+            for (const x of [/of:10!/]) { ofHit = x.test('of:10!'); }
+
+            // Identifiers ending in keywords must divide, NOT start a regex
+            const myreturn: number = 100;
+            const _in: number = 20;
+            const typeof1: number = 30;
+            const yield_: number = 40;
+            const div1 = myreturn / 2 / 5;
+            const div2 = _in / 2 + typeof1 / 3 + yield_ / 4;
+
+            // Masked literals & comments followed by division
+            const strDiv = (Number('24') / 3) + ('12'.length / 2);
+            const tplDiv = (\`\${18}\`.length / 2);
+            const commentDiv = (10 /* comment */ / 2);
+
+            async function main() {
+              const aw = await awaitRegex();
+              const yv = yieldRegex().next().value;
+              console.log([
+                rEq.test('A:B!C'),
+                rParen.test('x:y!'),
+                rArr[0].test('m:n!'),
+                rTernary.test('yes:1!'),
+                rLogic.test('or:3!'),
+                rNot,
+                retRegex().test('ret:1!'),
+                retUnicodeWs().test('uni:2!'),
+                caseRegex(1).test('case:3!'),
+                tOf,
+                vOp === undefined,
+                aw.test('await:7!'),
+                yv.test('yield:8!'),
+                hasIn,
+                ofHit,
+                div1,
+                div2,
+                strDiv,
+                tplDiv,
+                commentDiv
+              ].join(','));
+            }
+            main();
+          `
+        }
+      });
+      assert.equal(res.ok, true, res.stderr);
+      assert.equal(
+        res.stdout.trim(),
+        'true,true,true,true,true,true,true,true,true,object,true,true,true,true,true,10,30,9,1,5'
+      );
+    }
+  );
+
+  await check(
+    'TS: transpileTS cache isolates outputs across .ts, .tsx, .js, keepEsm, and expressionOnly modes',
+    async () => {
+      // Same source with ESM export + TS annotation
+      const esmTsSrc = 'export const answer: number = 42;\n';
+      const cjsTs1 = runtime.transpileTS(esmTsSrc, 'mod.ts');
+      const cjsTs2 = runtime.transpileTS(esmTsSrc, 'mod.ts');
+      const esmKept = runtime.transpileTS(esmTsSrc, 'mod.ts', { keepEsm: true });
+      assert.equal(cjsTs1, cjsTs2, 'repeated .ts CJS call must return identical cached output');
+      assert.ok(cjsTs1.includes('exports.answer'), 'CJS mode must rewrite export');
+      assert.ok(
+        esmKept.includes('export const answer = 42'),
+        'keepEsm mode must preserve ESM export'
+      );
+      assert.notEqual(cjsTs1, esmKept, 'keepEsm flag must isolate cache entries');
+
+      // Same source with ambiguous generic/JSX syntax across .js vs .ts vs .tsx
+      const jsxSrc = 'const view = <section>hello</section>;\n';
+      const tsxOut = runtime.transpileTS(jsxSrc, 'view.tsx');
+      const tsxEsmOut = runtime.transpileTS(jsxSrc, 'view.tsx', { keepEsm: true });
+      assert.ok(tsxOut.includes('const React = require("react")'), tsxOut);
+      assert.ok(tsxEsmOut.includes('import React from "react"'), tsxEsmOut);
+      assert.notEqual(tsxOut, tsxEsmOut, '.tsx CJS and keepEsm outputs must not collide');
+
+      // Plain JS vs TS extension with type-like code
+      const plainSrc = 'const x = 1;\n';
+      const plainJs = runtime.transpileTS(plainSrc, 'plain.js');
+      const plainTs = runtime.transpileTS(plainSrc, 'plain.ts');
+      assert.equal(plainJs, plainSrc);
+      assert.equal(plainTs, plainSrc);
+
+      // expressionOnly mode must not collide with full-file cache
+      const exprSrc = 'export const val: number = 7;';
+      const fullOut = runtime.transpileTS(exprSrc, 'expr.ts');
+      const exprOut = runtime.transpileTS(exprSrc, 'expr.ts', { expressionOnly: true });
+      assert.ok(fullOut.includes('exports.val'), fullOut);
+      assert.ok(!exprOut.includes('exports.val'), exprOut);
+    }
+  );
+
   console.log(`\n=== Summary: ${passed} passed, ${failed} failed ===`);
   if (failed > 0) process.exit(1);
 }
