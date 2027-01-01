@@ -1463,7 +1463,7 @@ export declare function replaceInFiles(files: Record<string, string>, options: S
 export declare function matchesGlob(filePath: string, globPattern?: string): boolean;
 export declare function escapeRegex(literal: string): string;
 export declare function applyPreserveCase(matchText: string, replacement: string): string;
-export declare function computeMatchReplacement(matchText: string, query: string, replacement: string, options?: SearchOptions): string;
+export declare function computeMatchReplacement(matchText: string, query: string, replacement: string, options?: SearchOptions, context?: { lineText: string; matchIndex: number }): string;
 export declare function normalizeSearchPath(rawPath: string): string;
 export declare const CodeLabSearch: {
   searchInFiles: typeof searchInFiles;
