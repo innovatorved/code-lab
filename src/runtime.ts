@@ -2451,6 +2451,116 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         deletedDirs
       };
     };
+    function coerceRawBytes(rawBytes) {
+      return typeof rawBytes === 'string'
+        ? utf8Encode(rawBytes)
+        : rawBytes instanceof Uint8Array
+          ? rawBytes.slice()
+          : ArrayBuffer.isView(rawBytes)
+            ? new Uint8Array(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength).slice()
+            : new Uint8Array((rawBytes as any) || 0);
+    }
+
+    function upsertFileInode(np, bytes) {
+      let inode = files.get(np);
+      if (!inode) {
+        inode = {
+          data: bytes,
+          mtimeMs: Date.now(),
+          ctimeMs: Date.now(),
+          ino: nextIno++,
+          mode: 0o100644
+        };
+        setFile(np, inode);
+      } else {
+        inode.data = bytes;
+        inode.mtimeMs = Date.now();
+      }
+      deletedInspectorCache.delete(np);
+    }
+
+    function applyCreatedDirs(
+      createdDirs,
+      options: {
+        trackDirty?: boolean;
+        batchLog?: Array<{ kind: string; path: string }> | null;
+      } = {}
+    ) {
+      if (!Array.isArray(createdDirs)) return;
+      const { trackDirty = false, batchLog = null } = options;
+      for (const d of createdDirs) {
+        if (typeof d === 'string' && d) {
+          ensureParentDirs(d, false);
+          if (!trackDirty && !batchLog) {
+            addDir(d);
+          } else if (!dirs.has(d)) {
+            if (trackDirty) markDirDirty(d);
+            addDir(d);
+            if (batchLog) batchLog.push({ kind: 'dir', path: d });
+          }
+        }
+      }
+    }
+
+    function applyModifiedFiles(
+      modifiedEntries,
+      options: {
+        trackDirty?: boolean;
+        batchLog?: Array<{ kind: string; path: string }> | null;
+      } = {}
+    ) {
+      const { trackDirty = false, batchLog = null } = options;
+      for (const [fPath, rawBytes] of modifiedEntries) {
+        const np = normPath(fPath);
+        ensureParentDirs(np, false);
+        if (trackDirty) markFileDirty(np);
+        upsertFileInode(np, coerceRawBytes(rawBytes));
+        if (batchLog) batchLog.push({ kind: 'file', path: np });
+      }
+    }
+
+    function applyBatchDeletions(
+      deletedFiles,
+      deletedDirs,
+      options: {
+        trackDirty?: boolean;
+        recordDeleted?: boolean;
+        batchLog?: Array<{ kind: string; path: string }> | null;
+        deleteDirs?: boolean;
+      } = {}
+    ) {
+      const {
+        trackDirty = false,
+        recordDeleted = false,
+        batchLog = null,
+        deleteDirs = false
+      } = options;
+      if (Array.isArray(deletedFiles)) {
+        for (const fPath of deletedFiles) {
+          const np = normPath(fPath);
+          if (recordDeleted || trackDirty || batchLog) {
+            if (files.has(np)) {
+              const inode = files.get(np);
+              if (trackDirty) markFileDirty(np);
+              if (recordDeleted) recordDeletedForInspector(np, inode.data, inode.mtimeMs);
+              deleteFile(np);
+              if (batchLog) batchLog.push({ kind: 'file', path: np });
+            }
+          } else {
+            deleteFile(np);
+            deletedInspectorCache.delete(np);
+          }
+        }
+      }
+      if (deleteDirs && Array.isArray(deletedDirs)) {
+        for (const d of deletedDirs) {
+          if (d && !isProtectedDir(d)) {
+            deleteDir(d);
+          }
+        }
+      }
+    }
+
     fsShim._applyDelta = (delta) => {
       if (!delta || typeof delta !== 'object') return;
       const prevTrack = suppressTracking;
@@ -2459,53 +2569,11 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
       suppressRevision = true;
       try {
         const { createdDirs = [], deletedDirs = [], modifiedFiles = {}, deletedFiles = [] } = delta;
-        for (const d of createdDirs) {
-          if (typeof d === 'string' && d) {
-            ensureParentDirs(d + '/placeholder', false);
-            addDir(d);
-          }
-        }
-        for (const [fPath, rawBytes] of Object.entries(modifiedFiles)) {
-          const np = normPath(fPath);
-          ensureParentDirs(np, false);
-          const bytes =
-            typeof rawBytes === 'string'
-              ? utf8Encode(rawBytes)
-              : rawBytes instanceof Uint8Array
-                ? rawBytes.slice()
-                : ArrayBuffer.isView(rawBytes)
-                  ? new Uint8Array(
-                      rawBytes.buffer,
-                      rawBytes.byteOffset,
-                      rawBytes.byteLength
-                    ).slice()
-                  : new Uint8Array((rawBytes as any) || 0);
-          let inode = files.get(np);
-          if (!inode) {
-            inode = {
-              data: bytes,
-              mtimeMs: Date.now(),
-              ctimeMs: Date.now(),
-              ino: nextIno++,
-              mode: 0o100644
-            };
-            setFile(np, inode);
-          } else {
-            inode.data = bytes;
-            inode.mtimeMs = Date.now();
-          }
-          deletedInspectorCache.delete(np);
-        }
-        for (const fPath of deletedFiles) {
-          const np = normPath(fPath);
-          deleteFile(np);
-          deletedInspectorCache.delete(np);
-        }
-        for (const d of deletedDirs) {
-          if (d && !isProtectedDir(d)) {
-            deleteDir(d);
-          }
-        }
+        const modifiedEntries =
+          modifiedFiles && typeof modifiedFiles === 'object' ? Object.entries(modifiedFiles) : [];
+        applyCreatedDirs(createdDirs);
+        applyModifiedFiles(modifiedEntries);
+        applyBatchDeletions(deletedFiles, deletedDirs, { deleteDirs: true });
       } finally {
         suppressTracking = prevTrack;
         suppressRevision = prevRev;
@@ -2525,63 +2593,14 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
       suppressRevision = true;
       const batchLog = [];
       try {
-        if (Array.isArray(createdDirs)) {
-          for (const d of createdDirs) {
-            if (typeof d === 'string' && d) {
-              ensureParentDirs(d + '/placeholder', false);
-              if (!dirs.has(d)) {
-                markDirDirty(d);
-                addDir(d);
-                batchLog.push({ kind: 'dir', path: d });
-              }
-            }
-          }
-        }
-        for (const [absPath, rawBytes] of modifiedEntries) {
-          const np = normPath(absPath);
-          ensureParentDirs(np, false);
-          markFileDirty(np);
-          const bytes =
-            typeof rawBytes === 'string'
-              ? utf8Encode(rawBytes)
-              : rawBytes instanceof Uint8Array
-                ? rawBytes.slice()
-                : ArrayBuffer.isView(rawBytes)
-                  ? new Uint8Array(
-                      rawBytes.buffer,
-                      rawBytes.byteOffset,
-                      rawBytes.byteLength
-                    ).slice()
-                  : new Uint8Array((rawBytes as any) || 0);
-          let inode = files.get(np);
-          if (!inode) {
-            inode = {
-              data: bytes,
-              mtimeMs: Date.now(),
-              ctimeMs: Date.now(),
-              ino: nextIno++,
-              mode: 0o100644
-            };
-            setFile(np, inode);
-          } else {
-            inode.data = bytes;
-            inode.mtimeMs = Date.now();
-          }
-          deletedInspectorCache.delete(np);
-          batchLog.push({ kind: 'file', path: np });
-        }
-        if (Array.isArray(deletedFiles)) {
-          for (const absPath of deletedFiles) {
-            const np = normPath(absPath);
-            if (files.has(np)) {
-              const inode = files.get(np);
-              markFileDirty(np);
-              recordDeletedForInspector(np, inode.data, inode.mtimeMs);
-              deleteFile(np);
-              batchLog.push({ kind: 'file', path: np });
-            }
-          }
-        }
+        applyCreatedDirs(createdDirs, { trackDirty: true, batchLog });
+        applyModifiedFiles(modifiedEntries, { trackDirty: true, batchLog });
+        applyBatchDeletions(deletedFiles, null, {
+          trackDirty: true,
+          recordDeleted: true,
+          batchLog,
+          deleteDirs: false
+        });
       } finally {
         suppressRevision = prevRev;
       }

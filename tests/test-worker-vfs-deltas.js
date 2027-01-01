@@ -1112,6 +1112,202 @@ function createSimulatedWorkerHarness() {
     }
   });
 
+  await test('11. _applyDelta coerces payloads, updates inodes, removes non-protected deletedDirs, and suppresses revision/dirty tracking', () => {
+    const vfs = runtime.createVirtualFs({
+      'existing.txt': 'v1',
+      'remove-me.txt': 'gone'
+    });
+    vfs.mkdirSync('/workspace/removable-dir', { recursive: true });
+    // Populate deletedInspectorCache via unlinkSync so we can verify _applyDelta clears it
+    vfs.writeFileSync('/tmp/cached-del.txt', 'inspector-kept');
+    vfs.unlinkSync('/tmp/cached-del.txt');
+    assert.ok(
+      vfs.getSnapshot().some((item) => item.path === '/tmp/cached-del.txt' && item.deleted),
+      'precondition: deleted file should be in deletedInspectorCache'
+    );
+
+    const existingStatBefore = vfs.statSync('/workspace/existing.txt');
+    const revBefore = vfs._getRevision();
+
+    const uint8Payload = new Uint8Array([10, 20, 30, 40]);
+    const backing = new ArrayBuffer(8);
+    new Uint8Array(backing).set([99, 99, 65, 66, 67, 68, 99, 99]);
+    const viewPayload = new DataView(backing, 2, 4); // bytes [65, 66, 67, 68] ("ABCD")
+
+    vfs._beginDirtyTracking();
+    const ret = vfs._applyDelta({
+      createdDirs: ['/workspace/new-dir/sub', '', null],
+      modifiedFiles: {
+        '/workspace/existing.txt': 'v2-string',
+        '/workspace/u8.bin': uint8Payload,
+        '/workspace/view.bin': viewPayload,
+        '/workspace/arr.bin': [7, 8, 9],
+        '/tmp/cached-del.txt': 'recreated'
+      },
+      deletedFiles: ['/workspace/remove-me.txt'],
+      deletedDirs: ['/workspace/removable-dir', '/', '/tmp', '/workspace']
+    });
+    const dirty = vfs._endDirtyTracking();
+
+    assert.equal(ret, undefined, '_applyDelta must return undefined');
+    assert.equal(vfs._getRevision(), revBefore, '_applyDelta must not increment revision');
+    assert.deepEqual(dirty.createdDirs, [], '_applyDelta must suppress dir dirty tracking');
+    assert.deepEqual(dirty.deletedFiles, [], '_applyDelta must suppress deleted file tracking');
+    assert.deepEqual(dirty.modifiedFiles, {}, '_applyDelta must suppress modified file tracking');
+
+    // Mutate caller buffers to verify defensive copies
+    uint8Payload[0] = 255;
+    new Uint8Array(backing)[2] = 0;
+
+    assert.equal(vfs.readFileSync('/workspace/existing.txt', 'utf8'), 'v2-string');
+    const existingStatAfter = vfs.statSync('/workspace/existing.txt');
+    assert.equal(
+      existingStatAfter.ino,
+      existingStatBefore.ino,
+      'updating existing file must preserve inode number'
+    );
+    assert.deepEqual(Array.from(vfs.readFileSync('/workspace/u8.bin')), [10, 20, 30, 40]);
+    assert.equal(vfs.readFileSync('/workspace/view.bin', 'utf8'), 'ABCD');
+    assert.deepEqual(Array.from(vfs.readFileSync('/workspace/arr.bin')), [7, 8, 9]);
+    assert.equal(vfs.readFileSync('/tmp/cached-del.txt', 'utf8'), 'recreated');
+
+    // Deleted file must not be recorded into deletedInspectorCache by _applyDelta
+    assert.equal(vfs.existsSync('/workspace/remove-me.txt'), false);
+    assert.equal(
+      vfs.getSnapshot().some((item) => item.path === '/workspace/remove-me.txt' && item.deleted),
+      false,
+      '_applyDelta must not record deleted files in deletedInspectorCache'
+    );
+    // Recreated file must not appear as deleted in inspector snapshot
+    assert.equal(
+      vfs.getSnapshot().some((item) => item.path === '/tmp/cached-del.txt' && item.deleted),
+      false
+    );
+
+    // Non-protected deletedDir removed; protected dirs preserved
+    assert.equal(vfs.existsSync('/workspace/new-dir/sub'), true);
+    assert.equal(vfs.existsSync('/workspace/removable-dir'), false);
+    assert.equal(vfs.existsSync('/'), true);
+    assert.equal(vfs.existsSync('/tmp'), true);
+    assert.equal(vfs.existsSync('/workspace'), true);
+
+    // Non-array / null fields handled safely without throwing
+    assert.doesNotThrow(() =>
+      vfs._applyDelta({
+        createdDirs: null,
+        modifiedFiles: null,
+        deletedFiles: 'not-an-array',
+        deletedDirs: 123
+      })
+    );
+  });
+
+  await test('12. _applySyncedChanges coerces payloads, tracks dirty pre-upsert state, records deletedInspectorCache, ignores deletedDirs, and increments revision once', () => {
+    const vfs = runtime.createVirtualFs({
+      'existing.txt': 'before',
+      'to-delete.txt': 'deleted-body'
+    });
+    vfs.mkdirSync('/workspace/keep-dir', { recursive: true });
+    vfs.writeFileSync('/tmp/revived.txt', 'old-deleted');
+    vfs.unlinkSync('/tmp/revived.txt');
+    assert.ok(vfs.getSnapshot().some((item) => item.path === '/tmp/revived.txt' && item.deleted));
+
+    const rev0 = vfs._getRevision();
+    // Empty / non-object / deletedDirs-only batches must return current revision unchanged
+    assert.equal(vfs._applySyncedChanges(null), rev0);
+    assert.equal(vfs._applySyncedChanges({}), rev0);
+    assert.equal(
+      vfs._applySyncedChanges({
+        createdDirs: [],
+        modifiedFiles: {},
+        deletedFiles: [],
+        deletedDirs: ['/workspace/keep-dir']
+      }),
+      rev0
+    );
+    assert.equal(vfs.existsSync('/workspace/keep-dir'), true);
+
+    const existingInoBefore = vfs.statSync('/workspace/existing.txt').ino;
+    const u8 = new Uint8Array([1, 2, 3]);
+    const buf = new ArrayBuffer(6);
+    new Uint8Array(buf).set([0, 72, 105, 33, 0, 0]);
+    const view = new Int8Array(buf, 1, 3); // "Hi!"
+
+    vfs._beginDirtyTracking();
+    const rev1 = vfs._applySyncedChanges({
+      createdDirs: ['/workspace/synced-dir', '/workspace/keep-dir'],
+      modifiedFiles: {
+        '/workspace/existing.txt': 'after',
+        '/workspace/brand-new.txt': 'fresh',
+        '/workspace/u8.bin': u8,
+        '/workspace/view.txt': view,
+        '/tmp/revived.txt': 'back-again'
+      },
+      deletedFiles: ['/workspace/to-delete.txt', '/workspace/missing-file.txt'],
+      deletedDirs: ['/workspace/keep-dir']
+    });
+
+    assert.equal(rev1, rev0 + 1, '_applySyncedChanges must increment revision exactly once');
+    assert.equal(vfs._getRevision(), rev1);
+
+    // Deleting a file created in this same dirty-tracking window must NOT appear in deletedFiles
+    // (proves markFileDirty ran BEFORE upsertFileInode so existedBefore was false)
+    vfs.unlinkSync('/workspace/brand-new.txt');
+    const dirty = vfs._endDirtyTracking();
+
+    // Verify caller buffer mutation does not affect stored bytes
+    u8[0] = 99;
+    view[0] = 0;
+    assert.deepEqual(Array.from(vfs.readFileSync('/workspace/u8.bin')), [1, 2, 3]);
+    assert.equal(vfs.readFileSync('/workspace/view.txt', 'utf8'), 'Hi!');
+    assert.equal(vfs.readFileSync('/workspace/existing.txt', 'utf8'), 'after');
+    assert.equal(
+      vfs.statSync('/workspace/existing.txt').ino,
+      existingInoBefore,
+      'in-place update must preserve inode number'
+    );
+
+    // Verify dirty tracking results
+    assert.ok(dirty.createdDirs.includes('/workspace/synced-dir'));
+    assert.ok(
+      !dirty.createdDirs.includes('/workspace/keep-dir'),
+      'pre-existing dir must not be marked as newly created'
+    );
+    assert.equal(dirty.modifiedFiles['/workspace/brand-new.txt'], undefined);
+    assert.ok(
+      !dirty.deletedFiles.includes('/workspace/brand-new.txt'),
+      'new file created via _applySyncedChanges then unlinked must have existedBefore=false'
+    );
+    assert.ok(dirty.deletedFiles.includes('/workspace/to-delete.txt'));
+    assert.ok(!dirty.deletedFiles.includes('/workspace/missing-file.txt'));
+
+    // Verify deletedInspectorCache behavior
+    const snap = vfs.getSnapshot();
+    const deletedEntry = snap.find(
+      (item) => item.path === '/workspace/to-delete.txt' && item.deleted
+    );
+    assert.ok(
+      deletedEntry,
+      '_applySyncedChanges must record deleted file in deletedInspectorCache'
+    );
+    assert.equal(deletedEntry.size, 'deleted-body'.length);
+    assert.equal(
+      snap.some((item) => item.path === '/tmp/revived.txt' && item.deleted),
+      false,
+      're-upserted file must be cleared from deletedInspectorCache'
+    );
+
+    // Verify deletedDirs was ignored by _applySyncedChanges
+    assert.equal(vfs.existsSync('/workspace/keep-dir'), true);
+
+    // Verify delta log recorded batch under single revision
+    const delta = vfs._getDeltaSince(rev0);
+    assert.ok(delta && delta.fromRevision === rev0 && delta.toRevision === vfs._getRevision());
+    assert.ok(delta.createdDirs.includes('/workspace/synced-dir'));
+    assert.ok(delta.deletedFiles.includes('/workspace/to-delete.txt'));
+    assert.equal(new TextDecoder().decode(delta.modifiedFiles['/workspace/existing.txt']), 'after');
+  });
+
   console.log(`\nWorker VFS Delta Suite Complete: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
 })();
