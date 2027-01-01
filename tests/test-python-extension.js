@@ -2499,6 +2499,154 @@ ZeroDivisionError: division by zero
     assert.equal(disposeCalls, 1, 'destroy() must invoke pythonToolchain.dispose()');
   });
 
+  await test('shell python3 and python handle piped stdin, interactive REPL (-i), and -c without TDZ errors', async () => {
+    const { createPosixShell } = require(path.join(DIST, 'shell.js'));
+    const { createVirtualFs } = require(path.join(DIST, 'runtime.js'));
+
+    const calls = [];
+    let runStarts = 0;
+    const stubCompiler = async (req) => {
+      calls.push(req);
+      const out = `${String(req.source || '').trim()}\n`;
+      if (typeof req.onStdout === 'function') req.onStdout(out);
+      return { ok: true, exitCode: 0, stdout: out, stderr: '' };
+    };
+
+    const shell = createPosixShell({
+      vfs: createVirtualFs({}),
+      pythonCompiler: stubCompiler,
+      onPythonRunStart: () => {
+        runStarts++;
+      }
+    });
+
+    // Piped stdin: echo "print(1)" | python3
+    const pipedRes = await shell.execute('echo "print(1)" | python3');
+    assert.equal(pipedRes.code, 0, `piped python3 failed: ${pipedRes.stderr}`);
+    assert.equal(pipedRes.stdout, 'print(1)\n');
+    assert.equal(calls.at(-1).source, 'print(1)\n');
+    assert.equal(runStarts, 1);
+
+    // Piped stdin via python alias: echo "print(2)" | python
+    const pipedAliasRes = await shell.execute('echo "print(2)" | python');
+    assert.equal(pipedAliasRes.code, 0, `piped python alias failed: ${pipedAliasRes.stderr}`);
+    assert.equal(pipedAliasRes.stdout, 'print(2)\n');
+    assert.equal(calls.at(-1).source, 'print(2)\n');
+    assert.equal(runStarts, 2);
+
+    // Inline snippet: python3 -c "print(1)" and python -c "print(1)"
+    const cRes = await shell.execute('python3 -c "print(1)"');
+    assert.equal(cRes.code, 0, `python3 -c failed: ${cRes.stderr}`);
+    assert.equal(cRes.stdout, 'print(1)\n');
+    assert.equal(calls.at(-1).source, 'print(1)');
+    assert.equal(runStarts, 3);
+
+    const cAliasRes = await shell.execute('python -c "print(3)"');
+    assert.equal(cAliasRes.code, 0, `python -c failed: ${cAliasRes.stderr}`);
+    assert.equal(cAliasRes.stdout, 'print(3)\n');
+    assert.equal(calls.at(-1).source, 'print(3)');
+    assert.equal(runStarts, 4);
+
+    // Interactive REPL: python3 -i
+    const replInputs = ['print(1)', '   ', 'exit()'];
+    const prompts = [];
+    const replStreamed = [];
+    const replShell = createPosixShell({
+      vfs: createVirtualFs({}),
+      pythonCompiler: stubCompiler,
+      onPythonRunStart: () => {
+        runStarts++;
+      },
+      onRequestStdin: async (prompt) => {
+        prompts.push(prompt);
+        return replInputs.length > 0 ? replInputs.shift() : null;
+      }
+    });
+    const replRes = await replShell.execute('python3 -i', {
+      onStdout: (chunk) => replStreamed.push(chunk)
+    });
+    assert.equal(replRes.code, 0, `python3 -i failed: ${replRes.stderr}`);
+    assert.match(replRes.stdout, /Python 3\.12\.8/);
+    assert.ok(replRes.stdout.includes('print(1)\n'));
+    assert.equal(calls.at(-1).repl, true);
+    assert.equal(calls.at(-1).source, 'print(1)');
+    assert.deepEqual(prompts, ['>>> ', '>>> ', '>>> ']);
+    assert.ok(replStreamed.join('').includes('print(1)\n'));
+    assert.equal(runStarts, 4, 'REPL invocations must not trigger resetPlots/onPythonRunStart');
+
+    // Interactive REPL via python alias: python -i
+    const aliasReplInputs = ['print(4)', 'quit()'];
+    const aliasReplShell = createPosixShell({
+      vfs: createVirtualFs({}),
+      pythonCompiler: stubCompiler,
+      onRequestStdin: async () => (aliasReplInputs.length > 0 ? aliasReplInputs.shift() : null)
+    });
+    const aliasReplRes = await aliasReplShell.execute('python -i');
+    assert.equal(aliasReplRes.code, 0, `python -i failed: ${aliasReplRes.stderr}`);
+    assert.ok(aliasReplRes.stdout.includes('print(4)\n'));
+    assert.equal(calls.at(-1).repl, true);
+    assert.equal(calls.at(-1).source, 'print(4)');
+  });
+
+  await test('shell python3 preserves bare banner fast path and missing toolchain errors', async () => {
+    const { createPosixShell } = require(path.join(DIST, 'shell.js'));
+    const { createVirtualFs } = require(path.join(DIST, 'runtime.js'));
+
+    const origGlobalCompiler = globalThis.__codelabPythonCompiler;
+    const origWindowCompiler =
+      typeof window !== 'undefined' ? window.__codelabPythonCompiler : undefined;
+    delete globalThis.__codelabPythonCompiler;
+    if (typeof window !== 'undefined') delete window.__codelabPythonCompiler;
+
+    try {
+      let ensureCalls = 0;
+      const bareShell = createPosixShell({
+        vfs: createVirtualFs({}),
+        ensureLanguageExtension: async () => {
+          ensureCalls++;
+        }
+      });
+
+      // Bare python3 without stdin or onRequestStdin returns banner without loading Pyodide
+      const bareRes = await bareShell.execute('python3');
+      assert.equal(bareRes.code, 0);
+      assert.match(bareRes.stdout, /Python 3\.12\.8/);
+      assert.equal(
+        ensureCalls,
+        0,
+        'bare non-interactive python3 must not call ensureLanguageExtension'
+      );
+
+      // Missing toolchain in piped path returns exit code 1 with actionable stderr
+      const pipedMissing = await bareShell.execute('echo "print(1)" | python3');
+      assert.equal(pipedMissing.code, 1);
+      assert.match(pipedMissing.stderr, /Python WebAssembly toolchain is not enabled/);
+      assert.equal(ensureCalls, 1);
+
+      // Missing toolchain in -c path returns exit code 1 with actionable stderr
+      const cMissing = await bareShell.execute('python3 -c "print(1)"');
+      assert.equal(cMissing.code, 1);
+      assert.match(cMissing.stderr, /Python WebAssembly toolchain is not enabled/);
+      assert.equal(ensureCalls, 2);
+
+      // Missing toolchain in interactive REPL path returns exit code 1
+      const replMissingShell = createPosixShell({
+        vfs: createVirtualFs({}),
+        onRequestStdin: async () => 'exit()'
+      });
+      const replMissing = await replMissingShell.execute('python3 -i');
+      assert.equal(replMissing.code, 1);
+      assert.match(replMissing.stderr, /Python WebAssembly toolchain is not enabled/);
+    } finally {
+      if (origGlobalCompiler !== undefined) {
+        globalThis.__codelabPythonCompiler = origGlobalCompiler;
+      }
+      if (typeof window !== 'undefined' && origWindowCompiler !== undefined) {
+        window.__codelabPythonCompiler = origWindowCompiler;
+      }
+    }
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(`Python Extension Suite Complete: ${passed} passed, ${failures.length} failed`);
   console.log('════════════════════════════════════════════════════════════════════════════\n');
