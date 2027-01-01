@@ -98,3 +98,13 @@ export {
   syncSplitterAria,
   SplitterController
 } from './splitter-controller';
+
+export {
+  type PanelFocusToken,
+  type PanelFocusGuardOptions,
+  type LiveLogControllerOptions,
+  type LiveLogSyncOptions,
+  type LiveLogSyncResult,
+  PanelFocusGuard,
+  LiveLogController
+} from './panel-accessibility';

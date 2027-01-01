@@ -82,6 +82,15 @@ export {
   syncSplitterAria,
   SplitterController
 } from '../packages/ui/src/splitter-controller';
+export {
+  type PanelFocusToken,
+  type PanelFocusGuardOptions,
+  type LiveLogControllerOptions,
+  type LiveLogSyncOptions,
+  type LiveLogSyncResult,
+  PanelFocusGuard,
+  LiveLogController
+} from '../packages/ui/src/panel-accessibility';
 
 const _capturedModularScriptSrc = captureCurrentScriptSrc();
 
