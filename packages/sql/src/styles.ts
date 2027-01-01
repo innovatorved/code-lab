@@ -1059,20 +1059,31 @@ export const SQL_STUDIO_CSS = `
 }
 `;
 
-const STYLE_TAG_ID = 'codelab-sql-inline-styles';
+export const SQL_STYLE_TAG_ID = 'codelab-sql-inline-styles';
+
+function hasExternalSqlStylesheet(targetDoc: Document): boolean {
+  if (typeof targetDoc.querySelector !== 'function') return false;
+  return Boolean(targetDoc.querySelector('link[rel="stylesheet"][href*="code-lab-sql.css"]'));
+}
+
+function findExistingSqlStyleTag(targetDoc: Document): Element | null {
+  if (typeof targetDoc.getElementById === 'function') {
+    return targetDoc.getElementById(SQL_STYLE_TAG_ID);
+  }
+  if (targetDoc.head && typeof targetDoc.head.querySelector === 'function') {
+    return targetDoc.head.querySelector(`#${SQL_STYLE_TAG_ID}`);
+  }
+  return null;
+}
 
 export function ensureSqlStylesInjected(doc?: Document): void {
   const targetDoc = doc ?? (typeof document !== 'undefined' ? document : undefined);
   if (!targetDoc || !targetDoc.head) return;
-  const existing =
-    typeof targetDoc.getElementById === 'function'
-      ? targetDoc.getElementById(STYLE_TAG_ID)
-      : typeof targetDoc.head.querySelector === 'function'
-        ? targetDoc.head.querySelector(`#${STYLE_TAG_ID}`)
-        : null;
-  if (existing) return;
+  const css = SQL_EDITOR_CSS.trim();
+  if (!css || hasExternalSqlStylesheet(targetDoc)) return;
+  if (findExistingSqlStyleTag(targetDoc)) return;
   const styleEl = targetDoc.createElement('style');
-  styleEl.id = STYLE_TAG_ID;
-  styleEl.textContent = SQL_EDITOR_CSS + '\n' + SQL_STUDIO_CSS;
+  styleEl.id = SQL_STYLE_TAG_ID;
+  styleEl.textContent = css;
   targetDoc.head.appendChild(styleEl);
 }

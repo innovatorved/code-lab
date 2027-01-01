@@ -122,13 +122,14 @@ async function test(name, fn) {
     );
   });
 
-  await test('lazy runtime chunks (xterm, isogit, ui-dialogs, diff-editor, intellisense) are emitted in dist/chunks/ and synced to examples/cloud-ide', () => {
+  await test('lazy runtime chunks (xterm, isogit, ui-dialogs, diff-editor, intellisense, sql-studio) are emitted in dist/chunks/ and synced to examples/cloud-ide', () => {
     for (const chunk of [
       'xterm-runtime.js',
       'isogit-runtime.js',
       'ui-dialogs.js',
       'diff-editor.js',
-      'intellisense.js'
+      'intellisense.js',
+      'sql-studio.js'
     ]) {
       const distChunk = path.join(DIST, 'chunks', chunk);
       assert.ok(fs.existsSync(distChunk), `Missing ${distChunk}`);
@@ -212,35 +213,99 @@ async function test(name, fn) {
       'function',
       'dist/chunks/intellisense.js must export extractDocumentSymbols'
     );
+    const sqlStudioMod = require(path.join(DIST, 'chunks', 'sql-studio.js'));
+    assert.equal(
+      typeof sqlStudioMod.renderSqlSchemaTreeHtml,
+      'function',
+      'dist/chunks/sql-studio.js must export renderSqlSchemaTreeHtml'
+    );
+    assert.equal(
+      typeof sqlStudioMod.renderSqlResultsDrawerHtml,
+      'function',
+      'dist/chunks/sql-studio.js must export renderSqlResultsDrawerHtml'
+    );
+    assert.equal(
+      typeof sqlStudioMod.ensureSqlStudioStylesInjected,
+      'function',
+      'dist/chunks/sql-studio.js must export ensureSqlStudioStylesInjected'
+    );
+    assert.ok(
+      typeof sqlStudioMod.SQL_STUDIO_CSS === 'string' &&
+        /\.cl-sql-schema-tree/.test(sqlStudioMod.SQL_STUDIO_CSS) &&
+        !sqlStudioMod.SQL_STUDIO_CSS.includes('\n  '),
+      'dist/chunks/sql-studio.js must embed minified SQL_STUDIO_CSS'
+    );
   });
 
-  await test('built SQL_EDITOR_CSS and SETTINGS_COMPONENT_CSS are minified and shrink by >= 4.30 KB raw', () => {
+  await test('dist/code-lab-sql.umd.js and dist/code-lab-sql.esm.js exclude studio exports and duplicate inline CSS', () => {
+    const umdSrc = fs.readFileSync(path.join(DIST, 'code-lab-sql.umd.js'), 'utf8');
+    const esmSrc = fs.readFileSync(path.join(DIST, 'code-lab-sql.esm.js'), 'utf8');
+    for (const [label, src] of [
+      ['dist/code-lab-sql.umd.js', umdSrc],
+      ['dist/code-lab-sql.esm.js', esmSrc]
+    ]) {
+      assert.ok(
+        !/renderSqlSchemaTreeHtml|renderSqlResultsDrawerHtml|dispatchSqlStudioClick|dispatchSqlStudioAction|introspectSqliteSchema/.test(
+          src
+        ),
+        `${label} must not bundle packages/sql/src/studio.ts exports`
+      );
+      assert.ok(
+        !/SQL_STUDIO_CSS|\.cl-sql-schema-tree|\.cl-sql-history-list/.test(src),
+        `${label} must not bundle SQL_STUDIO_CSS`
+      );
+      assert.ok(
+        !/\.cl-sql-root\{|\.cl-sql-gutter\{|--cl-sql-bg:/.test(src),
+        `${label} must not duplicate inline SQL_EDITOR_CSS (served via dist/code-lab-sql.css)`
+      );
+    }
+
+    const sqlMod = require(path.join(DIST, 'code-lab-sql.umd.js'));
+    assert.equal(sqlMod.renderSqlSchemaTreeHtml, undefined);
+    assert.equal(sqlMod.renderSqlResultsDrawerHtml, undefined);
+    assert.equal(sqlMod.SQL_STUDIO_CSS, undefined);
+    assert.equal(sqlMod.SQL_EDITOR_CSS, '');
+    assert.equal(typeof sqlMod.ensureSqlStylesInjected, 'function');
+  });
+
+  await test('built SQL_EDITOR_CSS, SQL_STUDIO_CSS, and SETTINGS_COMPONENT_CSS are minified and shrink by >= 4.30 KB raw', () => {
     const sqlSrc = fs.readFileSync(path.join(ROOT, 'packages/sql/src/styles.ts'), 'utf8');
     const settingsSrc = fs.readFileSync(
       path.join(ROOT, 'packages/ui/src/settings-dialog.ts'),
       'utf8'
     );
     const sqlMatch = /export const SQL_EDITOR_CSS\s*=\s*`([\s\S]*?)`;/.exec(sqlSrc);
+    const sqlStudioMatch = /export const SQL_STUDIO_CSS\s*=\s*`([\s\S]*?)`;/.exec(sqlSrc);
     const settingsMatch = /export const SETTINGS_COMPONENT_CSS\s*=\s*`([\s\S]*?)`;/.exec(
       settingsSrc
     );
     assert.ok(sqlMatch, 'Expected SQL_EDITOR_CSS template literal in source');
+    assert.ok(sqlStudioMatch, 'Expected SQL_STUDIO_CSS template literal in source');
     assert.ok(settingsMatch, 'Expected SETTINGS_COMPONENT_CSS template literal in source');
 
-    const sqlMod = require(path.join(DIST, 'code-lab-sql.umd.js'));
+    const sqlStudioMod = require(path.join(DIST, 'chunks', 'sql-studio.js'));
     const uiDialogsMod = require(path.join(DIST, 'chunks', 'ui-dialogs.js'));
-    assert.equal(typeof sqlMod.SQL_EDITOR_CSS, 'string');
+    assert.equal(typeof sqlStudioMod.SQL_EDITOR_CSS, 'string');
+    assert.equal(typeof sqlStudioMod.SQL_STUDIO_CSS, 'string');
     assert.equal(typeof uiDialogsMod.SETTINGS_COMPONENT_CSS, 'string');
-    assert.ok(sqlMod.SQL_EDITOR_CSS.length > 0 && !sqlMod.SQL_EDITOR_CSS.includes('\n  '));
+    assert.ok(
+      sqlStudioMod.SQL_EDITOR_CSS.length > 0 && !sqlStudioMod.SQL_EDITOR_CSS.includes('\n  ')
+    );
+    assert.ok(
+      sqlStudioMod.SQL_STUDIO_CSS.length > 0 && !sqlStudioMod.SQL_STUDIO_CSS.includes('\n  ')
+    );
     assert.ok(
       uiDialogsMod.SETTINGS_COMPONENT_CSS.length > 0 &&
         !uiDialogsMod.SETTINGS_COMPONENT_CSS.includes('\n  ')
     );
 
     const rawSourceBytes =
-      Buffer.byteLength(sqlMatch[1], 'utf8') + Buffer.byteLength(settingsMatch[1], 'utf8');
+      Buffer.byteLength(sqlMatch[1], 'utf8') +
+      Buffer.byteLength(sqlStudioMatch[1], 'utf8') +
+      Buffer.byteLength(settingsMatch[1], 'utf8');
     const builtBytes =
-      Buffer.byteLength(sqlMod.SQL_EDITOR_CSS, 'utf8') +
+      Buffer.byteLength(sqlStudioMod.SQL_EDITOR_CSS, 'utf8') +
+      Buffer.byteLength(sqlStudioMod.SQL_STUDIO_CSS, 'utf8') +
       Buffer.byteLength(uiDialogsMod.SETTINGS_COMPONENT_CSS, 'utf8');
     const savedKb = (rawSourceBytes - builtBytes) / 1024;
     assert.ok(
@@ -256,6 +321,7 @@ async function test(name, fn) {
     assert.equal(typeof sdk.extensions.cpp.load, 'function');
     assert.equal(typeof sdk.extensions.python.load, 'function');
     assert.equal(typeof sdk.ensureSqlPack, 'function');
+    assert.equal(typeof sdk.ensureSqlStudioPack, 'function');
     assert.equal(typeof sdk.ensureUiDialogs, 'function');
 
     const cppLoaded = await sdk.extensions.cpp.load();
@@ -268,6 +334,12 @@ async function test(name, fn) {
       typeof sdk.sql.formatSql('select 1'),
       'string',
       'CodeLab.sql.formatSql should delegate to lazy-loaded SQL pack'
+    );
+    const sqlStudioLoaded = await sdk.ensureSqlStudioPack();
+    assert.ok(
+      sqlStudioLoaded &&
+        typeof sqlStudioLoaded.renderSqlSchemaTreeHtml === 'function' &&
+        typeof sqlStudioLoaded.renderSqlResultsDrawerHtml === 'function'
     );
     const dialogsLoaded = await sdk.ensureUiDialogs();
     assert.ok(dialogsLoaded && typeof dialogsLoaded.SettingsDialogController === 'function');

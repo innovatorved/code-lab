@@ -24,6 +24,7 @@
       "require": "./dist/code-lab-sql.umd.js",
       "default": "./dist/code-lab-sql.umd.js"
     },
+    "./sql-studio": "./dist/chunks/sql-studio.js",
     "./sql.css": "./dist/code-lab-sql.css",
     "./code-lab-sql.css": "./dist/code-lab-sql.css",
     "./dist/code-lab-sql.css": "./dist/code-lab-sql.css",

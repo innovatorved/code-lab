@@ -56,6 +56,10 @@ const INLINE_CSS_TARGETS = [
     constName: 'SQL_EDITOR_CSS'
   },
   {
+    relPath: path.join('packages', 'sql', 'src', 'styles.ts'),
+    constName: 'SQL_STUDIO_CSS'
+  },
+  {
     relPath: path.join('packages', 'ui', 'src', 'settings-dialog.ts'),
     constName: 'SETTINGS_COMPONENT_CSS'
   }
@@ -104,6 +108,24 @@ function replaceInlineCssInBundle(bundleCode, targetNames) {
   return out;
 }
 
+function stripInlineCssInBundle(bundleCode, targetNames) {
+  let out = bundleCode;
+  for (const name of targetNames) {
+    const entry = MINIFIED_INLINE_CSS_MAP.find((item) => item.constName === name);
+    if (!entry) {
+      throw new Error(`Unknown inline CSS target: ${name}`);
+    }
+    if (out.includes(entry.emittedLiteral)) {
+      out = out.split(entry.emittedLiteral).join('""');
+    } else if (out.includes('`' + entry.raw + '`')) {
+      out = out.split('`' + entry.raw + '`').join('""');
+    } else {
+      throw new Error(`Expected built bundle to contain inline CSS literal for ${name}`);
+    }
+  }
+  return out;
+}
+
 function bundleIifeWithMinifiedCss(entry, globalName, cssTargetNames, extraOpts = {}) {
   const result = esbuild.buildSync({
     entryPoints: [path.join(PKG_DIR, entry)],
@@ -116,6 +138,20 @@ function bundleIifeWithMinifiedCss(entry, globalName, cssTargetNames, extraOpts 
     ...extraOpts
   });
   return replaceInlineCssInBundle(result.outputFiles[0].text, cssTargetNames);
+}
+
+function bundleIifeWithStrippedCss(entry, globalName, cssTargetNames, extraOpts = {}) {
+  const result = esbuild.buildSync({
+    entryPoints: [path.join(PKG_DIR, entry)],
+    bundle: true,
+    minify: true,
+    format: 'iife',
+    globalName,
+    write: false,
+    absWorkingDir: PKG_DIR,
+    ...extraOpts
+  });
+  return stripInlineCssInBundle(result.outputFiles[0].text, cssTargetNames);
 }
 
 function bundleIife(entry, globalName, extraArgs = []) {
@@ -171,7 +207,7 @@ const scmCode = bundleIife('src/scm.ts', 'CodeLabScm');
 const workbenchComponentsCode = bundleIife('src/workbench/index.ts', 'CodeLabWorkbenchComponents');
 const umbrellaExtCode = bundleIife('src/extensions/umbrella.ts', 'CodeLabUmbrellaExt');
 const modularKernelCode = bundleIife('src/modular-kernel.ts', 'CodeLabModular');
-const sqlIifeMinCode = bundleIifeWithMinifiedCss('packages/sql/src/index.ts', 'CodeLabSqlCore', [
+const sqlIifeMinCode = bundleIifeWithStrippedCss('packages/sql/src/index.ts', 'CodeLabSqlCore', [
   'SQL_EDITOR_CSS'
 ]);
 
@@ -428,6 +464,7 @@ ${umbrellaExtCode}
     CodeLab.sql = CodeLabSql;
     CodeLab.CodeLabSql = CodeLabSql;
     CodeLab.ensureSqlPack = CodeLabModular.ensureSqlPack;
+    CodeLab.ensureSqlStudioPack = CodeLabModular.ensureSqlStudioPack;
     CodeLab.ensureUiDialogs = CodeLabModular.ensureUiDialogs;
     CodeLab.createSqlEditor = CodeLabSql.createSqlEditor;
     CodeLab.formatSql = CodeLabSql.formatSql;
@@ -460,6 +497,7 @@ ${umbrellaExtCode}
       sql: CodeLabSql,
       modular: CodeLabModular,
       ensureSqlPack: CodeLabModular.ensureSqlPack,
+      ensureSqlStudioPack: CodeLabModular.ensureSqlStudioPack,
       ensureUiDialogs: CodeLabModular.ensureUiDialogs,
       createSqlEditor: CodeLabSql.createSqlEditor,
       formatSql: CodeLabSql.formatSql,
@@ -641,6 +679,7 @@ if (CodeLab) {
   CodeLab.sql = CodeLabSql;
   CodeLab.CodeLabSql = CodeLabSql;
   CodeLab.ensureSqlPack = CodeLabModular.ensureSqlPack;
+  CodeLab.ensureSqlStudioPack = CodeLabModular.ensureSqlStudioPack;
   CodeLab.ensureUiDialogs = CodeLabModular.ensureUiDialogs;
   CodeLab.createSqlEditor = CodeLabSql.createSqlEditor;
   CodeLab.formatSql = CodeLabSql.formatSql;
@@ -661,6 +700,7 @@ if (CodeLab) {
 const sql = CodeLabSql;
 const modular = CodeLabModular;
 const ensureSqlPack = CodeLabModular.ensureSqlPack;
+const ensureSqlStudioPack = CodeLabModular.ensureSqlStudioPack;
 const ensureUiDialogs = CodeLabModular.ensureUiDialogs;
 const createSqlEditor = CodeLabSql.createSqlEditor;
 const formatSql = CodeLabSql.formatSql;
@@ -865,6 +905,7 @@ export {
   sql,
   modular,
   ensureSqlPack,
+  ensureSqlStudioPack,
   ensureUiDialogs,
   createSqlEditor,
   formatSql,
@@ -1954,6 +1995,7 @@ export interface CodeLabStatic {
   sql: typeof CodeLabSql;
   CodeLabSql: typeof CodeLabSql;
   ensureSqlPack: typeof ensureSqlPack;
+  ensureSqlStudioPack: typeof ensureSqlStudioPack;
   ensureUiDialogs: typeof ensureUiDialogs;
   createSqlEditor: typeof createSqlEditor;
   formatSql: typeof formatSql;
@@ -1987,6 +2029,7 @@ export declare function filterWelcomeTemplates<T extends Partial<WelcomeTemplate
 ): T[];
 
 export declare function ensureSqlPack(explicitUrl?: string): Promise<typeof CodeLabSql | null>;
+export declare function ensureSqlStudioPack(explicitUrl?: string): Promise<Record<string, any> | null>;
 export declare function ensureUiDialogs(explicitUrl?: string): Promise<Record<string, any> | null>;
 export declare function createSqlEditor(containerEl: HTMLElement, options?: Record<string, any>): any;
 export declare function formatSql(sql: string, options?: { dialect?: 'postgres' | 'sqlite'; indent?: number; keywordCase?: 'upper' | 'lower' | 'preserve' }): string;
@@ -2092,20 +2135,6 @@ const serializeSqlResultToMarkdown = CodeLabSqlCore.serializeSqlResultToMarkdown
 const createSqlResultsViewer = CodeLabSqlCore.createSqlResultsViewer;
 const SQL_EDITOR_CSS = CodeLabSqlCore.SQL_EDITOR_CSS;
 const ensureSqlStylesInjected = CodeLabSqlCore.ensureSqlStylesInjected;
-const MAX_SQL_HISTORY_ENTRIES = CodeLabSqlCore.MAX_SQL_HISTORY_ENTRIES;
-const formatSqlIdentifier = CodeLabSqlCore.formatSqlIdentifier;
-const buildQuickPreviewQuery = CodeLabSqlCore.buildQuickPreviewQuery;
-const normalizeSqlSchema = CodeLabSqlCore.normalizeSqlSchema;
-const introspectSqliteSchema = CodeLabSqlCore.introspectSqliteSchema;
-const renderSqlSchemaTreeHtml = CodeLabSqlCore.renderSqlSchemaTreeHtml;
-const createSqlHistoryEntry = CodeLabSqlCore.createSqlHistoryEntry;
-const appendSqlHistoryEntry = CodeLabSqlCore.appendSqlHistoryEntry;
-const serializeSqlHistoryForStorage = CodeLabSqlCore.serializeSqlHistoryForStorage;
-const hydrateSqlHistoryFromStorage = CodeLabSqlCore.hydrateSqlHistoryFromStorage;
-const renderSqlResultsDrawerHtml = CodeLabSqlCore.renderSqlResultsDrawerHtml;
-const handleSqlSchemaTreeKeydown = CodeLabSqlCore.handleSqlSchemaTreeKeydown;
-const dispatchSqlStudioClick = CodeLabSqlCore.dispatchSqlStudioClick;
-const dispatchSqlStudioAction = CodeLabSqlCore.dispatchSqlStudioAction;
 if (typeof globalThis !== 'undefined') {
   globalThis.CodeLabSql = CodeLabSql;
   if (globalThis.CodeLab) {
@@ -2132,21 +2161,7 @@ export {
   serializeSqlResultToMarkdown,
   createSqlResultsViewer,
   SQL_EDITOR_CSS,
-  ensureSqlStylesInjected,
-  MAX_SQL_HISTORY_ENTRIES,
-  formatSqlIdentifier,
-  buildQuickPreviewQuery,
-  normalizeSqlSchema,
-  introspectSqliteSchema,
-  renderSqlSchemaTreeHtml,
-  createSqlHistoryEntry,
-  appendSqlHistoryEntry,
-  serializeSqlHistoryForStorage,
-  hydrateSqlHistoryFromStorage,
-  renderSqlResultsDrawerHtml,
-  handleSqlSchemaTreeKeydown,
-  dispatchSqlStudioClick,
-  dispatchSqlStudioAction
+  ensureSqlStylesInjected
 };
 export default CodeLabSql;
 `;
@@ -2370,17 +2385,35 @@ try {
     ['isogit-runtime', 'CodeLabIsoGitRuntime', null, [], null, null],
     ['ui-dialogs', 'CodeLabUiDialogs', ['SETTINGS_COMPONENT_CSS'], [], null, null],
     ['diff-editor', 'CodeLabDiffEditor', null, [], null, null],
-    ['intellisense', 'CodeLabIntellisense', null, [], null, null]
+    ['intellisense', 'CodeLabIntellisense', null, [], null, null],
+    [
+      'sql-studio',
+      'CodeLabSqlStudio',
+      ['SQL_EDITOR_CSS', 'SQL_STUDIO_CSS'],
+      [],
+      null,
+      null,
+      'packages/sql/src/studio-entry.ts'
+    ]
   ];
-  for (const [chunkName, globalName, cssTargets, extraArgs, bannerJs, footerJs] of CHUNKS) {
+  for (const [
+    chunkName,
+    globalName,
+    cssTargets,
+    extraArgs,
+    bannerJs,
+    footerJs,
+    entryOverride
+  ] of CHUNKS) {
+    const entryPath = entryOverride || `src/chunks/${chunkName}.ts`;
     if (cssTargets) {
-      const code = bundleIifeWithMinifiedCss(`src/chunks/${chunkName}.ts`, globalName, cssTargets, {
+      const code = bundleIifeWithMinifiedCss(entryPath, globalName, cssTargets, {
         footer: { js: footerJs || chunkFooterJs(globalName) }
       });
       fs.writeFileSync(path.join(CHUNKS_DIR, `${chunkName}.js`), code, 'utf8');
     } else {
       const esbuildArgs = [
-        `src/chunks/${chunkName}.ts`,
+        entryPath,
         '--bundle',
         '--minify',
         '--format=iife',
@@ -2398,7 +2431,7 @@ try {
     }
   }
   console.log(
-    '✓ Built dist/chunks/{xterm-runtime,isogit-runtime,ui-dialogs,diff-editor,intellisense}.js'
+    '✓ Built dist/chunks/{xterm-runtime,isogit-runtime,ui-dialogs,diff-editor,intellisense,sql-studio}.js'
   );
 } catch (e) {
   console.error('Failed to bundle lazy runtime chunks:', e.message);

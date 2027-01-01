@@ -134,6 +134,11 @@ module.exports = {
     assertFresh();
     return require(path.join(DIST, 'code-lab-sql.umd.js'));
   },
+  /** Lazy SQL Studio workbench chunk (`dist/chunks/sql-studio.js`). */
+  get sqlStudio() {
+    assertFresh();
+    return require(path.join(DIST, 'chunks', 'sql-studio.js'));
+  },
   /** Zod-backed schema bundle (`dist/schemas.js`). */
   get schemas() {
     assertFresh();
