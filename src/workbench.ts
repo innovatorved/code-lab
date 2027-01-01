@@ -2695,9 +2695,251 @@ class CodeLabWorkbench {
     };
   }
 
+  _getTabEscapeHintText(trigger = 'escape') {
+    const modular = getModular();
+    if (modular && typeof modular.getTabEscapeInstruction === 'function') {
+      return modular.getTabEscapeInstruction(trigger);
+    }
+    return trigger === 'shift-escape'
+      ? 'Press Shift+Escape then Tab to move focus'
+      : 'Press Escape then Tab to move focus';
+  }
+
+  _disposeMonacoTabEscape(group) {
+    if (!group) return;
+    if (Array.isArray(group._tabEscapeDisposables)) {
+      for (const item of group._tabEscapeDisposables) {
+        try {
+          if (typeof item === 'function') {
+            item();
+          } else if (item && typeof item.dispose === 'function') {
+            item.dispose();
+          }
+        } catch (_err) {
+          void _err;
+        }
+      }
+      group._tabEscapeDisposables = [];
+    }
+    if (group._tabEscape && typeof group._tabEscape.reset === 'function') {
+      try {
+        group._tabEscape.reset();
+      } catch (_err) {
+        void _err;
+      }
+    }
+    group._tabEscape = null;
+  }
+
+  _hasMonacoOpenOverlayOrSelection(editorInstance, editorDom) {
+    const isVisibleEl = (el) => {
+      if (!el) return false;
+      if (el.hidden) return false;
+      if (
+        el.classList &&
+        typeof el.classList.contains === 'function' &&
+        el.classList.contains('hidden')
+      ) {
+        return false;
+      }
+      if (el.style && (el.style.display === 'none' || el.style.visibility === 'hidden')) {
+        return false;
+      }
+      return true;
+    };
+    const popupSelector =
+      '.suggest-widget.visible, .find-widget.visible, .parameter-hints-widget.visible, .rename-box.visible, .monaco-hover, .context-view .monaco-menu-container';
+    if (editorDom && typeof editorDom.querySelectorAll === 'function') {
+      const nodes = editorDom.querySelectorAll(popupSelector);
+      for (let i = 0; i < nodes.length; i++) {
+        if (isVisibleEl(nodes[i])) return true;
+      }
+    } else if (editorDom && typeof editorDom.querySelector === 'function') {
+      if (isVisibleEl(editorDom.querySelector(popupSelector))) return true;
+    }
+    const ctxRoot = this.container || (typeof document !== 'undefined' ? document : null);
+    if (ctxRoot && typeof ctxRoot.querySelector === 'function') {
+      const ctxMenu = ctxRoot.querySelector('.context-view .monaco-menu-container');
+      if (isVisibleEl(ctxMenu)) return true;
+    }
+    if (typeof editorInstance.getSelections === 'function') {
+      const selections = editorInstance.getSelections();
+      if (Array.isArray(selections)) {
+        if (selections.length > 1) return true;
+        if (selections.length === 1 && selections[0]) {
+          const sel = selections[0];
+          const empty =
+            typeof sel.isEmpty === 'function'
+              ? sel.isEmpty()
+              : sel.startLineNumber === sel.endLineNumber && sel.startColumn === sel.endColumn;
+          if (!empty) return true;
+        }
+      }
+    } else if (typeof editorInstance.getSelection === 'function') {
+      const sel = editorInstance.getSelection();
+      if (sel) {
+        const empty =
+          typeof sel.isEmpty === 'function'
+            ? sel.isEmpty()
+            : sel.startLineNumber === sel.endLineNumber && sel.startColumn === sel.endColumn;
+        if (!empty) return true;
+      }
+    }
+    return false;
+  }
+
   _attachMonacoEditorListeners(editorInstance, groupId) {
     const m = this.monaco;
     if (!editorInstance || !m) return;
+
+    const group = groupId === 'secondary' ? this._getSecondaryGroup() : this._getPrimaryGroup();
+    this._disposeMonacoTabEscape(group);
+
+    const hostSelector = groupId === 'secondary' ? '#cl-monaco-host-secondary' : '#cl-monaco-host';
+    const hintId =
+      groupId === 'secondary' ? 'cl-monaco-editor-secondary-hint' : 'cl-monaco-editor-hint';
+    const hostEl = this.container ? this.container.querySelector(hostSelector) : null;
+    const editorDom =
+      typeof editorInstance.getDomNode === 'function' ? editorInstance.getDomNode() : null;
+    const inputArea =
+      editorDom && typeof editorDom.querySelector === 'function'
+        ? editorDom.querySelector('textarea.inputarea')
+        : null;
+
+    if (inputArea && typeof inputArea.setAttribute === 'function') {
+      const currentDescribedBy =
+        typeof inputArea.getAttribute === 'function'
+          ? inputArea.getAttribute('aria-describedby')
+          : null;
+      const modular = getModular();
+      const nextDescribedBy =
+        modular && typeof modular.updateAriaDescribedByTokens === 'function'
+          ? modular.updateAriaDescribedByTokens(currentDescribedBy, [hintId])
+          : [currentDescribedBy, hintId].filter(Boolean).join(' ');
+      if (nextDescribedBy) {
+        inputArea.setAttribute('aria-describedby', nextDescribedBy);
+      }
+    }
+
+    const tabEscapeDisposables: any[] = [];
+    let syncingFromMonacoConfig = false;
+    let syncingToMonacoConfig = false;
+
+    const tabEscape = this._createTabEscapeController({
+      trigger: 'escape',
+      onModeChange: (enabled, reason) => {
+        if (!syncingFromMonacoConfig && typeof editorInstance.updateOptions === 'function') {
+          syncingToMonacoConfig = true;
+          try {
+            editorInstance.updateOptions({ tabFocusMode: enabled });
+          } finally {
+            syncingToMonacoConfig = false;
+          }
+        }
+        if (hostEl && typeof hostEl.setAttribute === 'function') {
+          hostEl.setAttribute('data-tab-moves-focus', enabled ? 'true' : 'false');
+        }
+        this._announceTabEscapeMode(
+          enabled,
+          enabled
+            ? 'Tab moves focus. Press Tab or Shift+Tab to leave the editor.'
+            : 'Tab inserts indentation.',
+          reason
+        );
+      }
+    });
+
+    if (hostEl && typeof hostEl.setAttribute === 'function') {
+      hostEl.setAttribute('data-tab-moves-focus', 'false');
+    }
+    if (group) {
+      group._tabEscape = tabEscape;
+      group._tabEscapeDisposables = tabEscapeDisposables;
+    }
+
+    const handleTabEscapeKey = (rawEvent, monacoEvent?) => {
+      const ev = rawEvent && rawEvent.browserEvent ? rawEvent.browserEvent : rawEvent;
+      if (!ev) return;
+      if (inputArea && ev.target && ev.target !== inputArea && ev.target !== editorDom) {
+        return;
+      }
+      const readOnlyOptionId =
+        m.editor && m.editor.EditorOption ? m.editor.EditorOption.readOnly : undefined;
+      const readOnly =
+        readOnlyOptionId !== undefined && typeof editorInstance.getOption === 'function'
+          ? Boolean(editorInstance.getOption(readOnlyOptionId))
+          : false;
+      const hasOpenPopup =
+        ev.key === 'Escape'
+          ? this._hasMonacoOpenOverlayOrSelection(editorInstance, editorDom)
+          : false;
+      const action = tabEscape.handleKeyDown(ev, { hasOpenPopup, readOnly });
+      if (action === 'toggle') {
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+        if (monacoEvent && typeof monacoEvent.preventDefault === 'function') {
+          monacoEvent.preventDefault();
+        }
+        if (monacoEvent && typeof monacoEvent.stopPropagation === 'function') {
+          monacoEvent.stopPropagation();
+        }
+      } else if (action === 'allow-tab') {
+        if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+        if (monacoEvent && typeof monacoEvent.stopPropagation === 'function') {
+          monacoEvent.stopPropagation();
+        }
+      }
+    };
+
+    if (editorDom && typeof editorDom.addEventListener === 'function') {
+      const onDomKeyDown = (ev) => handleTabEscapeKey(ev);
+      editorDom.addEventListener('keydown', onDomKeyDown, true);
+      tabEscapeDisposables.push(() => {
+        if (typeof editorDom.removeEventListener === 'function') {
+          editorDom.removeEventListener('keydown', onDomKeyDown, true);
+        }
+      });
+    } else if (typeof editorInstance.onKeyDown === 'function') {
+      const keyDisp = editorInstance.onKeyDown((ev) => handleTabEscapeKey(ev, ev));
+      if (keyDisp && typeof keyDisp.dispose === 'function') {
+        tabEscapeDisposables.push(keyDisp);
+      }
+    }
+
+    if (typeof editorInstance.onDidChangeModelContent === 'function') {
+      const contentDisp = editorInstance.onDidChangeModelContent(() => {
+        tabEscape.handleInput();
+      });
+      if (contentDisp && typeof contentDisp.dispose === 'function') {
+        tabEscapeDisposables.push(contentDisp);
+      }
+    }
+
+    if (typeof editorInstance.onDidChangeConfiguration === 'function') {
+      const tabFocusOptionId =
+        m.editor && m.editor.EditorOption ? m.editor.EditorOption.tabFocusMode : undefined;
+      const cfgDisp = editorInstance.onDidChangeConfiguration((e) => {
+        if (syncingToMonacoConfig) return;
+        if (
+          tabFocusOptionId !== undefined &&
+          e &&
+          typeof e.hasChanged === 'function' &&
+          e.hasChanged(tabFocusOptionId) &&
+          typeof editorInstance.getOption === 'function'
+        ) {
+          const nextTabFocus = Boolean(editorInstance.getOption(tabFocusOptionId));
+          syncingFromMonacoConfig = true;
+          try {
+            tabEscape.setTabMovesFocus(nextTabFocus, 'toggle');
+          } finally {
+            syncingFromMonacoConfig = false;
+          }
+        }
+      });
+      if (cfgDisp && typeof cfgDisp.dispose === 'function') {
+        tabEscapeDisposables.push(cfgDisp);
+      }
+    }
 
     if (typeof editorInstance.onDidFocusEditorWidget === 'function') {
       editorInstance.onDidFocusEditorWidget(() => {
@@ -2715,7 +2957,8 @@ class CodeLabWorkbench {
     }
 
     if (typeof editorInstance.onDidBlurEditorWidget === 'function') {
-      editorInstance.onDidBlurEditorWidget(() => {
+      const blurDisp = editorInstance.onDidBlurEditorWidget(() => {
+        tabEscape.handleBlur();
         if (
           this.configuration &&
           this.configuration.get('files.autoSave', 'afterDelay') === 'onFocusChange' &&
@@ -2724,6 +2967,9 @@ class CodeLabWorkbench {
           this.saveActiveFile({ manual: false, groupId });
         }
       });
+      if (blurDisp && typeof blurDisp.dispose === 'function') {
+        tabEscapeDisposables.push(blurDisp);
+      }
     }
 
     if (typeof editorInstance.onDidChangeCursorPosition === 'function') {
@@ -2832,6 +3078,7 @@ class CodeLabWorkbench {
           </div>
           <div class="codelab-breadcrumbs" id="cl-breadcrumbs-secondary" aria-label="Editor Breadcrumbs (Group 2)"></div>
           <div class="codelab-editor-wrap" id="cl-editor-panel-secondary">
+            <span class="codelab-sr-only" id="cl-monaco-editor-secondary-hint">${escapeHtml(this._getTabEscapeHintText('escape'))}</span>
             <div class="codelab-monaco-host" id="cl-monaco-host-secondary"></div>
             <div class="codelab-fallback-wrap" id="cl-fallback-wrap-secondary" style="display:none">
               <div class="codelab-fallback-gutter" id="cl-fallback-gutter-secondary" aria-hidden="true">1</div>
@@ -2988,6 +3235,7 @@ class CodeLabWorkbench {
   _disposeSecondaryMonacoEditor() {
     const sec = this._getSecondaryGroup();
     if (!sec) return;
+    this._disposeMonacoTabEscape(sec);
     if (sec.resizeObserver) {
       try {
         sec.resizeObserver.disconnect();
@@ -9959,6 +10207,7 @@ class CodeLabWorkbench {
                   <div class="codelab-breadcrumbs" id="cl-breadcrumbs" aria-label="Editor Breadcrumbs"></div>
                   <div class="codelab-conflict-banner" id="cl-conflict-banner" role="region" aria-label="Merge Conflict Actions" hidden style="display:none"></div>
                   <div class="codelab-editor-wrap" id="cl-editor-panel" role="tabpanel">
+                    <span class="codelab-sr-only" id="cl-monaco-editor-hint">${escapeHtml(this._getTabEscapeHintText('escape'))}</span>
                     <div class="codelab-monaco-host" id="cl-monaco-host"></div>
                     <div class="codelab-sql-host" id="cl-sql-editor-host" style="display:none"></div>
                     <div class="codelab-fallback-wrap" id="cl-fallback-wrap" style="display:none">
@@ -10122,7 +10371,7 @@ class CodeLabWorkbench {
               <button type="button" class="codelab-statusbar__btn codelab-statusbar__save" id="cl-status-save" data-cl-action="statusbar-save" data-save-state="saved" aria-label="Save status" aria-haspopup="dialog" aria-expanded="false" style="display:none"></button>
               <button type="button" class="codelab-statusbar__btn codelab-statusbar__local-folder" id="cl-status-local-folder" data-cl-action="statusbar-local-folder" data-local-sync="idle" aria-label="Local folder sync status" style="display:none"></button>
               <span class="codelab-statusbar__item codelab-statusbar__tab-mode" id="cl-status-tab-mode" style="display:none"></span>
-              <span class="codelab-sr-only" id="cl-status-a11y"></span>
+              <span class="codelab-sr-only" id="cl-status-a11y" role="status" aria-live="polite"></span>
             </div>
             <div class="codelab-statusbar__right">
               <span class="codelab-statusbar__item" id="cl-status-duration" style="display:none"></span>
@@ -45819,6 +46068,7 @@ class CodeLabWorkbench {
     this._disposeSecondaryMonacoEditor();
     if (Array.isArray(this.editorGroups)) {
       for (const grp of this.editorGroups) {
+        this._disposeMonacoTabEscape(grp);
         if (grp && grp.resizeObserver) {
           try {
             grp.resizeObserver.disconnect();
