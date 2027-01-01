@@ -6836,6 +6836,24 @@ function registerPreviewServer(ctx, rootDir, preferredPort) {
     return `@codelab-local/${rel}`;
   };
 
+  const toNormalizedCssPath = (fullPath) => {
+    if (!fullPath || typeof fullPath !== 'string') return '';
+    let rel = fullPath;
+    if (rel.startsWith('/workspace/')) {
+      rel = rel.slice('/workspace/'.length);
+    } else {
+      const rootPrefix = rootDir === '/' ? '/' : rootDir + '/';
+      if (rel.startsWith(rootPrefix)) {
+        rel = rel.slice(rootPrefix.length);
+      }
+    }
+    return rel
+      .replace(/\\/g, '/')
+      .split(/[?#]/)[0]
+      .replace(/^(?:\.\/)+/, '')
+      .replace(/^\/+/, '');
+  };
+
   const transpileAndRewriteLocalImports = (code, sourcePath) => {
     let out = code;
     try {
@@ -6917,7 +6935,8 @@ function registerPreviewServer(ctx, rootDir, preferredPort) {
           needsTailwindBrowser = true;
         }
         const resolvedCss = inlineLocalCssImports(af.content, PosixPath.dirname(af.full));
-        const cssModuleJs = `const __css=${JSON.stringify(resolvedCss)};if(typeof document!=='undefined'){const __s=document.createElement('style');__s.setAttribute('data-codelab-css',${JSON.stringify(af.rel)});__s.textContent=__css;document.head.appendChild(__s);}export default __css;`;
+        const normCssPath = toNormalizedCssPath(af.full) || af.rel;
+        const cssModuleJs = `const __css=${JSON.stringify(resolvedCss)};if(typeof document!=='undefined'){const __s=document.createElement('style');__s.setAttribute('data-codelab-css',${JSON.stringify(af.rel)});__s.setAttribute('data-codelab-css-path',${JSON.stringify(normCssPath)});__s.textContent=__css;document.head.appendChild(__s);}export default __css;`;
         importMap[key] = `data:text/javascript;charset=utf-8,${encodeURIComponent(cssModuleJs)}`;
       } else if (/\.json$/i.test(af.full)) {
         const jsonModuleJs = `export default ${af.content.trim() || 'null'};`;
@@ -6976,7 +6995,10 @@ function registerPreviewServer(ctx, rootDir, preferredPort) {
         /<\/style/gi,
         '<\\/style'
       );
-      return `<style data-codelab-href="${hrefMatch[1].replace(/"/g, '&quot;')}">\n${resolvedCss}\n</style>`;
+      const normCssPath = toNormalizedCssPath(cssTarget);
+      const safeHref = hrefMatch[1].replace(/"/g, '&quot;');
+      const safeCssPath = normCssPath.replace(/"/g, '&quot;');
+      return `<style data-codelab-href="${safeHref}" data-codelab-css-path="${safeCssPath}">\n${resolvedCss}\n</style>`;
     });
 
     // Inline local <script ... src="..."></script> so entry modules & scripts execute reliably in opaque-origin / srcdoc frames

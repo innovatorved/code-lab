@@ -520,6 +520,29 @@ export function buildPreviewShims(): string {
     }
   }
 
+  function normalizeCssPath(raw) {
+    if (typeof raw !== 'string') return '';
+    return raw
+      .trim()
+      .replace(/\\\\/g, '/')
+      .split(/[?#]/)[0]
+      .replace(/^(?:\\.\\/)+/, '')
+      .replace(/^\\/+/, '');
+  }
+  function postCssUpdateAck(reqId, path, matched, count) {
+    try {
+      parent.postMessage({
+        type: 'codelab:preview-css-update-ack',
+        reqId: reqId,
+        path: path,
+        matched: Boolean(matched),
+        count: count
+      }, '*');
+    } catch (err) {
+      void err;
+    }
+  }
+
   window.addEventListener('message', function (event) {
     if (event && event.source && event.source !== window.parent) return;
     var data = event && event.data;
@@ -529,6 +552,30 @@ export function buildPreviewShims(): string {
       if (!entry) return;
       pendingFetches.delete(data.reqId);
       entry.resolve(data);
+    } else if (data.type === 'codelab:preview-css-update' && data.reqId && typeof data.path === 'string' && typeof data.css === 'string') {
+      var cssReqId = String(data.reqId);
+      var targetPath = normalizeCssPath(data.path);
+      var matchedCount = 0;
+      try {
+        if (targetPath && typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+          var styleNodes = document.querySelectorAll('style[data-codelab-css-path], style[data-codelab-css], style[data-codelab-href]');
+          for (var si = 0; si < styleNodes.length; si++) {
+            var styleEl = styleNodes[si];
+            if (!styleEl || typeof styleEl.getAttribute !== 'function') continue;
+            var attrPath = styleEl.getAttribute('data-codelab-css-path');
+            var candidatePath = attrPath
+              ? normalizeCssPath(attrPath)
+              : normalizeCssPath(styleEl.getAttribute('data-codelab-css') || styleEl.getAttribute('data-codelab-href') || '');
+            if (candidatePath && candidatePath === targetPath) {
+              styleEl.textContent = data.css;
+              matchedCount++;
+            }
+          }
+        }
+      } catch (cssErr) {
+        void cssErr;
+      }
+      postCssUpdateAck(cssReqId, targetPath, matchedCount > 0, matchedCount);
     } else if (data.type === 'codelab:preview-eval' && data.reqId && typeof data.code === 'string') {
       var reqId = String(data.reqId);
       var code = data.code;

@@ -2106,6 +2106,11 @@ class CodeLabWorkbench {
     this._previewMoreOpen = false;
     this._previewEvalSeq = 0;
     this._pendingPreviewEvals = new Map();
+    this._previewCssUpdateSeq = 0;
+    this._pendingPreviewCssUpdates = new Map();
+    this._previewCssUpdateTimeoutMs = 500;
+    this._previewPendingReloadFull = false;
+    this._previewPendingCssEdits = new Map();
     this.previewHistory = [];
     this.previewHistoryIdx = -1;
     this._previewSwReady = false;
@@ -18617,6 +18622,25 @@ class CodeLabWorkbench {
           value: data.value,
           error: data.error
         });
+      } else if (data.type === 'codelab:preview-css-update-ack' && data.reqId) {
+        const reqId = String(data.reqId);
+        const pending = this._pendingPreviewCssUpdates
+          ? this._pendingPreviewCssUpdates.get(reqId)
+          : null;
+        if (!pending) return;
+        if (pending.timer) clearTimeout(pending.timer);
+        this._pendingPreviewCssUpdates.delete(reqId);
+        if (!data.matched) {
+          this._previewReload();
+        } else {
+          this.previewState.stale = false;
+          this._updatePreviewAutoReloadUI();
+          this._emitEvent('preview-css-updated', {
+            reqId,
+            path: pending.path,
+            count: typeof data.count === 'number' ? data.count : 1
+          });
+        }
       } else if (data.type === 'codelab:preview-fetch') {
         const reqId = data.reqId || data.id;
         const targetPort =
@@ -18800,6 +18824,8 @@ class CodeLabWorkbench {
     if (!next && this._previewReloadTimer) {
       clearTimeout(this._previewReloadTimer);
       this._previewReloadTimer = null;
+      this._previewPendingReloadFull = false;
+      if (this._previewPendingCssEdits) this._previewPendingCssEdits.clear();
     }
     this._updatePreviewAutoReloadUI();
     if (next && this.previewState && this.previewState.stale && this.previewState.port) {
@@ -19751,6 +19777,118 @@ class CodeLabWorkbench {
     }
   }
 
+  _normalizePreviewCssPath(rawPath) {
+    if (!rawPath || typeof rawPath !== 'string') return '';
+    return rawPath
+      .trim()
+      .replace(/\\/g, '/')
+      .split(/[?#]/)[0]
+      .replace(/^(?:\.\/)+/, '')
+      .replace(/^\/+/, '');
+  }
+
+  _cssContainsImportDirective(cssText) {
+    if (!cssText || typeof cssText !== 'string') return false;
+    const stripped = cssText.replace(/\/\*[\s\S]*?\*\//g, '');
+    return /@import\b/i.test(stripped);
+  }
+
+  _isPreviewSrcdocMode(iframe) {
+    if (this.options && this.options.useServiceWorkerForIframe === true && this._previewSwReady) {
+      return false;
+    }
+    if (!iframe || typeof iframe.getAttribute !== 'function') return false;
+    const srcdoc = iframe.getAttribute('srcdoc');
+    const src = iframe.getAttribute('src');
+    return Boolean(srcdoc) && !src;
+  }
+
+  _canHotSwapPreviewCss(filename, cssText) {
+    if (this.options && this.options.useServiceWorkerForIframe === true && this._previewSwReady) {
+      return false;
+    }
+    const normPath = this._normalizePreviewCssPath(filename);
+    if (!normPath || !/\.css$/i.test(normPath)) return false;
+    if (this._cssContainsImportDirective(String(cssText ?? ''))) return false;
+    return true;
+  }
+
+  _cancelPendingPreviewCssUpdates() {
+    if (!this._pendingPreviewCssUpdates || this._pendingPreviewCssUpdates.size === 0) return;
+    for (const pending of this._pendingPreviewCssUpdates.values()) {
+      if (pending && pending.timer) clearTimeout(pending.timer);
+    }
+    this._pendingPreviewCssUpdates.clear();
+  }
+
+  _hotSwapPreviewCss(rawPath, cssText) {
+    const normPath = this._normalizePreviewCssPath(rawPath);
+    const css = String(cssText ?? '');
+    if (!this._canHotSwapPreviewCss(normPath, css)) {
+      this._previewReload();
+      return null;
+    }
+    const iframe = this.container ? this.container.querySelector('#cl-preview-iframe') : null;
+    if (
+      !iframe ||
+      !this._isPreviewSrcdocMode(iframe) ||
+      !iframe.contentWindow ||
+      typeof iframe.contentWindow.postMessage !== 'function'
+    ) {
+      this._previewReload();
+      return null;
+    }
+    if (this.shell && this.shell.vfs && typeof this.shell.vfs.writeFileSync === 'function') {
+      try {
+        const parts = normPath.split('/');
+        if (parts.length > 1 && typeof this.shell.vfs.mkdirSync === 'function') {
+          this.shell.vfs.mkdirSync('/workspace/' + parts.slice(0, -1).join('/'), {
+            recursive: true
+          });
+        }
+        this.shell.vfs.writeFileSync('/workspace/' + normPath, css);
+      } catch (err) {
+        this.logger.debug(`Could not sync "${normPath}" to shell VFS for CSS hot-swap.`, err);
+      }
+    }
+    if (!this._pendingPreviewCssUpdates) this._pendingPreviewCssUpdates = new Map();
+    for (const [oldReqId, oldPending] of this._pendingPreviewCssUpdates.entries()) {
+      if (oldPending && oldPending.path === normPath) {
+        if (oldPending.timer) clearTimeout(oldPending.timer);
+        this._pendingPreviewCssUpdates.delete(oldReqId);
+      }
+    }
+    const reqId = `cl_css_${++this._previewCssUpdateSeq}_${Date.now()}`;
+    const timeoutMs =
+      Number(this._previewCssUpdateTimeoutMs) > 0 ? Number(this._previewCssUpdateTimeoutMs) : 500;
+    const timer = setTimeout(() => {
+      if (!this._pendingPreviewCssUpdates || !this._pendingPreviewCssUpdates.has(reqId)) return;
+      this._pendingPreviewCssUpdates.delete(reqId);
+      if (!this._destroyed) {
+        this._previewReload();
+      }
+    }, timeoutMs);
+    this._pendingPreviewCssUpdates.set(reqId, { timer, path: normPath });
+    try {
+      iframe.contentWindow.postMessage(
+        {
+          type: 'codelab:preview-css-update',
+          reqId,
+          path: normPath,
+          css
+        },
+        '*'
+      );
+    } catch (err) {
+      clearTimeout(timer);
+      this._pendingPreviewCssUpdates.delete(reqId);
+      this.logger.debug('CSS hot-swap postMessage failed; falling back to preview reload.', err);
+      this._previewReload();
+      return null;
+    }
+    return reqId;
+  }
+
   _evalPreviewExpression(rawExpr) {
     const expr = String(rawExpr || '').trim();
     if (!expr) return null;
@@ -20370,6 +20508,7 @@ class CodeLabWorkbench {
     }
     this._syncFilesToShellVfs();
     this._cancelPendingPreviewEvals();
+    this._cancelPendingPreviewCssUpdates();
     if (this.previewState.consoleClearOnReload !== false) {
       this.previewState.consoleLogs = [];
       this.previewState.runtimeError = null;
@@ -21491,18 +21630,40 @@ class CodeLabWorkbench {
       this.previewState.port;
     if (previewActive) {
       if (allowPreviewReload) {
+        if (!this._previewPendingCssEdits) this._previewPendingCssEdits = new Map();
+        const cssNormPath = this._normalizePreviewCssPath(cleanRel);
+        if (!this._previewPendingReloadFull && this._canHotSwapPreviewCss(cssNormPath, code)) {
+          this._previewPendingCssEdits.set(cssNormPath, String(code ?? ''));
+        } else {
+          this._previewPendingReloadFull = true;
+          this._previewPendingCssEdits.clear();
+        }
         if (this._previewReloadTimer) {
           clearTimeout(this._previewReloadTimer);
         }
         this._previewReloadTimer = setTimeout(() => {
           this._previewReloadTimer = null;
-          this._previewReload();
+          const needsFull = this._previewPendingReloadFull;
+          const pendingCss = this._previewPendingCssEdits
+            ? (Array.from(this._previewPendingCssEdits.entries()) as Array<[string, string]>)
+            : [];
+          this._previewPendingReloadFull = false;
+          if (this._previewPendingCssEdits) this._previewPendingCssEdits.clear();
+          if (needsFull || pendingCss.length === 0) {
+            this._previewReload();
+          } else {
+            for (const [cssPath, cssContent] of pendingCss) {
+              this._hotSwapPreviewCss(cssPath, cssContent);
+            }
+          }
         }, 300);
       } else {
         if (this._previewReloadTimer) {
           clearTimeout(this._previewReloadTimer);
           this._previewReloadTimer = null;
         }
+        this._previewPendingReloadFull = false;
+        if (this._previewPendingCssEdits) this._previewPendingCssEdits.clear();
         this.previewState.stale = true;
         this._updatePreviewAutoReloadUI();
       }
@@ -36340,6 +36501,8 @@ class CodeLabWorkbench {
       if (!autoReloadEnabled && this._previewReloadTimer) {
         clearTimeout(this._previewReloadTimer);
         this._previewReloadTimer = null;
+        this._previewPendingReloadFull = false;
+        if (this._previewPendingCssEdits) this._previewPendingCssEdits.clear();
       }
       this._updatePreviewAutoReloadUI();
       if (
@@ -45594,6 +45757,8 @@ class CodeLabWorkbench {
       clearTimeout(this._previewReloadTimer);
       this._previewReloadTimer = null;
     }
+    this._previewPendingReloadFull = false;
+    if (this._previewPendingCssEdits) this._previewPendingCssEdits.clear();
     if (Array.isArray(this._portListenerUnsubs)) {
       for (const unsub of this._portListenerUnsubs) {
         if (typeof unsub === 'function') {
@@ -45682,6 +45847,7 @@ class CodeLabWorkbench {
     }
     this._previewViolationHandler = null;
     this._cancelPendingPreviewEvals();
+    this._cancelPendingPreviewCssUpdates();
     if (this._splitterResizeObserver) {
       this._splitterResizeObserver.disconnect();
       this._splitterResizeObserver = null;
