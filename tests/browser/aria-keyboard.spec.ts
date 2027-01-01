@@ -305,3 +305,139 @@ test('network trace rows expose focusable buttons, keyboard Enter/Space inspecti
   await expect(page.locator('.codelab-net-detail')).toHaveCount(0);
   await expect(btn2).toBeFocused();
 });
+
+test('ports panel preserves keyboard focus across chaos/port/subtab actions and exposes ARIA and table semantics', async ({
+  page
+}) => {
+  await page.evaluate(() => {
+    const ide = (window as any).__codelabTest.ide;
+    ide.panelHeight = 420;
+    const shell = document.querySelector('.codelab') as HTMLElement | null;
+    if (shell) shell.style.setProperty('--cl-drawer-height', '420px');
+    ide.portTable.registerServer(3000, {
+      name: 'lb-gateway',
+      fetch: () =>
+        new Response('{"service":"gateway"}', {
+          headers: { 'content-type': 'application/json', 'x-upstream': 'node-1' }
+        })
+    });
+    ide.portTable.registerServer(3001, {
+      name: 'worker-1',
+      fetch: () =>
+        new Response('{"service":"worker-1"}', {
+          headers: { 'content-type': 'application/json', 'x-upstream': 'worker-1' }
+        })
+    });
+    ide.httpClientState.lastResponse = {
+      status: 200,
+      statusText: 'OK',
+      durationMs: 8.5,
+      size: 21,
+      headers: { 'content-type': 'application/json', 'x-upstream': 'node-1' },
+      body: '{"service":"gateway"}'
+    };
+  });
+
+  await selectDrawerTab(page, 'ports');
+
+  // 1. .codelab-ports-table headers have scope="col"
+  const portThs = page.locator('.codelab-ports-table thead th');
+  await expect(portThs).toHaveCount(6);
+  for (let i = 0; i < 6; i++) {
+    await expect(portThs.nth(i)).toHaveAttribute('scope', 'col');
+  }
+
+  // 2. Port-scoped aria-labels are unique across rows and aria-pressed is exposed on latency/error only
+  const lat3000 = page.locator('[data-cl-action="chaos-latency"][data-port="3000"]');
+  const err3000 = page.locator('[data-cl-action="chaos-error"][data-port="3000"]');
+  const crash3000 = page.locator('[data-cl-action="chaos-crash"][data-port="3000"]');
+  const heal3000 = page.locator('[data-cl-action="chaos-heal"][data-port="3000"]');
+  const openClient3000 = page.locator('[data-cl-action="open-port-client"][data-port="3000"]');
+  const stop3000 = page.locator('[data-cl-action="stop-port"][data-port="3000"]');
+  const stop3001 = page.locator('[data-cl-action="stop-port"][data-port="3001"]');
+
+  await expect(lat3000).toHaveAttribute('aria-pressed', 'false');
+  await expect(lat3000).toHaveAttribute('aria-label', '+200ms latency on port 3000');
+  await expect(err3000).toHaveAttribute('aria-pressed', 'false');
+  await expect(err3000).toHaveAttribute('aria-label', '25% 503 error rate on port 3000');
+  await expect(crash3000).not.toHaveAttribute('aria-pressed', /.*/);
+  await expect(crash3000).toHaveAttribute('aria-label', 'Crash port 3000');
+
+  // 3. Chaos toggles preserve focus and update aria-pressed / label
+  await lat3000.focus();
+  await page.keyboard.press('Enter');
+  await expect(lat3000).toHaveAttribute('aria-pressed', 'true');
+  await expect(lat3000).toBeFocused();
+
+  await err3000.focus();
+  await page.keyboard.press('Space');
+  await expect(err3000).toHaveAttribute('aria-pressed', 'true');
+  await expect(err3000).toBeFocused();
+
+  await crash3000.focus();
+  await page.keyboard.press('Enter');
+  await expect(crash3000).toContainText('Recover');
+  await expect(crash3000).toHaveAttribute('aria-label', 'Recover port 3000');
+  await expect(crash3000).not.toHaveAttribute('aria-pressed', /.*/);
+  await expect(crash3000).toBeFocused();
+
+  // 4. Heal unmounts itself and moves focus to the row's chaos-crash button
+  await expect(heal3000).toBeVisible();
+  await heal3000.focus();
+  await page.keyboard.press('Enter');
+  await expect(heal3000).toHaveCount(0);
+  await expect(lat3000).toHaveAttribute('aria-pressed', 'false');
+  await expect(err3000).toHaveAttribute('aria-pressed', 'false');
+  await expect(crash3000).toContainText('Crash');
+  await expect(crash3000).toBeFocused();
+
+  // 5. Open in Client moves focus to #cl-http-url
+  await openClient3000.focus();
+  await page.keyboard.press('Enter');
+  const httpUrlInput = page.locator('#cl-http-url');
+  await expect(httpUrlInput).toHaveValue('http://localhost:3000/');
+  await expect(httpUrlInput).toBeFocused();
+
+  // 6. HTTP response subtabs preserve focus on Enter, Space, and click, and Headers table has semantic headers
+  const previewSubtab = page.locator(
+    '#cl-drawer-body .codelab-subtabs [data-cl-http-tab="preview"]'
+  );
+  const rawSubtab = page.locator('#cl-drawer-body .codelab-subtabs [data-cl-http-tab="raw"]');
+  const headersSubtab = page.locator(
+    '#cl-drawer-body .codelab-subtabs [data-cl-http-tab="headers"]'
+  );
+
+  await previewSubtab.focus();
+  await page.keyboard.press('Enter');
+  await expect(previewSubtab).toBeFocused();
+
+  await page.keyboard.press('ArrowRight');
+  await expect(rawSubtab).toHaveAttribute('aria-selected', 'true');
+  await expect(rawSubtab).toBeFocused();
+
+  await page.keyboard.press('Space');
+  await expect(rawSubtab).toBeFocused();
+
+  await headersSubtab.click();
+  await expect(headersSubtab).toHaveAttribute('aria-selected', 'true');
+  await expect(headersSubtab).toBeFocused();
+
+  const headersTableColThs = page.locator('.codelab-headers-table thead th');
+  await expect(headersTableColThs).toHaveCount(2);
+  await expect(headersTableColThs.nth(0)).toHaveAttribute('scope', 'col');
+  await expect(headersTableColThs.nth(1)).toHaveAttribute('scope', 'col');
+  const headersTableRowThs = page.locator('.codelab-headers-table tbody th.codelab-header-key');
+  await expect(headersTableRowThs).toHaveCount(2);
+  await expect(headersTableRowThs.nth(0)).toHaveAttribute('scope', 'row');
+  await expect(headersTableRowThs.nth(1)).toHaveAttribute('scope', 'row');
+
+  // 7. Stopping a port focuses the next row's Stop button, and stopping the last port falls back to #cl-http-url
+  await stop3000.focus();
+  await page.keyboard.press('Enter');
+  await expect(stop3000).toHaveCount(0);
+  await expect(stop3001).toBeFocused();
+
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.codelab-ports-table')).toHaveCount(0);
+  await expect(httpUrlInput).toBeFocused();
+});

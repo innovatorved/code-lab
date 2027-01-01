@@ -5983,7 +5983,8 @@ code-lab {
 }
 
 .codelab-ports-table th,
-.codelab-net-table th {
+.codelab-net-table th,
+.codelab-headers-table thead th {
   font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;

@@ -357,6 +357,176 @@ async function main() {
     }
   );
 
+  await runTest(
+    '5. TablistController restores focus on Enter and Space when onActivate re-renders the tablist',
+    () => {
+      const TablistController =
+        (CodeLab.CodeLabModular && CodeLab.CodeLabModular.TablistController) ||
+        (globalThis.CodeLabModular && globalThis.CodeLabModular.TablistController);
+      assert.equal(typeof TablistController, 'function', 'TablistController must be exported');
+
+      const host = doc.createElement('div');
+      doc.body.appendChild(host);
+      let focusCalls = [];
+      let renderCount = 0;
+
+      let controller = null;
+      function renderTabs(activeIdx) {
+        if (controller) controller.dispose();
+        renderCount++;
+        host.innerHTML = '';
+        const list = doc.createElement('div');
+        list.setAttribute('role', 'tablist');
+        const labels = ['Preview', 'Raw / JSON', 'Headers'];
+        for (let i = 0; i < labels.length; i++) {
+          const btn = doc.createElement('button');
+          btn.setAttribute('type', 'button');
+          btn.setAttribute('role', 'tab');
+          btn.setAttribute('data-idx', String(i));
+          btn.setAttribute('aria-selected', i === activeIdx ? 'true' : 'false');
+          btn.textContent = labels[i];
+          btn.focus = () => {
+            focusCalls.push({ renderCount, idx: i });
+          };
+          list.appendChild(btn);
+        }
+        host.appendChild(list);
+        controller = new TablistController({
+          container: list,
+          getLiveContainer: () => host.querySelector('[role="tablist"]'),
+          onActivate: (_tab, idx) => {
+            renderTabs(idx);
+          }
+        });
+        return list;
+      }
+
+      try {
+        const list1 = renderTabs(0);
+        const firstTab = list1.querySelectorAll('[role="tab"]')[0];
+        firstTab.dispatchEvent(
+          new DOMEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+        );
+        assert.equal(focusCalls.length, 1, 'Enter must restore focus to the live tab');
+        assert.equal(focusCalls[0].idx, 0);
+        assert.equal(focusCalls[0].renderCount, 2);
+
+        const list2 = host.querySelector('[role="tablist"]');
+        const secondTab = list2.querySelectorAll('[role="tab"]')[1];
+        secondTab.dispatchEvent(
+          new DOMEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+        );
+        assert.equal(focusCalls.length, 2, 'Space must restore focus to the live tab');
+        assert.equal(focusCalls[1].idx, 1);
+        assert.equal(focusCalls[1].renderCount, 3);
+      } finally {
+        if (controller) controller.dispose();
+        host.remove();
+      }
+    }
+  );
+
+  await runTest(
+    '6. Ports panel exposes aria-pressed, port-scoped aria-labels, and semantic table headers',
+    () => {
+      const { host, wb, cleanup } = mountWorkbench();
+      try {
+        wb.portTable.registerServer(3000, {
+          name: 'api-1',
+          fetch: () =>
+            new Response('{"ok":true}', {
+              headers: { 'content-type': 'application/json', 'x-node': '1' }
+            })
+        });
+        wb.portTable.registerServer(3001, {
+          name: 'api-2',
+          fetch: () =>
+            new Response('{"ok":true}', {
+              headers: { 'content-type': 'application/json', 'x-node': '2' }
+            })
+        });
+        wb.httpClientState.activeResponseTab = 'headers';
+        wb.httpClientState.lastResponse = {
+          status: 200,
+          statusText: 'OK',
+          durationMs: 4.2,
+          size: 11,
+          headers: { 'content-type': 'application/json', 'x-node': '1' },
+          body: '{"ok":true}'
+        };
+        wb.switchDrawerTab('ports');
+
+        // 1. .codelab-ports-table column headers have scope="col"
+        const portHeaders = Array.from(host.querySelectorAll('.codelab-ports-table thead th'));
+        assert.equal(portHeaders.length, 6, 'Expected 6 .codelab-ports-table column headers');
+        for (const th of portHeaders) {
+          assert.equal(
+            th.getAttribute('scope'),
+            'col',
+            'Every .codelab-ports-table header must have scope="col"'
+          );
+        }
+
+        // 2. Chaos toggles expose aria-pressed (except crash/recover) & all row buttons have unique port-scoped aria-labels
+        const lat3000 = host.querySelector('[data-cl-action="chaos-latency"][data-port="3000"]');
+        const err3000 = host.querySelector('[data-cl-action="chaos-error"][data-port="3000"]');
+        const crash3000 = host.querySelector('[data-cl-action="chaos-crash"][data-port="3000"]');
+        assert.equal(lat3000.getAttribute('aria-pressed'), 'false');
+        assert.equal(err3000.getAttribute('aria-pressed'), 'false');
+        assert.equal(
+          crash3000.getAttribute('aria-pressed'),
+          null,
+          'chaos-crash omits aria-pressed because its label switches between Crash and Recover'
+        );
+
+        const rowButtons = Array.from(
+          host.querySelectorAll('.codelab-ports-table tbody button[data-cl-action]')
+        );
+        assert.ok(rowButtons.length >= 12, 'Expected row action buttons for both ports');
+        const labels = rowButtons.map((b) => b.getAttribute('aria-label') || '');
+        for (const label of labels) {
+          assert.ok(label.length > 0, 'Every port row button must have an aria-label');
+        }
+        assert.equal(
+          new Set(labels).size,
+          labels.length,
+          'Port row buttons must have unique port-scoped aria-labels across rows'
+        );
+
+        // Toggle latency + crash on 3000 and verify updated ARIA states and Heal label
+        wb.portTable.setChaosRule(3000, { latencyMs: 200, crashed: true });
+        wb._renderDrawerBody();
+        const lat3000Active = host.querySelector(
+          '[data-cl-action="chaos-latency"][data-port="3000"]'
+        );
+        const crash3000Active = host.querySelector(
+          '[data-cl-action="chaos-crash"][data-port="3000"]'
+        );
+        const heal3000 = host.querySelector('[data-cl-action="chaos-heal"][data-port="3000"]');
+        assert.equal(lat3000Active.getAttribute('aria-pressed'), 'true');
+        assert.equal(crash3000Active.getAttribute('aria-pressed'), null);
+        assert.match(crash3000Active.getAttribute('aria-label') || '', /Recover.*3000/);
+        assert.match(heal3000.getAttribute('aria-label') || '', /Heal.*3000/);
+
+        // 3. .codelab-headers-table has <thead> with scope="col" and tbody <th scope="row">
+        const headersColThs = Array.from(host.querySelectorAll('.codelab-headers-table thead th'));
+        assert.equal(headersColThs.length, 2, 'Expected Header and Value column headers');
+        for (const th of headersColThs) {
+          assert.equal(th.getAttribute('scope'), 'col');
+        }
+        const headersRowThs = Array.from(
+          host.querySelectorAll('.codelab-headers-table tbody th.codelab-header-key')
+        );
+        assert.equal(headersRowThs.length, 2, 'Expected <th scope="row"> for each response header');
+        for (const th of headersRowThs) {
+          assert.equal(th.getAttribute('scope'), 'row');
+        }
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
   console.log(`\nAccessibility Regression Suite Complete: ${passed} passed, ${failed} failed\n`);
   if (failed > 0) process.exit(1);
 }

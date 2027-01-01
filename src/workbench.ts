@@ -16107,12 +16107,12 @@ class CodeLabWorkbench {
             <table class="codelab-ports-table">
               <thead>
                 <tr>
-                  <th>Port</th>
-                  <th>Host / URL</th>
-                  <th>Protocol</th>
-                  <th>Process / Service</th>
-                  <th>Status &amp; Chaos</th>
-                  <th style="text-align:right;">Chaos Injection &amp; Actions</th>
+                  <th scope="col">Port</th>
+                  <th scope="col">Host / URL</th>
+                  <th scope="col">Protocol</th>
+                  <th scope="col">Process / Service</th>
+                  <th scope="col">Status &amp; Chaos</th>
+                  <th scope="col" style="text-align:right;">Chaos Injection &amp; Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -16165,14 +16165,14 @@ class CodeLabWorkbench {
                     </td>
                     <td style="text-align:right;white-space:nowrap;">
                       <span class="codelab-chaos-btn-group" title="Inject network faults on port :${s.port}">
-                        <button type="button" class="codelab-btn codelab-btn--sm ${hasLat ? 'codelab-btn--chaos-active' : ''}" data-cl-action="chaos-latency" data-port="${s.port}" title="Toggle +200ms network latency on :${s.port}">+200ms</button>
-                        <button type="button" class="codelab-btn codelab-btn--sm ${hasErr ? 'codelab-btn--chaos-active' : ''}" data-cl-action="chaos-error" data-port="${s.port}" title="Toggle 25% HTTP 503 error rate on :${s.port}">25% 503</button>
-                        <button type="button" class="codelab-btn codelab-btn--sm ${isCrashed ? 'codelab-btn--danger' : ''}" data-cl-action="chaos-crash" data-port="${s.port}" title="Simulate node crash (ECONNREFUSED) on :${s.port}">${isCrashed ? 'Recover' : 'Crash'}</button>
-                        ${hasAnyChaos ? `<button type="button" class="codelab-btn codelab-btn--sm" data-cl-action="chaos-heal" data-port="${s.port}" title="Heal all chaos rules on :${s.port}">Heal</button>` : ''}
+                        <button type="button" class="codelab-btn codelab-btn--sm ${hasLat ? 'codelab-btn--chaos-active' : ''}" data-cl-action="chaos-latency" data-port="${s.port}" aria-pressed="${hasLat ? 'true' : 'false'}" aria-label="+200ms latency on port ${s.port}" title="Toggle +200ms network latency on :${s.port}">+200ms</button>
+                        <button type="button" class="codelab-btn codelab-btn--sm ${hasErr ? 'codelab-btn--chaos-active' : ''}" data-cl-action="chaos-error" data-port="${s.port}" aria-pressed="${hasErr ? 'true' : 'false'}" aria-label="25% 503 error rate on port ${s.port}" title="Toggle 25% HTTP 503 error rate on :${s.port}">25% 503</button>
+                        <button type="button" class="codelab-btn codelab-btn--sm ${isCrashed ? 'codelab-btn--danger' : ''}" data-cl-action="chaos-crash" data-port="${s.port}" aria-label="${isCrashed ? `Recover port ${s.port}` : `Crash port ${s.port}`}" title="Simulate node crash (ECONNREFUSED) on :${s.port}">${isCrashed ? 'Recover' : 'Crash'}</button>
+                        ${hasAnyChaos ? `<button type="button" class="codelab-btn codelab-btn--sm" data-cl-action="chaos-heal" data-port="${s.port}" aria-label="Heal port ${s.port}" title="Heal all chaos rules on :${s.port}">Heal</button>` : ''}
                       </span>
-                      <button type="button" class="codelab-btn codelab-btn--sm codelab-btn--primary" data-cl-action="open-web-preview" data-port="${s.port}" data-cl-port="${s.port}">Preview</button>
-                      <button type="button" class="codelab-btn codelab-btn--sm" data-cl-action="open-port-client" data-port="${s.port}" data-cl-port="${s.port}">Open in Client</button>
-                      <button type="button" class="codelab-btn codelab-btn--sm codelab-btn--danger" data-cl-action="stop-port" data-port="${s.port}" data-cl-port="${s.port}">Stop</button>
+                      <button type="button" class="codelab-btn codelab-btn--sm codelab-btn--primary" data-cl-action="open-web-preview" data-port="${s.port}" data-cl-port="${s.port}" aria-label="Preview port ${s.port}">Preview</button>
+                      <button type="button" class="codelab-btn codelab-btn--sm" data-cl-action="open-port-client" data-port="${s.port}" data-cl-port="${s.port}" aria-label="Open in Client for port ${s.port}">Open in Client</button>
+                      <button type="button" class="codelab-btn codelab-btn--sm codelab-btn--danger" data-cl-action="stop-port" data-port="${s.port}" data-cl-port="${s.port}" aria-label="Stop port ${s.port}">Stop</button>
                     </td>
                   </tr>
                 `;
@@ -16217,11 +16217,17 @@ class CodeLabWorkbench {
       const headerRows = Object.entries(lastRes.headers || {})
         .map(
           ([k, v]) =>
-            `<tr><td class="codelab-header-key">${escapeHtml(k)}:</td><td class="codelab-header-val">${escapeHtml(String(v))}</td></tr>`
+            `<tr><th scope="row" class="codelab-header-key">${escapeHtml(k)}:</th><td class="codelab-header-val">${escapeHtml(String(v))}</td></tr>`
         )
         .join('');
       responseBodyView = `
           <table class="codelab-headers-table">
+            <thead>
+              <tr>
+                <th scope="col">Header</th>
+                <th scope="col">Value</th>
+              </tr>
+            </thead>
             <tbody>
               ${headerRows || '<tr><td colspan="2" style="color:var(--cl-fg-muted);">No headers present</td></tr>'}
             </tbody>
@@ -25659,10 +25665,20 @@ class CodeLabWorkbench {
               this.httpClientState.url = `http://localhost:${port}/`;
             }
             this._renderDrawerBody();
+            const urlInput = this.container && this.container.querySelector('#cl-http-url');
+            if (urlInput && typeof urlInput.focus === 'function') urlInput.focus();
           }
         } else if (action === 'stop-port') {
           const port = Number(actionBtn.dataset.port || actionBtn.dataset.clPort);
           if (port) {
+            const stopBtnsBefore = this.container
+              ? Array.from(
+                  this.container.querySelectorAll(
+                    '.codelab-ports-table [data-cl-action="stop-port"]'
+                  )
+                )
+              : [];
+            const prevStopIdx = stopBtnsBefore.indexOf(actionBtn);
             if (this.portTable && typeof this.portTable.closeServer === 'function') {
               this.portTable.closeServer(port);
             }
@@ -25677,6 +25693,16 @@ class CodeLabWorkbench {
               (p) => Number(typeof p === 'object' ? p.port : p) !== port
             );
             this._renderDrawerBody();
+            if (this.container) {
+              const nextStopBtns = Array.from(
+                this.container.querySelectorAll('.codelab-ports-table [data-cl-action="stop-port"]')
+              );
+              const focusTarget =
+                nextStopBtns.length > 0
+                  ? nextStopBtns[Math.min(Math.max(prevStopIdx, 0), nextStopBtns.length - 1)]
+                  : this.container.querySelector('#cl-http-url');
+              if (focusTarget && typeof focusTarget.focus === 'function') focusTarget.focus();
+            }
           }
         } else if (action === 'http-send') {
           this._sendHttpClientRequest();
@@ -25690,6 +25716,20 @@ class CodeLabWorkbench {
             this.httpClientState.activeResponseTab = nextTab;
           }
           this._renderDrawerBody();
+          if (this.container) {
+            const subtabs = this.container.querySelectorAll(
+              '#cl-drawer-body .codelab-subtabs [role="tab"]'
+            );
+            for (const tab of subtabs) {
+              if (
+                (tab.dataset.tab || tab.dataset.clHttpTab || tab.dataset.httpTab) ===
+                String(nextTab)
+              ) {
+                if (typeof tab.focus === 'function') tab.focus();
+                break;
+              }
+            }
+          }
         } else if (action === 'clear-net-traces') {
           this.lastHttpTrace = [];
           if (this.networkFilter) {
@@ -25780,6 +25820,18 @@ class CodeLabWorkbench {
               this._showToast(`Port :${port} healed (all fault rules cleared)`, 'info');
             }
             this._renderDrawerBody();
+            if (this.container) {
+              const targetAction = action === 'chaos-heal' ? 'chaos-crash' : action;
+              const btns = this.container.querySelectorAll(
+                `.codelab-ports-table [data-cl-action="${targetAction}"]`
+              );
+              for (const btn of btns) {
+                if (Number(btn.dataset.port || btn.dataset.clPort) === port) {
+                  if (typeof btn.focus === 'function') btn.focus();
+                  break;
+                }
+              }
+            }
           }
         } else if (action === 'run-quick-loadtest') {
           const targetPort = this._firstListeningPort() || 3000;
