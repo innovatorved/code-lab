@@ -69,15 +69,57 @@ export interface StoredDirectoryHandleRecord {
   savedAt: number;
 }
 
+export type LocalHistorySource = 'save' | 'autosave' | 'restore';
+
+export interface LocalHistoryEntry {
+  id: string;
+  workspaceId: string;
+  filePath: string;
+  content: string;
+  timestamp: number;
+  label?: string;
+  source?: LocalHistorySource;
+  size: number;
+}
+
+export interface SaveLocalHistoryInput {
+  id?: string;
+  workspaceId: string;
+  filePath: string;
+  content: string;
+  timestamp?: number;
+  label?: string;
+  source?: LocalHistorySource;
+}
+
+export interface SaveLocalHistoryResult {
+  ok: boolean;
+  recorded: boolean;
+  entry?: LocalHistoryEntry;
+  backend: 'indexeddb' | 'memory';
+  reason?: string;
+}
+
+interface StoredLocalHistoryRecord {
+  key: string;
+  workspaceId: string;
+  filePath: string;
+  entries: LocalHistoryEntry[];
+  updatedAt: number;
+}
+
 export const WORKSPACE_REGISTRY_KEY = 'codelab:workspace-registry:v1';
+export const LOCAL_HISTORY_MAX_ENTRIES = 50;
+export const LOCAL_HISTORY_MAX_BYTES = 256 * 1024;
 
 const DEFAULT_DB_NAME = 'codelab_workspace_db';
 const DEFAULT_STORE_NAME = 'projects';
 const DEFAULT_SUMMARY_STORE_NAME = 'project_summaries';
 const DEFAULT_DIRECTORY_HANDLES_STORE_NAME = 'directory_handles';
+const DEFAULT_LOCAL_HISTORY_STORE_NAME = 'local_history';
 const DEFAULT_LS_PREFIX = 'codelab:project:';
 const DEFAULT_LS_SUMMARY_PREFIX = 'codelab:project-summaries:';
-const IDB_SCHEMA_VERSION = 3;
+const IDB_SCHEMA_VERSION = 4;
 const WORKBENCH_STATE_PREFIX = 'sd-codelab-v1:';
 const LEGACY_WORKBENCH_PREFIX = 'codelab_';
 
@@ -561,6 +603,7 @@ export class WorkspaceStorage {
   private readonly storeName: string;
   private readonly summaryStoreName: string;
   private readonly directoryHandlesStoreName: string;
+  private readonly localHistoryStoreName: string;
   private readonly storagePrefix: string;
   private readonly summaryIndexKey: string;
   private readonly preferredBackend?: StorageBackendType;
@@ -568,13 +611,16 @@ export class WorkspaceStorage {
   private hadStorageDegradation = false;
   private readonly memoryStore: Map<string, StoredProject> = new Map();
   private readonly memoryDirectoryHandles: Map<string, StoredDirectoryHandleRecord> = new Map();
+  private readonly memoryLocalHistory: Map<string, LocalHistoryEntry[]> = new Map();
   private dbPromise: Promise<IDBDatabase | null> | null = null;
+  private localHistorySeq = 0;
 
   constructor(options: WorkspaceStorageOptions = {}) {
     this.dbName = options.dbName || DEFAULT_DB_NAME;
     this.storeName = options.storeName || DEFAULT_STORE_NAME;
     this.summaryStoreName = DEFAULT_SUMMARY_STORE_NAME;
     this.directoryHandlesStoreName = DEFAULT_DIRECTORY_HANDLES_STORE_NAME;
+    this.localHistoryStoreName = DEFAULT_LOCAL_HISTORY_STORE_NAME;
     this.storagePrefix = options.storagePrefix || DEFAULT_LS_PREFIX;
     this.summaryIndexKey = `${DEFAULT_LS_SUMMARY_PREFIX}${this.storagePrefix}`;
     this.preferredBackend = options.preferredBackend;
@@ -609,6 +655,9 @@ export class WorkspaceStorage {
           }
           if (!db.objectStoreNames.contains(this.directoryHandlesStoreName)) {
             db.createObjectStore(this.directoryHandlesStoreName, { keyPath: 'labId' });
+          }
+          if (!db.objectStoreNames.contains(this.localHistoryStoreName)) {
+            db.createObjectStore(this.localHistoryStoreName, { keyPath: 'key' });
           }
         };
         req.onsuccess = () => {
@@ -646,6 +695,20 @@ export class WorkspaceStorage {
         db.objectStoreNames &&
         typeof db.objectStoreNames.contains === 'function' &&
         db.objectStoreNames.contains(this.directoryHandlesStoreName)
+      );
+    } catch (err) {
+      const _ignored = err;
+      void _ignored;
+      return false;
+    }
+  }
+
+  private hasLocalHistoryStore(db: IDBDatabase): boolean {
+    try {
+      return Boolean(
+        db.objectStoreNames &&
+        typeof db.objectStoreNames.contains === 'function' &&
+        db.objectStoreNames.contains(this.localHistoryStoreName)
       );
     } catch (err) {
       const _ignored = err;
@@ -1242,6 +1305,243 @@ export class WorkspaceStorage {
 
     return existed;
   }
+
+  private makeLocalHistoryKey(workspaceId: string, filePath: string): string {
+    return `${workspaceId}\0${filePath}`;
+  }
+
+  private measureUtf8Bytes(text: string): number {
+    try {
+      if (typeof TextEncoder !== 'undefined') {
+        return new TextEncoder().encode(text).byteLength;
+      }
+    } catch (err) {
+      const _ignored = err;
+      void _ignored;
+    }
+    return text.length * 2;
+  }
+
+  private normalizeLocalHistoryEntries(
+    raw: unknown,
+    workspaceId: string,
+    filePath: string
+  ): LocalHistoryEntry[] {
+    if (!Array.isArray(raw)) return [];
+    const normalized: LocalHistoryEntry[] = [];
+    for (const item of raw) {
+      if (!isPlainRecord(item)) continue;
+      if (typeof item.id !== 'string' || !item.id.trim()) continue;
+      if (typeof item.content !== 'string') continue;
+      const ts =
+        typeof item.timestamp === 'number' && Number.isFinite(item.timestamp) ? item.timestamp : 0;
+      const size =
+        typeof item.size === 'number' && Number.isFinite(item.size) && item.size >= 0
+          ? item.size
+          : this.measureUtf8Bytes(item.content);
+      const source: LocalHistorySource =
+        item.source === 'autosave' || item.source === 'restore' ? item.source : 'save';
+      normalized.push({
+        id: item.id,
+        workspaceId:
+          typeof item.workspaceId === 'string' && item.workspaceId.trim()
+            ? item.workspaceId
+            : workspaceId,
+        filePath:
+          typeof item.filePath === 'string' && item.filePath.trim() ? item.filePath : filePath,
+        content: item.content,
+        timestamp: ts,
+        ...(typeof item.label === 'string' && item.label.trim() ? { label: item.label } : {}),
+        source,
+        size
+      });
+    }
+    normalized.sort((a, b) => b.timestamp - a.timestamp);
+    return normalized.slice(0, LOCAL_HISTORY_MAX_ENTRIES);
+  }
+
+  public async listLocalHistory(
+    workspaceId: string,
+    filePath: string
+  ): Promise<LocalHistoryEntry[]> {
+    const cleanWs = typeof workspaceId === 'string' ? workspaceId.trim() : '';
+    const cleanPath = typeof filePath === 'string' ? filePath.trim().replace(/^\/+/, '') : '';
+    if (!cleanWs || !cleanPath) return [];
+    const key = this.makeLocalHistoryKey(cleanWs, cleanPath);
+
+    if (this.preferredBackend !== 'memory' && isIndexedDbAvailable()) {
+      const db = await this.openIdb();
+      if (db && this.hasLocalHistoryStore(db)) {
+        const loaded = await new Promise<LocalHistoryEntry[] | null>((resolve) => {
+          try {
+            const tx = db.transaction(this.localHistoryStoreName, 'readonly');
+            const store = tx.objectStore(this.localHistoryStoreName);
+            const req = store.get(key);
+            req.onsuccess = () => {
+              const raw = req.result as StoredLocalHistoryRecord | undefined;
+              if (raw && Array.isArray(raw.entries)) {
+                resolve(this.normalizeLocalHistoryEntries(raw.entries, cleanWs, cleanPath));
+              } else {
+                resolve(null);
+              }
+            };
+            req.onerror = () => resolve(null);
+          } catch (err) {
+            const _ignored = err;
+            void _ignored;
+            resolve(null);
+          }
+        });
+        if (loaded) {
+          this.memoryLocalHistory.set(key, loaded.slice());
+          return loaded.map((entry) => ({ ...entry }));
+        }
+      }
+    }
+
+    const mem = this.memoryLocalHistory.get(key) ?? [];
+    return mem.map((entry) => ({ ...entry }));
+  }
+
+  public async saveLocalHistoryEntry(
+    input: SaveLocalHistoryInput
+  ): Promise<SaveLocalHistoryResult> {
+    const cleanWs = input && typeof input.workspaceId === 'string' ? input.workspaceId.trim() : '';
+    const cleanPath =
+      input && typeof input.filePath === 'string' ? input.filePath.trim().replace(/^\/+/, '') : '';
+    if (!cleanWs || !cleanPath || typeof input.content !== 'string') {
+      return {
+        ok: false,
+        recorded: false,
+        backend: 'memory',
+        reason: 'Invalid local history entry parameters'
+      };
+    }
+
+    const size = this.measureUtf8Bytes(input.content);
+    const canUseIdb = this.preferredBackend !== 'memory' && isIndexedDbAvailable();
+    if (size > LOCAL_HISTORY_MAX_BYTES) {
+      return {
+        ok: true,
+        recorded: false,
+        backend: canUseIdb ? 'indexeddb' : 'memory',
+        reason: `File exceeds ${LOCAL_HISTORY_MAX_BYTES} byte Local History limit`
+      };
+    }
+
+    const existing = await this.listLocalHistory(cleanWs, cleanPath);
+    if (existing.length > 0 && existing[0].content === input.content) {
+      return {
+        ok: true,
+        recorded: false,
+        entry: { ...existing[0] },
+        backend: canUseIdb ? 'indexeddb' : 'memory',
+        reason: 'Identical to latest snapshot'
+      };
+    }
+
+    const timestamp =
+      typeof input.timestamp === 'number' && Number.isFinite(input.timestamp)
+        ? input.timestamp
+        : Date.now();
+    this.localHistorySeq += 1;
+    const source: LocalHistorySource =
+      input.source === 'autosave' || input.source === 'restore' ? input.source : 'save';
+    const entry: LocalHistoryEntry = {
+      id:
+        typeof input.id === 'string' && input.id.trim()
+          ? input.id.trim()
+          : `lh_${timestamp}_${this.localHistorySeq}`,
+      workspaceId: cleanWs,
+      filePath: cleanPath,
+      content: input.content,
+      timestamp,
+      ...(typeof input.label === 'string' && input.label.trim()
+        ? { label: input.label.trim() }
+        : {}),
+      source,
+      size
+    };
+
+    const nextEntries = [entry, ...existing]
+      .sort((a, b) => b.timestamp - a.timestamp)
+      .slice(0, LOCAL_HISTORY_MAX_ENTRIES);
+    const key = this.makeLocalHistoryKey(cleanWs, cleanPath);
+    this.memoryLocalHistory.set(key, nextEntries.slice());
+
+    if (canUseIdb) {
+      const db = await this.openIdb();
+      if (db && this.hasLocalHistoryStore(db)) {
+        const record: StoredLocalHistoryRecord = {
+          key,
+          workspaceId: cleanWs,
+          filePath: cleanPath,
+          entries: nextEntries,
+          updatedAt: timestamp
+        };
+        const idbResult = await new Promise<{ ok: boolean; reason?: string }>((resolve) => {
+          try {
+            const tx = db.transaction(this.localHistoryStoreName, 'readwrite');
+            const store = tx.objectStore(this.localHistoryStoreName);
+            const req = store.put(record);
+            req.onsuccess = () => resolve({ ok: true });
+            req.onerror = () =>
+              resolve({
+                ok: false,
+                reason: formatStorageError(req.error, 'IndexedDB local_history write failed')
+              });
+          } catch (err) {
+            resolve({
+              ok: false,
+              reason: formatStorageError(err, 'IndexedDB local_history transaction failed')
+            });
+          }
+        });
+        if (idbResult.ok) {
+          return { ok: true, recorded: true, entry: { ...entry }, backend: 'indexeddb' };
+        }
+        return {
+          ok: true,
+          recorded: true,
+          entry: { ...entry },
+          backend: 'memory',
+          reason: idbResult.reason
+        };
+      }
+    }
+
+    return { ok: true, recorded: true, entry: { ...entry }, backend: 'memory' };
+  }
+
+  public async clearLocalHistory(workspaceId: string, filePath: string): Promise<boolean> {
+    const cleanWs = typeof workspaceId === 'string' ? workspaceId.trim() : '';
+    const cleanPath = typeof filePath === 'string' ? filePath.trim().replace(/^\/+/, '') : '';
+    if (!cleanWs || !cleanPath) return false;
+    const key = this.makeLocalHistoryKey(cleanWs, cleanPath);
+    let existed = this.memoryLocalHistory.delete(key);
+
+    if (this.preferredBackend !== 'memory' && isIndexedDbAvailable()) {
+      const db = await this.openIdb();
+      if (db && this.hasLocalHistoryStore(db)) {
+        const idbDeleted = await new Promise<boolean>((resolve) => {
+          try {
+            const tx = db.transaction(this.localHistoryStoreName, 'readwrite');
+            const store = tx.objectStore(this.localHistoryStoreName);
+            const req = store.delete(key);
+            req.onsuccess = () => resolve(true);
+            req.onerror = () => resolve(false);
+          } catch (err) {
+            const _ignored = err;
+            void _ignored;
+            resolve(false);
+          }
+        });
+        existed = existed || idbDeleted;
+      }
+    }
+
+    return existed;
+  }
 }
 
 export function createWorkspaceStorage(options: WorkspaceStorageOptions = {}): WorkspaceStorage {
@@ -1250,6 +1550,8 @@ export function createWorkspaceStorage(options: WorkspaceStorageOptions = {}): W
 
 export const CodeLabWorkspaceStorage = {
   WORKSPACE_REGISTRY_KEY,
+  LOCAL_HISTORY_MAX_ENTRIES,
+  LOCAL_HISTORY_MAX_BYTES,
   WorkspaceStorage,
   createWorkspaceStorage,
   listWorkspaces,

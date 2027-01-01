@@ -1432,6 +1432,35 @@ export interface WorkspaceProjectSummary {
   fileCount: number;
 }
 
+export interface LocalHistoryEntry {
+  id: string;
+  workspaceId: string;
+  filePath: string;
+  content: string;
+  timestamp: number;
+  label?: string;
+  source?: 'save' | 'autosave' | 'restore';
+  size: number;
+}
+
+export interface SaveLocalHistoryInput {
+  id?: string;
+  workspaceId: string;
+  filePath: string;
+  content: string;
+  timestamp?: number;
+  label?: string;
+  source?: 'save' | 'autosave' | 'restore';
+}
+
+export interface SaveLocalHistoryResult {
+  ok: boolean;
+  recorded: boolean;
+  entry?: LocalHistoryEntry;
+  backend: 'indexeddb' | 'memory';
+  reason?: string;
+}
+
 export declare class WorkspaceStorage {
   constructor(options?: Record<string, unknown>);
   getBackendType(): 'indexeddb' | 'localstorage' | 'memory';
@@ -1439,9 +1468,14 @@ export declare class WorkspaceStorage {
   loadProject(id: string): Promise<WorkspaceProjectData | null>;
   listProjects(): Promise<WorkspaceProjectSummary[]>;
   deleteProject(id: string): Promise<boolean>;
+  listLocalHistory(workspaceId: string, filePath: string): Promise<LocalHistoryEntry[]>;
+  saveLocalHistoryEntry(input: SaveLocalHistoryInput): Promise<SaveLocalHistoryResult>;
+  clearLocalHistory(workspaceId: string, filePath: string): Promise<boolean>;
 }
 export declare function createWorkspaceStorage(options?: Record<string, unknown>): WorkspaceStorage;
 export declare const CodeLabStorage: {
+  LOCAL_HISTORY_MAX_ENTRIES: number;
+  LOCAL_HISTORY_MAX_BYTES: number;
   WorkspaceStorage: typeof WorkspaceStorage;
   createWorkspaceStorage: typeof createWorkspaceStorage;
 };

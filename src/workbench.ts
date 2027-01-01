@@ -2395,6 +2395,12 @@ class CodeLabWorkbench {
     this._documentSymbolParseCount = 0;
     this._lastOutlineRenderState = null;
     this._lastTimelineRenderState = null;
+    this._timelineFilters = { git: true, local: true };
+    this._localHistoryCache = new Map();
+    this._localHistoryLoadedKeys = new Set();
+    this._localHistoryPendingLoads = new Map();
+    this._localHistorySeq = 0;
+    this._localHistoryFallbackStorage = null;
     this._lastBreadcrumbsRenderState = null;
     this._lastSecondaryBreadcrumbsRenderState = null;
     this._statusBarDomCache = null;
@@ -6672,10 +6678,24 @@ class CodeLabWorkbench {
           this._markFileDirty(targetFile);
           void this._syncFileToLocalDisk(targetFile, this.files[targetFile]);
         }
+        this._recordLocalHistorySnapshot(targetFile, this.files[targetFile], {
+          source: manual ? 'save' : 'autosave',
+          label: manual ? 'File Saved' : 'Auto Saved'
+        });
       } else {
         this._syncFilesToShellVfs();
         if (hasLocalBackend) {
           void this._syncAllDirtyFilesToLocalDisk(saveAll);
+        }
+        if (saveAll && this.files && typeof this.files === 'object') {
+          for (const rel of Object.keys(this.files)) {
+            if (typeof this.files[rel] === 'string') {
+              this._recordLocalHistorySnapshot(rel, this.files[rel], {
+                source: manual ? 'save' : 'autosave',
+                label: manual ? 'File Saved' : 'Auto Saved'
+              });
+            }
+          }
         }
       }
       if (!this._savedSnapshot) this._savedSnapshot = {};
@@ -6728,6 +6748,10 @@ class CodeLabWorkbench {
       }
       if (!this._savedSnapshot) this._savedSnapshot = {};
       this._savedSnapshot[clean] = this.files[clean];
+      this._recordLocalHistorySnapshot(clean, this.files[clean], {
+        source: 'save',
+        label: 'File Saved'
+      });
     }
     if (!hasLocalBackend) {
       this._clearFileDirty(clean);
@@ -9758,7 +9782,14 @@ class CodeLabWorkbench {
                     <div class="codelab-explorer-section__body" id="cl-explorer-outline-body"></div>
                   </details>
                   <details class="codelab-explorer-section" id="cl-explorer-timeline">
-                    <summary class="codelab-explorer-section__summary"><span>Timeline</span></summary>
+                    <summary class="codelab-explorer-section__summary codelab-timeline-summary">
+                      <span class="codelab-timeline-summary__title">Timeline</span>
+                      <span class="codelab-timeline-summary__actions" role="group" aria-label="Timeline filters and actions">
+                        <button type="button" class="codelab-explorer__btn codelab-timeline-filter-btn active" id="cl-timeline-filter-git" data-cl-action="timeline-toggle-filter" data-timeline-provider="git" aria-pressed="true" title="Toggle Git History" aria-label="Toggle Git History">Git</button>
+                        <button type="button" class="codelab-explorer__btn codelab-timeline-filter-btn active" id="cl-timeline-filter-local" data-cl-action="timeline-toggle-filter" data-timeline-provider="local" aria-pressed="true" title="Toggle Local History" aria-label="Toggle Local History">Local</button>
+                        <button type="button" class="codelab-explorer__btn codelab-timeline-clear-btn" id="cl-timeline-clear-local" data-cl-action="timeline-clear-local" title="Clear Local History for Active File" aria-label="Clear Local History for Active File">${CL_ICONS.trash}</button>
+                      </span>
+                    </summary>
                     <div class="codelab-explorer-section__body" id="cl-explorer-timeline-body"></div>
                   </details>
                 </div>
@@ -17633,33 +17664,571 @@ class CodeLabWorkbench {
     };
   }
 
+  _getLocalHistoryStorage() {
+    const persistAllowed =
+      this.persistState !== false && !(this.options && this.options.persistState === false);
+    const wsMod = this._getWorkspaceStorageMod();
+    if (!wsMod || typeof wsMod.createWorkspaceStorage !== 'function') {
+      return null;
+    }
+    if (!persistAllowed) {
+      if (!this._localHistoryFallbackStorage) {
+        try {
+          this._localHistoryFallbackStorage = wsMod.createWorkspaceStorage({
+            preferredBackend: 'memory'
+          });
+        } catch (err) {
+          this.logger.debug('In-memory Local History storage init skipped.', err);
+          return null;
+        }
+      }
+      return this._localHistoryFallbackStorage;
+    }
+    if (!this._idbStorage) {
+      try {
+        this._idbStorage = wsMod.createWorkspaceStorage();
+      } catch (err) {
+        this.logger.debug('WorkspaceStorage initialization skipped for Local History.', err);
+        return null;
+      }
+    }
+    return this._idbStorage;
+  }
+
+  _makeLocalHistoryCacheKey(relPath) {
+    const cleanRel = this._normalizeWorkspaceRelPath(relPath || '');
+    if (!cleanRel) return '';
+    const wsId = String(this.labId || 'default');
+    return `${wsId}\0${cleanRel}`;
+  }
+
+  _measureLocalHistoryBytes(text) {
+    try {
+      if (typeof TextEncoder !== 'undefined') {
+        return new TextEncoder().encode(String(text || '')).byteLength;
+      }
+    } catch (err) {
+      this.logger.debug('TextEncoder byte measurement fallback.', err);
+    }
+    return String(text || '').length * 2;
+  }
+
+  _getCachedLocalHistory(relPath) {
+    const key = this._makeLocalHistoryCacheKey(relPath);
+    if (!key || !this._localHistoryCache) return [];
+    const list = this._localHistoryCache.get(key);
+    return Array.isArray(list) ? list.slice() : [];
+  }
+
+  _mergeLocalHistoryEntries(primary, secondary) {
+    const byId = new Map();
+    for (const item of [...(primary || []), ...(secondary || [])]) {
+      if (!item || typeof item.id !== 'string') continue;
+      if (!byId.has(item.id)) {
+        byId.set(item.id, item);
+      }
+    }
+    const merged = Array.from(byId.values()).sort(
+      (a, b) => Number(b.timestamp || 0) - Number(a.timestamp || 0)
+    );
+    const maxEntries =
+      (this._getWorkspaceStorageMod() &&
+        this._getWorkspaceStorageMod().LOCAL_HISTORY_MAX_ENTRIES) ||
+      50;
+    return merged.slice(0, maxEntries);
+  }
+
+  _ensureLocalHistoryLoaded(relPath) {
+    const cleanRel = this._normalizeWorkspaceRelPath(relPath || '');
+    if (!cleanRel) return Promise.resolve([]);
+    const key = this._makeLocalHistoryCacheKey(cleanRel);
+    if (!key) return Promise.resolve([]);
+    if (this._localHistoryLoadedKeys && this._localHistoryLoadedKeys.has(key)) {
+      return Promise.resolve(this._getCachedLocalHistory(cleanRel));
+    }
+    if (this._localHistoryPendingLoads && this._localHistoryPendingLoads.has(key)) {
+      return this._localHistoryPendingLoads.get(key);
+    }
+    const storage = this._getLocalHistoryStorage();
+    if (!storage || typeof storage.listLocalHistory !== 'function') {
+      if (this._localHistoryLoadedKeys) this._localHistoryLoadedKeys.add(key);
+      return Promise.resolve(this._getCachedLocalHistory(cleanRel));
+    }
+    const wsId = String(this.labId || 'default');
+    const promise = Promise.resolve(storage.listLocalHistory(wsId, cleanRel))
+      .then((persisted) => {
+        if (this._destroyed) return [];
+        const existing = this._localHistoryCache.get(key) || [];
+        const merged = this._mergeLocalHistoryEntries(existing, persisted || []);
+        this._localHistoryCache.set(key, merged);
+        this._localHistoryLoadedKeys.add(key);
+        this._localHistoryPendingLoads.delete(key);
+        const focused = this.getFocusedFile ? this.getFocusedFile() : this.activeFile;
+        if (this._normalizeWorkspaceRelPath(focused || '') === cleanRel) {
+          this._renderExplorerTimeline();
+        }
+        return merged.slice();
+      })
+      .catch((err) => {
+        this._localHistoryPendingLoads.delete(key);
+        this.logger.debug('Async Local History load skipped.', err);
+        return this._getCachedLocalHistory(cleanRel);
+      });
+    this._localHistoryPendingLoads.set(key, promise);
+    return promise;
+  }
+
+  _recordLocalHistorySnapshot(relPath, content, opts: any = {}) {
+    const cleanRel = this._normalizeWorkspaceRelPath(relPath || '');
+    if (!cleanRel || typeof content !== 'string') return null;
+    const wsMod = this._getWorkspaceStorageMod();
+    const maxBytes = (wsMod && wsMod.LOCAL_HISTORY_MAX_BYTES) || 256 * 1024;
+    const maxEntries = (wsMod && wsMod.LOCAL_HISTORY_MAX_ENTRIES) || 50;
+    const size = this._measureLocalHistoryBytes(content);
+    if (size > maxBytes) {
+      return null;
+    }
+    const key = this._makeLocalHistoryCacheKey(cleanRel);
+    if (!key) return null;
+    const existing = this._localHistoryCache.get(key) || [];
+    if (existing.length > 0 && existing[0].content === content) {
+      return null;
+    }
+    const timestamp =
+      typeof opts.timestamp === 'number' && Number.isFinite(opts.timestamp)
+        ? opts.timestamp
+        : Date.now();
+    this._localHistorySeq = (this._localHistorySeq || 0) + 1;
+    const source = opts.source === 'autosave' || opts.source === 'restore' ? opts.source : 'save';
+    const label =
+      typeof opts.label === 'string' && opts.label.trim()
+        ? opts.label.trim()
+        : source === 'restore'
+          ? 'Before Restore'
+          : source === 'autosave'
+            ? 'Auto Saved'
+            : 'File Saved';
+    const wsId = String(this.labId || 'default');
+    const entry = {
+      id: `lh_${timestamp}_${this._localHistorySeq}`,
+      workspaceId: wsId,
+      filePath: cleanRel,
+      content,
+      timestamp,
+      label,
+      source,
+      size
+    };
+    const nextList = [entry, ...existing]
+      .sort((a, b) => Number(b.timestamp || 0) - Number(a.timestamp || 0))
+      .slice(0, maxEntries);
+    this._localHistoryCache.set(key, nextList);
+
+    const storage = this._getLocalHistoryStorage();
+    if (storage && typeof storage.saveLocalHistoryEntry === 'function') {
+      Promise.resolve(
+        storage.saveLocalHistoryEntry({
+          id: entry.id,
+          workspaceId: wsId,
+          filePath: cleanRel,
+          content,
+          timestamp,
+          label,
+          source
+        })
+      ).catch((err) => {
+        this.logger.debug('Async Local History persist skipped.', err);
+      });
+    }
+
+    const focused = this.getFocusedFile ? this.getFocusedFile() : this.activeFile;
+    if (this._normalizeWorkspaceRelPath(focused || '') === cleanRel) {
+      this._renderExplorerTimeline();
+    }
+    return entry;
+  }
+
+  getLocalHistory(relPath: any = null) {
+    const cleanRel = this._normalizeWorkspaceRelPath(
+      relPath || (this.getFocusedFile ? this.getFocusedFile() : this.activeFile) || ''
+    );
+    if (!cleanRel) return [];
+    return this._getCachedLocalHistory(cleanRel);
+  }
+
+  loadLocalHistory(relPath: any = null) {
+    const cleanRel = this._normalizeWorkspaceRelPath(
+      relPath || (this.getFocusedFile ? this.getFocusedFile() : this.activeFile) || ''
+    );
+    if (!cleanRel) return Promise.resolve([]);
+    return this._ensureLocalHistoryLoaded(cleanRel);
+  }
+
+  clearLocalHistory(relPath: any = null) {
+    const cleanRel = this._normalizeWorkspaceRelPath(
+      relPath || (this.getFocusedFile ? this.getFocusedFile() : this.activeFile) || ''
+    );
+    if (!cleanRel) return Promise.resolve(false);
+    const key = this._makeLocalHistoryCacheKey(cleanRel);
+    const hadCached = Boolean(
+      key && this._localHistoryCache && (this._localHistoryCache.get(key) || []).length > 0
+    );
+    if (key && this._localHistoryCache) {
+      this._localHistoryCache.set(key, []);
+    }
+    if (key && this._localHistoryLoadedKeys) {
+      this._localHistoryLoadedKeys.add(key);
+    }
+    const storage = this._getLocalHistoryStorage();
+    const wsId = String(this.labId || 'default');
+    const clearPromise =
+      storage && typeof storage.clearLocalHistory === 'function'
+        ? Promise.resolve(storage.clearLocalHistory(wsId, cleanRel)).catch((err) => {
+            this.logger.debug('Async Local History clear skipped.', err);
+            return false;
+          })
+        : Promise.resolve(hadCached);
+    this._renderExplorerTimeline();
+    if (typeof this._showToast === 'function') {
+      this._showToast(`Cleared Local History for ${cleanRel}`);
+    }
+    return clearPromise.then((cleared) => Boolean(cleared || hadCached));
+  }
+
+  getFileGitLog(relPath: any = null, limit = 25) {
+    const cleanRel = this._normalizeWorkspaceRelPath(
+      relPath || (this.getFocusedFile ? this.getFocusedFile() : this.activeFile) || ''
+    );
+    if (!cleanRel) return [];
+    const gs = this._getGitState();
+    if (!gs || !Array.isArray(gs.commits) || gs.commits.length === 0) return [];
+    const scmMod = root.CodeLabScm;
+    const max = Math.max(1, Number(limit) || 25);
+    const matched = [];
+    for (let i = 0; i < gs.commits.length && matched.length < max; i++) {
+      const c = gs.commits[i];
+      if (!c || !c.hash) continue;
+      let fileEntry = null;
+      if (scmMod && typeof scmMod.getCommitDetails === 'function') {
+        const details = scmMod.getCommitDetails(gs, c.hash);
+        if (details && details.ok && Array.isArray(details.files)) {
+          fileEntry = details.files.find((f) => f && f.path === cleanRel) || null;
+        }
+      } else {
+        const parent = i + 1 < gs.commits.length ? gs.commits[i + 1] : null;
+        const currFiles = c.files || {};
+        const parentFiles = (parent && parent.files) || {};
+        const inCurr = Object.hasOwn(currFiles, cleanRel);
+        const inParent = Object.hasOwn(parentFiles, cleanRel);
+        const oldText = inParent ? String(parentFiles[cleanRel] ?? '') : '';
+        const newText = inCurr ? String(currFiles[cleanRel] ?? '') : '';
+        if (!inParent && inCurr) {
+          fileEntry = { path: cleanRel, status: 'A', oldText: '', newText };
+        } else if (inParent && !inCurr) {
+          fileEntry = { path: cleanRel, status: 'D', oldText, newText: '' };
+        } else if (inCurr && oldText !== newText) {
+          fileEntry = { path: cleanRel, status: 'M', oldText, newText };
+        }
+      }
+      if (!fileEntry) continue;
+      matched.push({
+        hash: String(c.hash || ''),
+        message: String(c.message || ''),
+        author: String(c.author || 'CodeLab Developer <dev@codelab.internal>'),
+        date: String(c.date || ''),
+        timestamp: Number(c.timestamp || 0),
+        status: fileEntry.status,
+        oldText: fileEntry.oldText,
+        newText: fileEntry.newText
+      });
+    }
+    return matched;
+  }
+
+  _formatTimelineTimestamp(ts) {
+    const num = Number(ts || 0);
+    if (!Number.isFinite(num) || num <= 0) return '';
+    try {
+      const d = new Date(num);
+      const now = new Date();
+      const sameDay =
+        d.getFullYear() === now.getFullYear() &&
+        d.getMonth() === now.getMonth() &&
+        d.getDate() === now.getDate();
+      if (sameDay) {
+        return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      }
+      return d.toLocaleString([], {
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+    } catch (_err) {
+      void _err;
+      return '';
+    }
+  }
+
+  toggleTimelineFilter(provider) {
+    if (provider !== 'git' && provider !== 'local') return false;
+    if (!this._timelineFilters) this._timelineFilters = { git: true, local: true };
+    this._timelineFilters[provider] = !this._timelineFilters[provider];
+    this._renderExplorerTimeline();
+    return this._timelineFilters[provider];
+  }
+
+  openLocalHistoryDiff(relPath, entryId) {
+    const cleanRel = this._normalizeWorkspaceRelPath(
+      relPath || (this.getFocusedFile ? this.getFocusedFile() : this.activeFile) || ''
+    );
+    const cleanId = String(entryId || '').trim();
+    if (!cleanRel || !cleanId) return false;
+    const entries = this._getCachedLocalHistory(cleanRel);
+    const entry = entries.find((e) => e && e.id === cleanId);
+    if (!entry) return false;
+    const currentText = Object.hasOwn(this.files, cleanRel)
+      ? String(this.files[cleanRel] ?? '')
+      : '';
+    const timeStr = this._formatTimelineTimestamp(entry.timestamp);
+    const label = entry.label || 'Local Save';
+    return this.openScmDiff(cleanRel, {
+      localHistoryId: entry.id,
+      leftText: entry.content,
+      rightText: currentText,
+      leftLabel: timeStr ? `${label} (${timeStr})` : label,
+      rightLabel: `Current: ${cleanRel}`,
+      readOnly: true
+    });
+  }
+
+  _restoreFileContent(relPath, content, sourceLabel) {
+    const cleanRel = this._normalizeWorkspaceRelPath(relPath || '');
+    if (!cleanRel || typeof content !== 'string') return false;
+    if (Object.hasOwn(this.files, cleanRel) && typeof this.files[cleanRel] === 'string') {
+      this._recordLocalHistorySnapshot(cleanRel, this.files[cleanRel], {
+        source: 'restore',
+        label: 'Before Restore'
+      });
+    }
+    this.files[cleanRel] = content;
+    this._vfsWriteFile(cleanRel, content);
+    const hasLocalBackend = Boolean(this._localFolderBackend);
+    if (hasLocalBackend) {
+      this._markFileDirty(cleanRel);
+      void this._syncFileToLocalDisk(cleanRel, content);
+    } else {
+      if (!this._savedSnapshot) this._savedSnapshot = {};
+      this._savedSnapshot[cleanRel] = content;
+      this._clearFileDirty(cleanRel);
+    }
+    if (this._activeScmDiffFile === cleanRel) {
+      this._activeScmDiffFile = null;
+      this._activeScmDiffStaged = false;
+      this._activeScmDiffOptions = null;
+      if (this._scmDiffManager && typeof this._scmDiffManager.closeInlineDiff === 'function') {
+        try {
+          this._scmDiffManager.closeInlineDiff();
+        } catch (_err) {
+          void _err;
+        }
+      }
+    }
+    if (
+      cleanRel === '.codelab/settings.json' ||
+      cleanRel === '.codelab/tasks.json' ||
+      cleanRel === '.codelab/keybindings.json'
+    ) {
+      this._syncDotCodelabConfig({ isInitialMount: false });
+    } else if (typeof this._lintFile === 'function') {
+      this._lintFile(cleanRel);
+    }
+    this._syncAllModels();
+    if (this.activeFile === cleanRel && this.container && !this.editor) {
+      const fb = this.container.querySelector('#cl-fallback-editor');
+      if (fb) fb.value = content;
+      const sqlTa = this.container.querySelector('#cl-sql-editor-host .cl-sql-textarea');
+      if (sqlTa) sqlTa.value = content;
+    }
+    this._saveState({ flushFiles: true, preserveDirtyForLocalDisk: hasLocalBackend });
+    this._updateEditorGitGutter();
+    this._syncActiveFileToView();
+    this._renderFileLists();
+    if (this.activeSidebarView === 'scm') {
+      this._renderScmSidebar();
+    }
+    this._renderExplorerTimeline();
+    this._updateStatusBar();
+    if (typeof this._showToast === 'function') {
+      this._showToast(`Restored ${cleanRel} from ${sourceLabel}`);
+    }
+    return true;
+  }
+
+  restoreLocalHistoryEntry(relPath, entryId) {
+    const cleanRel = this._normalizeWorkspaceRelPath(
+      relPath || (this.getFocusedFile ? this.getFocusedFile() : this.activeFile) || ''
+    );
+    const cleanId = String(entryId || '').trim();
+    if (!cleanRel || !cleanId) return false;
+    const entries = this._getCachedLocalHistory(cleanRel);
+    const entry = entries.find((e) => e && e.id === cleanId);
+    if (!entry) return false;
+    const timeStr = this._formatTimelineTimestamp(entry.timestamp);
+    const label = entry.label || 'Local History';
+    return this._restoreFileContent(
+      cleanRel,
+      entry.content,
+      timeStr ? `${label} (${timeStr})` : label
+    );
+  }
+
+  restoreGitCommitFile(commitHash, relPath) {
+    const cleanHash = String(commitHash || '').trim();
+    const cleanRel = this._normalizeWorkspaceRelPath(
+      relPath || (this.getFocusedFile ? this.getFocusedFile() : this.activeFile) || ''
+    );
+    if (!cleanHash || !cleanRel) return false;
+    const gs = this._getGitState();
+    const scmMod = root.CodeLabScm;
+    if (!gs) return false;
+    let targetContent = null;
+    if (scmMod && typeof scmMod.getCommitDetails === 'function') {
+      const details = scmMod.getCommitDetails(gs, cleanHash);
+      const fileEntry =
+        details && details.ok ? details.files.find((f) => f && f.path === cleanRel) : null;
+      if (fileEntry) {
+        targetContent = fileEntry.status === 'D' ? fileEntry.oldText : fileEntry.newText;
+      }
+    }
+    if (targetContent === null && Array.isArray(gs.commits)) {
+      const commit = gs.commits.find(
+        (c) => c && (c.hash === cleanHash || String(c.hash || '').startsWith(cleanHash))
+      );
+      if (commit && commit.files && Object.hasOwn(commit.files, cleanRel)) {
+        targetContent = String(commit.files[cleanRel] ?? '');
+      }
+    }
+    if (typeof targetContent !== 'string') return false;
+    return this._restoreFileContent(cleanRel, targetContent, `commit ${cleanHash.slice(0, 7)}`);
+  }
+
   _renderExplorerTimeline() {
     if (!this.container || typeof this.container.querySelector !== 'function') return;
     const timelineBody = this.container.querySelector('#cl-explorer-timeline-body');
     if (!timelineBody) return;
-    const commits = typeof this.getGitLog === 'function' ? this.getGitLog(15) : [];
-    const signature =
-      !commits || commits.length === 0
-        ? ''
-        : commits.map((c) => `${c.hash}\x1f${c.author || ''}\x1f${c.message || ''}`).join('\n');
+    const filters = this._timelineFilters || { git: true, local: true };
+    const gitFilterBtn = this.container.querySelector('#cl-timeline-filter-git');
+    if (gitFilterBtn) {
+      gitFilterBtn.classList.toggle('active', Boolean(filters.git));
+      gitFilterBtn.setAttribute('aria-pressed', filters.git ? 'true' : 'false');
+    }
+    const localFilterBtn = this.container.querySelector('#cl-timeline-filter-local');
+    if (localFilterBtn) {
+      localFilterBtn.classList.toggle('active', Boolean(filters.local));
+      localFilterBtn.setAttribute('aria-pressed', filters.local ? 'true' : 'false');
+    }
+
+    const rawActive = this.getFocusedFile ? this.getFocusedFile() : this.activeFile;
+    const activeFile = this._normalizeWorkspaceRelPath(rawActive || '');
+    if (activeFile) {
+      void this._ensureLocalHistoryLoaded(activeFile);
+    }
+
+    const items = [];
+    if (activeFile && filters.git) {
+      const gitCommits =
+        typeof this.getFileGitLog === 'function' ? this.getFileGitLog(activeFile, 25) : [];
+      for (const c of gitCommits) {
+        items.push({
+          provider: 'git',
+          providerLabel: 'Git History',
+          id: c.hash,
+          label: c.message || 'Git Commit',
+          timestamp: Number(c.timestamp || 0),
+          shortRef: String(c.hash || '').slice(0, 7),
+          author: c.author || '',
+          status: c.status || 'M'
+        });
+      }
+    }
+    if (activeFile && filters.local) {
+      const localEntries = this._getCachedLocalHistory(activeFile);
+      for (const entry of localEntries) {
+        items.push({
+          provider: 'local',
+          providerLabel: 'Local History',
+          id: entry.id,
+          label:
+            entry.label ||
+            (entry.source === 'restore'
+              ? 'Before Restore'
+              : entry.source === 'autosave'
+                ? 'Auto Saved'
+                : 'File Saved'),
+          timestamp: Number(entry.timestamp || 0),
+          shortRef: '',
+          author: '',
+          status: entry.source || 'save'
+        });
+      }
+    }
+
+    items.sort((a, b) => {
+      const diff = Number(b.timestamp || 0) - Number(a.timestamp || 0);
+      if (diff !== 0) return diff;
+      if (a.provider !== b.provider) return a.provider === 'local' ? -1 : 1;
+      return 0;
+    });
+
+    const signature = [
+      activeFile,
+      filters.git ? 'g1' : 'g0',
+      filters.local ? 'l1' : 'l0',
+      ...items.map((item) => `${item.provider}\x1f${item.id}\x1f${item.timestamp}\x1f${item.label}`)
+    ].join('\n');
     const last = this._lastTimelineRenderState;
     if (last && last.el === timelineBody && last.signature === signature) {
       return;
     }
-    if (!commits || commits.length === 0) {
+
+    if (!activeFile) {
       timelineBody.innerHTML =
-        '<div class="codelab-explorer-section__empty">No Git commits recorded yet.</div>';
+        '<div class="codelab-explorer-section__empty">Open a file to view its timeline.</div>';
+    } else if (!filters.git && !filters.local) {
+      timelineBody.innerHTML =
+        '<div class="codelab-explorer-section__empty">All Timeline sources are hidden.</div>';
+    } else if (items.length === 0) {
+      timelineBody.innerHTML =
+        '<div class="codelab-explorer-section__empty">No timeline events recorded for this file yet.</div>';
     } else {
-      timelineBody.innerHTML = commits
-        .map(
-          (c) => `
-            <div class="codelab-timeline-item" title="${escapeHtml(c.hash)} — ${escapeHtml(c.author || '')}">
-              <span class="codelab-timeline-item__dot" aria-hidden="true"></span>
-              <span class="codelab-timeline-item__msg">${escapeHtml(c.message)}</span>
-              <span class="codelab-timeline-item__hash">${escapeHtml(String(c.hash || '').slice(0, 7))}</span>
+      timelineBody.innerHTML = items
+        .map((item) => {
+          const isGit = item.provider === 'git';
+          const formattedTime = this._formatTimelineTimestamp(item.timestamp);
+          const openAction = isGit ? 'timeline-open-git-diff' : 'timeline-open-local-diff';
+          const restoreAction = isGit ? 'timeline-restore-git' : 'timeline-restore-local';
+          const badgeText = isGit ? 'Git' : 'Local';
+          const metaParts = [];
+          if (isGit && item.shortRef) metaParts.push(item.shortRef);
+          if (formattedTime) metaParts.push(formattedTime);
+          const metaText = metaParts.join(' · ');
+          const tooltip = isGit
+            ? `Git History: ${item.label} (${item.shortRef})${item.author ? ` — ${item.author}` : ''}`
+            : `Local History: ${item.label}${formattedTime ? ` (${formattedTime})` : ''}`;
+          return `
+            <div class="codelab-timeline-item" data-timeline-provider="${item.provider}" data-timeline-id="${escapeHtml(item.id)}">
+              <button type="button" class="codelab-timeline-item__btn" data-cl-action="${openAction}" data-timeline-id="${escapeHtml(item.id)}" data-timeline-path="${escapeHtml(activeFile)}" title="${escapeHtml(tooltip)}" aria-label="${escapeHtml(`${item.providerLabel}: ${item.label}${metaText ? `, ${metaText}` : ''}`)}">
+                <span class="codelab-timeline-item__badge codelab-timeline-item__badge--${item.provider}" aria-hidden="true">${badgeText}</span>
+                <span class="codelab-timeline-item__content">
+                  <span class="codelab-timeline-item__msg">${escapeHtml(item.label)}</span>
+                  ${metaText ? `<span class="codelab-timeline-item__meta">${escapeHtml(metaText)}</span>` : ''}
+                </span>
+              </button>
+              <button type="button" class="codelab-timeline-item__restore" data-cl-action="${restoreAction}" data-timeline-id="${escapeHtml(item.id)}" data-timeline-path="${escapeHtml(activeFile)}" title="Restore ${escapeHtml(activeFile)} to this revision" aria-label="Restore ${escapeHtml(item.label)}">${CL_ICONS.discard}</button>
             </div>
-          `
-        )
+          `;
+        })
         .join('');
     }
     this._lastTimelineRenderState = { el: timelineBody, signature };
@@ -25568,6 +26137,45 @@ class CodeLabWorkbench {
           const p = actionBtn.dataset.scmPath || '';
           if (hash && p) {
             this.openCommitFileDiff(hash, p);
+          }
+        } else if (action === 'timeline-toggle-filter') {
+          e.preventDefault();
+          e.stopPropagation();
+          const provider = actionBtn.dataset.timelineProvider || '';
+          if (provider === 'git' || provider === 'local') {
+            this.toggleTimelineFilter(provider);
+          }
+        } else if (action === 'timeline-clear-local') {
+          e.preventDefault();
+          e.stopPropagation();
+          void this.clearLocalHistory();
+        } else if (action === 'timeline-open-git-diff') {
+          e.stopPropagation();
+          const hash = actionBtn.dataset.timelineId || '';
+          const p = actionBtn.dataset.timelinePath || this.activeFile || '';
+          if (hash && p) {
+            this.openCommitFileDiff(hash, p);
+          }
+        } else if (action === 'timeline-open-local-diff') {
+          e.stopPropagation();
+          const entryId = actionBtn.dataset.timelineId || '';
+          const p = actionBtn.dataset.timelinePath || this.activeFile || '';
+          if (entryId && p) {
+            this.openLocalHistoryDiff(p, entryId);
+          }
+        } else if (action === 'timeline-restore-git') {
+          e.stopPropagation();
+          const hash = actionBtn.dataset.timelineId || '';
+          const p = actionBtn.dataset.timelinePath || this.activeFile || '';
+          if (hash && p) {
+            this.restoreGitCommitFile(hash, p);
+          }
+        } else if (action === 'timeline-restore-local') {
+          e.stopPropagation();
+          const entryId = actionBtn.dataset.timelineId || '';
+          const p = actionBtn.dataset.timelinePath || this.activeFile || '';
+          if (entryId && p) {
+            this.restoreLocalHistoryEntry(p, entryId);
           }
         } else if (action === 'scm-open-conflict-file') {
           e.stopPropagation();
@@ -46364,6 +46972,30 @@ if (typeof HTMLElement !== 'undefined') {
     }
     saveWorkspace() {
       return this._instance ? this._instance.saveWorkspace() : Promise.resolve(false);
+    }
+    getFileGitLog(relPath, limit) {
+      return this._instance ? this._instance.getFileGitLog(relPath, limit) : [];
+    }
+    getLocalHistory(relPath) {
+      return this._instance ? this._instance.getLocalHistory(relPath) : [];
+    }
+    loadLocalHistory(relPath) {
+      return this._instance ? this._instance.loadLocalHistory(relPath) : Promise.resolve([]);
+    }
+    clearLocalHistory(relPath) {
+      return this._instance ? this._instance.clearLocalHistory(relPath) : Promise.resolve(false);
+    }
+    openLocalHistoryDiff(relPath, entryId) {
+      return this._instance ? this._instance.openLocalHistoryDiff(relPath, entryId) : false;
+    }
+    restoreLocalHistoryEntry(relPath, entryId) {
+      return this._instance ? this._instance.restoreLocalHistoryEntry(relPath, entryId) : false;
+    }
+    restoreGitCommitFile(commitHash, relPath) {
+      return this._instance ? this._instance.restoreGitCommitFile(commitHash, relPath) : false;
+    }
+    toggleTimelineFilter(provider) {
+      return this._instance ? this._instance.toggleTimelineFilter(provider) : false;
     }
     openBlankWorkspace(opts) {
       return this._instance ? this._instance.openBlankWorkspace(opts) : Promise.resolve(null);
