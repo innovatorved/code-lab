@@ -10474,11 +10474,11 @@ class CodeLabWorkbench {
             <aside class="codelab-guide codelab-pane-left ${isGuideCollapsed ? 'collapsed' : ''}" id="cl-guide-pane" aria-label="Guided Lab Instructions">
               <div class="codelab-guide__bar">
                 <div class="codelab-guide__tabs" role="tablist" aria-label="Guide View">
-                  <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-guide-tab-steps" tabindex="${this.guideTab === 'steps' ? '0' : '-1'}" aria-selected="${this.guideTab === 'steps'}" aria-controls="cl-guide-content" class="codelab-guide__tab ${this.guideTab === 'steps' ? 'active' : ''}" data-cl-guidetab="steps">
+                  <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-guide-tab-steps" tabindex="${this.guideTab === 'steps' ? '0' : '-1'}" aria-selected="${this.guideTab === 'steps'}" aria-controls="cl-guide-panel" class="codelab-guide__tab ${this.guideTab === 'steps' ? 'active' : ''}" data-cl-guidetab="steps">
                     ${CL_ICONS.list}
                     <span>Guided Steps (${this.steps.length})</span>
                   </button>
-                  <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-guide-tab-readme" tabindex="${this.guideTab === 'readme' ? '0' : '-1'}" aria-selected="${this.guideTab === 'readme'}" aria-controls="cl-guide-content" class="codelab-guide__tab ${this.guideTab === 'readme' ? 'active' : ''}" data-cl-guidetab="readme">
+                  <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-guide-tab-readme" tabindex="${this.guideTab === 'readme' ? '0' : '-1'}" aria-selected="${this.guideTab === 'readme'}" aria-controls="cl-guide-panel" class="codelab-guide__tab ${this.guideTab === 'readme' ? 'active' : ''}" data-cl-guidetab="readme">
                     ${CL_ICONS.book}
                     <span>Architecture Brief</span>
                   </button>
@@ -10489,8 +10489,10 @@ class CodeLabWorkbench {
                   </svg>
                 </button>
               </div>
-              <div class="codelab-guide__stepper" id="cl-step-pills"></div>
-              <div class="codelab-guide__content" id="cl-guide-content" role="tabpanel" aria-labelledby="${escapeHtml(this._getA11yIdPrefix())}-guide-tab-${this.guideTab === 'readme' ? 'readme' : 'steps'}"></div>
+              <div class="codelab-guide__body" id="cl-guide-panel" role="tabpanel" aria-labelledby="${escapeHtml(this._getA11yIdPrefix())}-guide-tab-${this.guideTab === 'readme' ? 'readme' : 'steps'}">
+                <div class="codelab-guide__stepper" id="cl-step-pills"></div>
+                <div class="codelab-guide__content" id="cl-guide-content"></div>
+              </div>
               <div class="codelab-guide__footer" id="cl-guide-footer"></div>
             </aside>
             <div class="codelab-splitter-v" id="cl-splitter-v" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize guide panel" aria-controls="cl-guide-pane" aria-valuemin="220" aria-valuemax="800" aria-valuenow="${Math.round(this.guideWidth || 360)}" aria-valuetext="${Math.round(this.guideWidth || 360)}px" title="Drag or use arrow keys to resize guide panel (double-click or Enter to reset)"></div>
@@ -11295,6 +11297,11 @@ class CodeLabWorkbench {
     if (!this.steps.length || this.guideTab === 'readme' || this.mode === 'sandbox') {
       host.innerHTML = '';
       host.style.display = 'none';
+      const contentEl = this.container.querySelector('#cl-guide-content');
+      if (contentEl) {
+        contentEl.removeAttribute('role');
+        contentEl.removeAttribute('aria-labelledby');
+      }
       return;
     }
     host.style.display = '';
@@ -11826,7 +11833,7 @@ class CodeLabWorkbench {
     if (guideTabsEl) {
       register({
         container: guideTabsEl,
-        panel: () => this.container && this.container.querySelector('#cl-guide-content'),
+        panel: () => this.container && this.container.querySelector('#cl-guide-panel'),
         idPrefix: `${pfx}-guide`,
         onActivate: (tabBtn) => {
           if (tabBtn.dataset.clGuidetab) {
@@ -11943,11 +11950,12 @@ class CodeLabWorkbench {
         btn.setAttribute('tabindex', isActive ? '0' : '-1');
       }
     });
+    const guidePanelEl = this.container.querySelector('#cl-guide-panel');
     const guideTabsEl = this.container.querySelector('.codelab-guide__tabs');
     if (guideTabsEl) {
       this._syncTablistAria({
         container: guideTabsEl,
-        panel: contentEl,
+        panel: guidePanelEl || contentEl,
         idPrefix: `${this._getA11yIdPrefix()}-guide`
       });
     }
@@ -12004,17 +12012,18 @@ class CodeLabWorkbench {
 
     // Match step test results
     const stepResultsMap = new Map<any, any>(this.lastTestResults.map((r) => [r.name, r]));
+    const hintBodyId = `${this._getA11yIdPrefix()}-hint-body`;
 
     contentEl.innerHTML = `
         <div class="codelab-step-header">
-          <div class="codelab-step-progress-bar" title="${this.completedSteps.size} of ${this.steps.length} steps completed">
-            <div class="codelab-step-progress-bar__fill" style="width:${progressPct}%"></div>
+          <div class="codelab-step-progress-bar" role="progressbar" aria-label="Lab completion progress" aria-valuemin="0" aria-valuemax="${this.steps.length}" aria-valuenow="${this.completedSteps.size}" aria-valuetext="${this.completedSteps.size} of ${this.steps.length} steps completed" title="${this.completedSteps.size} of ${this.steps.length} steps completed">
+            <div class="codelab-step-progress-bar__fill" aria-hidden="true" style="width:${progressPct}%"></div>
           </div>
           <div class="codelab-step-eyebrow">
             <span>Step ${this.activeStepIndex + 1} of ${this.steps.length}</span>
             <span class="codelab-step-status ${isStepPassed ? 'passed' : ''}">${isStepPassed ? '✓ Completed' : 'In Progress'}</span>
           </div>
-          <div class="codelab-step-title">${escapeHtml(step.title)}</div>
+          <h2 class="codelab-step-title">${escapeHtml(step.title)}</h2>
           ${
             targetFile
               ? `
@@ -12032,7 +12041,7 @@ class CodeLabWorkbench {
           step.concept
             ? `
           <div class="codelab-step-concept">
-            <div class="codelab-step-concept__label">Architecture Concept</div>
+            <h3 class="codelab-step-concept__label">Architecture Concept</h3>
             <div>${escapeHtml(step.concept)}</div>
           </div>
         `
@@ -12047,20 +12056,28 @@ class CodeLabWorkbench {
           Array.isArray(step.testNames) && step.testNames.length
             ? `
           <div class="codelab-step-checks">
-            <div class="codelab-step-checks__title">Step Verification Tests (${step.testNames.length})</div>
+            <h3 class="codelab-step-checks__title">Step Verification Tests (${step.testNames.length})</h3>
+            <ul class="codelab-step-checks__list">
             ${step.testNames
               .map((tName) => {
                 const res = stepResultsMap.get(tName);
                 const statusClass = res ? (res.status === 'pass' ? 'pass' : 'fail') : '';
                 const icon = res ? (res.status === 'pass' ? '✓' : '✖') : '○';
+                const statusLabel = res
+                  ? res.status === 'pass'
+                    ? 'Passed: '
+                    : 'Failed: '
+                  : 'Not run: ';
                 return `
-                <div class="codelab-check-item ${statusClass}">
-                  <span class="codelab-check-icon">${icon}</span>
+                <li class="codelab-check-item ${statusClass}">
+                  <span class="codelab-check-icon" aria-hidden="true">${icon}</span>
+                  <span class="codelab-sr-only">${statusLabel}</span>
                   <span>${escapeHtml(tName)}</span>
-                </div>
+                </li>
               `;
               })
               .join('')}
+            </ul>
           </div>
         `
             : ''
@@ -12070,11 +12087,11 @@ class CodeLabWorkbench {
           step.hint
             ? `
           <div class="codelab-hint-box" id="cl-hint-box">
-            <button type="button" class="codelab-hint-toggle" data-cl-action="toggle-hint">
+            <button type="button" class="codelab-hint-toggle" data-cl-action="toggle-hint" aria-expanded="false" aria-controls="${escapeHtml(hintBodyId)}">
               <span style="display:inline-flex;align-items:center;gap:6px;">${CL_ICONS.lightbulb}<span>Need a hint for Step ${this.activeStepIndex + 1}?</span></span>
-              <span>Show ▾</span>
+              <span class="codelab-hint-toggle__label">Show ▾</span>
             </button>
-            <div class="codelab-hint-body codelab-guide-prose">
+            <div class="codelab-hint-body codelab-guide-prose" id="${escapeHtml(hintBodyId)}" hidden>
               ${renderSimpleMarkdown(step.hint)}
             </div>
           </div>
@@ -27644,8 +27661,35 @@ class CodeLabWorkbench {
             this._openConflictCompareDiff(p, 0);
           }
         } else if (action === 'toggle-hint') {
-          const box = this.container.querySelector('#cl-hint-box');
-          if (box) box.classList.toggle('open');
+          const box =
+            (actionBtn && typeof actionBtn.closest === 'function'
+              ? actionBtn.closest('.codelab-hint-box')
+              : null) || this.container.querySelector('#cl-hint-box');
+          if (box) {
+            const isOpen = box.classList.toggle('open');
+            const toggleBtn =
+              (actionBtn &&
+              actionBtn.classList &&
+              actionBtn.classList.contains('codelab-hint-toggle')
+                ? actionBtn
+                : null) || box.querySelector('.codelab-hint-toggle');
+            const body = box.querySelector('.codelab-hint-body');
+            if (toggleBtn) {
+              toggleBtn.setAttribute('aria-expanded', String(isOpen));
+              const labelEl = toggleBtn.querySelector('.codelab-hint-toggle__label');
+              if (labelEl) {
+                labelEl.textContent = isOpen ? 'Hide ▴' : 'Show ▾';
+              }
+            }
+            if (body) {
+              body.hidden = !isOpen;
+              if (isOpen) {
+                body.removeAttribute('hidden');
+              } else {
+                body.setAttribute('hidden', '');
+              }
+            }
+          }
         } else if (action === 'open-web-preview') {
           const port = Number(actionBtn.dataset.port || actionBtn.dataset.clPort);
           if (port) this._openWebPreview(port);
