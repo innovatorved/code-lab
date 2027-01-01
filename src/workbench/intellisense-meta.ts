@@ -29,6 +29,7 @@ export interface MonacoRangeLike {
 
 export interface MonacoTextModelLike {
   uri?: MonacoUriLike | string;
+  getLineCount?: () => number;
   getLineContent: (lineNumber: number) => string;
   getValue?: () => string;
   getLanguageId?: () => string;

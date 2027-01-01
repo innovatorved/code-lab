@@ -81,6 +81,7 @@ const SUITES = [
   'tests/test-python-extension.js',
   'tests/test-linux-extension.js',
   'tests/test-lazy-bundles.js',
+  'tests/test-emmet-snippets.js',
   'tests/test-ide-power-features.js',
   'tests/test-ata-controller.js',
   'tests/test-auto-close-tag.js',
