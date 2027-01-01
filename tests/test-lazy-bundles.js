@@ -120,13 +120,19 @@ async function test(name, fn) {
       ) && !cssSrc.includes('The xterm.js authors'),
       'dist/code-lab.css must not inline @xterm/xterm/css/xterm.css'
     );
+    assert.ok(
+      !/\.cl-kb-modal\b|codelab-dialog--keybindings/.test(cssSrc),
+      'dist/code-lab.css must not eagerly inline Keybindings Editor styles'
+    );
   });
 
-  await test('lazy runtime chunks (xterm, isogit, ui-dialogs, diff-editor, intellisense, sql-studio) are emitted in dist/chunks/ and synced to examples/cloud-ide', () => {
+  await test('lazy runtime chunks (xterm, isogit, settings-dialog, keybindings-editor, diff-editor, intellisense) are emitted in dist/chunks/ and synced to examples/cloud-ide', () => {
+    loadCodeLab();
     for (const chunk of [
       'xterm-runtime.js',
       'isogit-runtime.js',
-      'ui-dialogs.js',
+      'settings-dialog.js',
+      'keybindings-editor.js',
       'diff-editor.js',
       'intellisense.js',
       'sql-studio.js'
@@ -145,6 +151,11 @@ async function test(name, fn) {
       );
       assert.ok(fs.existsSync(cloudChunk), `Missing synced Cloud IDE chunk ${cloudChunk}`);
     }
+    assert.equal(
+      fs.existsSync(path.join(DIST, 'chunks', 'ui-dialogs.js')),
+      false,
+      'legacy coupled dist/chunks/ui-dialogs.js should not be emitted'
+    );
     const xtermChunkSrc = fs.readFileSync(path.join(DIST, 'chunks', 'xterm-runtime.js'), 'utf8');
     assert.ok(
       /\bSearchAddon\b/.test(xtermChunkSrc),
@@ -170,16 +181,32 @@ async function test(name, fn) {
       typeof xtermMod.XTERM_CSS === 'string' && /\.xterm-viewport/.test(xtermMod.XTERM_CSS),
       'dist/chunks/xterm-runtime.js must embed minified xterm.css'
     );
-    const uiDialogsMod = require(path.join(DIST, 'chunks', 'ui-dialogs.js'));
+    const settingsMod = require(path.join(DIST, 'chunks', 'settings-dialog.js'));
     assert.equal(
-      typeof uiDialogsMod.SettingsDialogController,
+      typeof settingsMod.SettingsDialogController,
       'function',
-      'dist/chunks/ui-dialogs.js must export SettingsDialogController'
+      'dist/chunks/settings-dialog.js must export SettingsDialogController'
     );
     assert.equal(
-      typeof uiDialogsMod.KeybindingsEditorController,
+      typeof settingsMod.ensureSettingsStylesInjected,
       'function',
-      'dist/chunks/ui-dialogs.js must export KeybindingsEditorController'
+      'dist/chunks/settings-dialog.js must export ensureSettingsStylesInjected'
+    );
+    const kbMod = require(path.join(DIST, 'chunks', 'keybindings-editor.js'));
+    assert.equal(
+      typeof kbMod.KeybindingsEditorController,
+      'function',
+      'dist/chunks/keybindings-editor.js must export KeybindingsEditorController'
+    );
+    assert.equal(
+      typeof kbMod.ensureKeybindingsStylesInjected,
+      'function',
+      'dist/chunks/keybindings-editor.js must export ensureKeybindingsStylesInjected'
+    );
+    assert.ok(
+      typeof kbMod.KEYBINDINGS_COMPONENT_CSS === 'string' &&
+        /\.cl-kb-modal/.test(kbMod.KEYBINDINGS_COMPONENT_CSS),
+      'dist/chunks/keybindings-editor.js must embed minified KEYBINDINGS_COMPONENT_CSS'
     );
     const diffMod = require(path.join(DIST, 'chunks', 'diff-editor.js'));
     assert.equal(
@@ -269,48 +296,149 @@ async function test(name, fn) {
   });
 
   await test('built SQL_EDITOR_CSS, SQL_STUDIO_CSS, and SETTINGS_COMPONENT_CSS are minified and shrink by >= 4.30 KB raw', () => {
+
+  await test('esbuild metafile audit confirms 0 B umbrella duplication across all lazy chunks and fails if an umbrella module is re-bundled', async () => {
+    const esbuild = require('esbuild');
+    const {
+      createUmbrellaExternalsPlugin,
+      auditLazyChunkMetafiles,
+      assertNoUmbrellaDuplication
+    } = require(path.join(ROOT, 'tools', 'chunk-externals.js'));
+
+    const plugin = createUmbrellaExternalsPlugin(ROOT);
+    const chunkNames = [
+      'xterm-runtime',
+      'isogit-runtime',
+      'settings-dialog',
+      'keybindings-editor',
+      'diff-editor',
+      'intellisense'
+    ];
+    const metafiles = [];
+    for (const chunkName of chunkNames) {
+      const res = await esbuild.build({
+        entryPoints: [path.join(ROOT, `src/chunks/${chunkName}.ts`)],
+        bundle: true,
+        minify: true,
+        format: 'iife',
+        write: false,
+        metafile: true,
+        absWorkingDir: ROOT,
+        plugins: [plugin],
+        define: { __CODELAB_XTERM_CSS__: '""' }
+      });
+      metafiles.push({ chunkName, metafile: res.metafile });
+    }
+    const report = assertNoUmbrellaDuplication(metafiles);
+    assert.equal(report.totalDuplicatedBytes, 0);
+    assert.deepEqual(report.duplicates, []);
+
+    // Negative test: building diff-editor without the externals plugin must be caught
+    const unexternalized = await esbuild.build({
+      entryPoints: [path.join(ROOT, 'src/chunks/diff-editor.ts')],
+      bundle: true,
+      minify: true,
+      format: 'iife',
+      write: false,
+      metafile: true,
+      absWorkingDir: ROOT
+    });
+    const badReport = auditLazyChunkMetafiles([
+      { chunkName: 'diff-editor', metafile: unexternalized.metafile }
+    ]);
+    assert.ok(
+      badReport.totalDuplicatedBytes > 0 && badReport.duplicates.length > 0,
+      'auditLazyChunkMetafiles must detect duplicated umbrella modules when plugin is omitted'
+    );
+    assert.throws(
+      () =>
+        assertNoUmbrellaDuplication([
+          { chunkName: 'diff-editor', metafile: unexternalized.metafile }
+        ]),
+      /Lazy chunk duplication detected/
+    );
+  });
+
+  await test('lazy chunk virtual global shims throw a clear diagnostic error when dist/code-lab.js globals are absent', () => {
+    for (const [chunkFile, expectedGlobal] of [
+      ['diff-editor.js', 'CodeLabWorkbenchComponents'],
+      ['intellisense.js', 'CodeLabWorkbenchComponents'],
+      ['settings-dialog.js', 'CodeLabModular'],
+      ['keybindings-editor.js', 'CodeLabModular'],
+      ['xterm-runtime.js', 'CodeLabTerminalLineController']
+    ]) {
+      const code = fs.readFileSync(path.join(DIST, 'chunks', chunkFile), 'utf8');
+      const isolatedCtx = vm.createContext({
+        console,
+        setTimeout,
+        clearTimeout,
+        queueMicrotask,
+        navigator: { userAgent: 'Mozilla/5.0', platform: 'Linux', language: 'en-US' },
+        process: { versions: { node: '22.0.0' }, platform: 'linux', env: {} }
+      });
+      isolatedCtx.globalThis = isolatedCtx;
+      isolatedCtx.window = isolatedCtx;
+      assert.throws(
+        () => vm.runInContext(code, isolatedCtx, { filename: chunkFile }),
+        new RegExp(
+          `requires globalThis\\.(?:${expectedGlobal}|CodeLab\\w+) to be initialized by dist/code-lab\\.js`
+        ),
+        `${chunkFile} must throw clear diagnostic error when umbrella globals are missing`
+      );
+    }
+  });
+
+  await test('built SQL_EDITOR_CSS, SETTINGS_COMPONENT_CSS, and KEYBINDINGS_COMPONENT_CSS are minified and shrink by >= 6.00 KB raw', () => {
+    loadCodeLab();
     const sqlSrc = fs.readFileSync(path.join(ROOT, 'packages/sql/src/styles.ts'), 'utf8');
     const settingsSrc = fs.readFileSync(
       path.join(ROOT, 'packages/ui/src/settings-dialog.ts'),
       'utf8'
     );
+    const kbSrc = fs.readFileSync(path.join(ROOT, 'packages/ui/src/keybindings-editor.ts'), 'utf8');
     const sqlMatch = /export const SQL_EDITOR_CSS\s*=\s*`([\s\S]*?)`;/.exec(sqlSrc);
     const sqlStudioMatch = /export const SQL_STUDIO_CSS\s*=\s*`([\s\S]*?)`;/.exec(sqlSrc);
     const settingsMatch = /export const SETTINGS_COMPONENT_CSS\s*=\s*`([\s\S]*?)`;/.exec(
       settingsSrc
     );
+    const kbMatch = /export const KEYBINDINGS_COMPONENT_CSS\s*=\s*`([\s\S]*?)`;/.exec(kbSrc);
     assert.ok(sqlMatch, 'Expected SQL_EDITOR_CSS template literal in source');
     assert.ok(sqlStudioMatch, 'Expected SQL_STUDIO_CSS template literal in source');
     assert.ok(settingsMatch, 'Expected SETTINGS_COMPONENT_CSS template literal in source');
+    assert.ok(kbMatch, 'Expected KEYBINDINGS_COMPONENT_CSS template literal in source');
 
     const sqlStudioMod = require(path.join(DIST, 'chunks', 'sql-studio.js'));
-    const uiDialogsMod = require(path.join(DIST, 'chunks', 'ui-dialogs.js'));
+    const settingsMod = require(path.join(DIST, 'chunks', 'settings-dialog.js'));
+    const kbMod = require(path.join(DIST, 'chunks', 'keybindings-editor.js'));
     assert.equal(typeof sqlStudioMod.SQL_EDITOR_CSS, 'string');
     assert.equal(typeof sqlStudioMod.SQL_STUDIO_CSS, 'string');
-    assert.equal(typeof uiDialogsMod.SETTINGS_COMPONENT_CSS, 'string');
+    assert.equal(typeof settingsMod.SETTINGS_COMPONENT_CSS, 'string');
+    assert.equal(typeof kbMod.KEYBINDINGS_COMPONENT_CSS, 'string');
+    assert.ok(sqlStudioMod.SQL_EDITOR_CSS.length > 0 && !sqlStudioMod.SQL_EDITOR_CSS.includes('\n  '));
+    assert.ok(sqlStudioMod.SQL_STUDIO_CSS.length > 0 && !sqlStudioMod.SQL_STUDIO_CSS.includes('\n  '));
     assert.ok(
-      sqlStudioMod.SQL_EDITOR_CSS.length > 0 && !sqlStudioMod.SQL_EDITOR_CSS.includes('\n  ')
+      settingsMod.SETTINGS_COMPONENT_CSS.length > 0 &&
+        !settingsMod.SETTINGS_COMPONENT_CSS.includes('\n  ')
     );
     assert.ok(
-      sqlStudioMod.SQL_STUDIO_CSS.length > 0 && !sqlStudioMod.SQL_STUDIO_CSS.includes('\n  ')
-    );
-    assert.ok(
-      uiDialogsMod.SETTINGS_COMPONENT_CSS.length > 0 &&
-        !uiDialogsMod.SETTINGS_COMPONENT_CSS.includes('\n  ')
+      kbMod.KEYBINDINGS_COMPONENT_CSS.length > 0 &&
+        !kbMod.KEYBINDINGS_COMPONENT_CSS.includes('\n  ')
     );
 
     const rawSourceBytes =
       Buffer.byteLength(sqlMatch[1], 'utf8') +
       Buffer.byteLength(sqlStudioMatch[1], 'utf8') +
-      Buffer.byteLength(settingsMatch[1], 'utf8');
+      Buffer.byteLength(settingsMatch[1], 'utf8') +
+      Buffer.byteLength(kbMatch[1], 'utf8');
     const builtBytes =
       Buffer.byteLength(sqlStudioMod.SQL_EDITOR_CSS, 'utf8') +
       Buffer.byteLength(sqlStudioMod.SQL_STUDIO_CSS, 'utf8') +
-      Buffer.byteLength(uiDialogsMod.SETTINGS_COMPONENT_CSS, 'utf8');
+      Buffer.byteLength(settingsMod.SETTINGS_COMPONENT_CSS, 'utf8') +
+      Buffer.byteLength(kbMod.KEYBINDINGS_COMPONENT_CSS, 'utf8');
     const savedKb = (rawSourceBytes - builtBytes) / 1024;
     assert.ok(
-      savedKb >= 4.3,
-      `Expected >= 4.30 KB raw savings from minifying inline CSS, got ${savedKb.toFixed(2)} KB`
+      savedKb >= 6.0,
+      `Expected >= 6.00 KB raw savings from minifying inline CSS, got ${savedKb.toFixed(2)} KB`
     );
   });
 
@@ -322,6 +450,8 @@ async function test(name, fn) {
     assert.equal(typeof sdk.extensions.python.load, 'function');
     assert.equal(typeof sdk.ensureSqlPack, 'function');
     assert.equal(typeof sdk.ensureSqlStudioPack, 'function');
+    assert.equal(typeof sdk.ensureSettingsDialog, 'function');
+    assert.equal(typeof sdk.ensureKeybindingsEditor, 'function');
     assert.equal(typeof sdk.ensureUiDialogs, 'function');
 
     const cppLoaded = await sdk.extensions.cpp.load();
@@ -341,6 +471,10 @@ async function test(name, fn) {
         typeof sqlStudioLoaded.renderSqlSchemaTreeHtml === 'function' &&
         typeof sqlStudioLoaded.renderSqlResultsDrawerHtml === 'function'
     );
+    const settingsLoaded = await sdk.ensureSettingsDialog();
+    assert.ok(settingsLoaded && typeof settingsLoaded.SettingsDialogController === 'function');
+    const kbLoaded = await sdk.ensureKeybindingsEditor();
+    assert.ok(kbLoaded && typeof kbLoaded.KeybindingsEditorController === 'function');
     const dialogsLoaded = await sdk.ensureUiDialogs();
     assert.ok(dialogsLoaded && typeof dialogsLoaded.SettingsDialogController === 'function');
     assert.ok(typeof dialogsLoaded.KeybindingsEditorController === 'function');
@@ -1651,9 +1785,8 @@ async function test(name, fn) {
             script.dispatch('error');
             return;
           }
-          sandbox.CodeLabUiDialogs = {
-            SettingsDialogController: function MockSettings() {},
-            KeybindingsEditorController: function MockKeybindings() {}
+          sandbox.CodeLabSettingsDialog = {
+            SettingsDialogController: function MockSettings() {}
           };
           script.dispatch('load');
         }, 5);
@@ -1662,13 +1795,13 @@ async function test(name, fn) {
 
     // Seed a pre-existing errored script tag in document.head
     const poisoned = makeScript();
-    poisoned.src = '/dist/chunks/ui-dialogs.js';
-    poisoned.setAttribute('data-codelab-ui-dialogs', '/dist/chunks/ui-dialogs.js');
+    poisoned.src = '/dist/chunks/settings-dialog.js';
+    poisoned.setAttribute('data-codelab-settings-dialog', '/dist/chunks/settings-dialog.js');
     poisoned.dataset.codelabLoaded = 'error';
     head.children.push(poisoned);
     poisoned.parentNode = head;
 
-    const loaded = await sandbox.CodeLab.ensureUiDialogs();
+    const loaded = await sandbox.CodeLab.ensureSettingsDialog();
     assert.ok(loaded && typeof loaded.SettingsDialogController === 'function');
     assert.equal(
       headChildren.includes(poisoned),
@@ -1705,16 +1838,15 @@ async function test(name, fn) {
         return;
       }
       setTimeout(() => {
-        sandbox.CodeLabUiDialogs = {
-          SettingsDialogController: function MockSettings() {},
-          KeybindingsEditorController: function MockKeybindings() {}
+        sandbox.CodeLabSettingsDialog = {
+          SettingsDialogController: function MockSettings() {}
         };
         script.dispatch('load');
       }, 5);
     });
 
     sandbox.__CODELAB_CHUNK_TIMEOUT_MS__ = 25;
-    const firstAttempt = await sandbox.CodeLab.ensureUiDialogs();
+    const firstAttempt = await sandbox.CodeLab.ensureSettingsDialog();
     assert.equal(firstAttempt, null, 'timed-out chunk should resolve null after 1 retry');
     assert.equal(
       createdScripts.length,
@@ -1725,7 +1857,7 @@ async function test(name, fn) {
 
     // Network recovers -> user clicks Retry
     mode = 'succeed';
-    const secondAttempt = await sandbox.CodeLab.ensureUiDialogs();
+    const secondAttempt = await sandbox.CodeLab.ensureSettingsDialog();
     assert.ok(
       secondAttempt && typeof secondAttempt.SettingsDialogController === 'function',
       'subsequent user retry must succeed after timeout eviction'
@@ -1733,11 +1865,12 @@ async function test(name, fn) {
     assert.equal(createdScripts.length, 3, 'user retry should create a fresh 3rd script element');
   });
 
-  await test('all six lazy consumers recover on retry after simulated first-attempt script errors', async () => {
+  await test('all seven lazy consumers recover on retry after simulated first-attempt script errors', async () => {
     const failCountByAttr = Object.create(null);
     const { sandbox, headChildren, createdScripts } = createBrowserChunkSandbox((script) => {
       const attrs = [
-        'data-codelab-ui-dialogs',
+        'data-codelab-settings-dialog',
+        'data-codelab-keybindings-editor',
         'data-codelab-sql-pack',
         'data-codelab-isogit-runtime',
         'data-codelab-xterm-runtime',
@@ -1752,9 +1885,12 @@ async function test(name, fn) {
           script.dispatch('error');
           return;
         }
-        if (attr === 'data-codelab-ui-dialogs') {
-          sandbox.CodeLabUiDialogs = {
-            SettingsDialogController: function S() {},
+        if (attr === 'data-codelab-settings-dialog') {
+          sandbox.CodeLabSettingsDialog = {
+            SettingsDialogController: function S() {}
+          };
+        } else if (attr === 'data-codelab-keybindings-editor') {
+          sandbox.CodeLabKeybindingsEditor = {
             KeybindingsEditorController: function K() {}
           };
         } else if (attr === 'data-codelab-sql-pack') {
@@ -1788,7 +1924,8 @@ async function test(name, fn) {
     });
 
     const consumers = [
-      ['ui-dialogs', () => sandbox.CodeLab.ensureUiDialogs()],
+      ['settings-dialog', () => sandbox.CodeLab.ensureSettingsDialog()],
+      ['keybindings-editor', () => sandbox.CodeLab.ensureKeybindingsEditor()],
       ['sql-pack', () => sandbox.CodeLab.ensureSqlPack()],
       ['isogit-runtime', () => sandbox.CodeLabScm.loadIsoGitRuntime()],
       ['xterm-runtime', () => sandbox.CodeLabWorkbenchComponents.loadXtermRuntimeClasses()],
@@ -1802,12 +1939,20 @@ async function test(name, fn) {
       const second = await invoke();
       assert.ok(second, `${label}: retry call must recover once network returns`);
     }
-    assert.equal(createdScripts.length, 18, '6 consumers * (2 failed + 1 recovered) = 18 scripts');
-    assert.equal(headChildren.length, 6, 'only the 6 succeeded script tags should remain in DOM');
+    assert.equal(createdScripts.length, 21, '7 consumers * (2 failed + 1 recovered) = 21 scripts');
+    assert.equal(headChildren.length, 7, 'only the 7 succeeded script tags should remain in DOM');
     assert.equal(
       sandbox.CodeLabWorkbenchComponents.hasXtermRuntimeLoadFailed(),
       false,
       'xterm adapter failure flag should clear after recovery'
+    );
+    // Legacy facade ensureUiDialogs() resolves merged module from both loaded split chunks
+    const mergedDialogs = await sandbox.CodeLab.ensureUiDialogs();
+    assert.ok(
+      mergedDialogs &&
+        typeof mergedDialogs.SettingsDialogController === 'function' &&
+        typeof mergedDialogs.KeybindingsEditorController === 'function',
+      'ensureUiDialogs() must resolve merged object containing both controllers'
     );
   });
 
@@ -1820,20 +1965,26 @@ async function test(name, fn) {
         setTimeout(() => script.dispatch('error'), 5);
       } else if (scriptOutcome === 'immediate-load') {
         setTimeout(() => {
-          sandbox.CodeLabUiDialogs = {
-            SettingsDialogController: function MockSettings() {
-              this.mountInline = (host) => {
-                host.innerHTML = '<div data-role="settings-inline-root">Mounted</div>';
-                this.isInlineMounted = true;
-              };
-            },
-            KeybindingsEditorController: function MockKb() {
-              this.mount = (slot) => {
-                slot.innerHTML = '<dialog class="codelab-dialog" data-role="kb-mounted"></dialog>';
-              };
-              this.dispose = () => {};
-            }
-          };
+          if (script.getAttribute('data-codelab-settings-dialog')) {
+            sandbox.CodeLabSettingsDialog = {
+              SettingsDialogController: function MockSettings() {
+                this.mountInline = (host) => {
+                  host.innerHTML = '<div data-role="settings-inline-root">Mounted</div>';
+                  this.isInlineMounted = true;
+                };
+              }
+            };
+          } else if (script.getAttribute('data-codelab-keybindings-editor')) {
+            sandbox.CodeLabKeybindingsEditor = {
+              KeybindingsEditorController: function MockKb() {
+                this.mount = (slot) => {
+                  slot.innerHTML =
+                    '<dialog class="codelab-dialog" data-role="kb-mounted"></dialog>';
+                };
+                this.dispose = () => {};
+              }
+            };
+          }
           script.dispatch('load');
         }, 5);
       }
