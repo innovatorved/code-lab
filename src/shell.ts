@@ -5581,6 +5581,197 @@ async function resolvePackageMetadata(fetchImpl, name, range, opts: any = {}) {
   return null;
 }
 
+const ALLOWED_MANIFEST_ORIGINS = ['https://data.jsdelivr.com', 'https://unpkg.com'];
+const CDN_FILE_FETCH_CONCURRENCY = 6;
+const NODE_EXT_SUFFIXES = [
+  '',
+  '.js',
+  '.json',
+  '.mjs',
+  '.cjs',
+  '/index.js',
+  '/index.json',
+  '/index.mjs',
+  '/index.cjs'
+];
+
+function createConcurrencyLimiter(limit) {
+  const max = Math.max(1, Number(limit) || 1);
+  let active = 0;
+  const waiters = [];
+
+  function acquire() {
+    if (active < max) {
+      active++;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      waiters.push(() => {
+        active++;
+        resolve();
+      });
+    });
+  }
+
+  function release() {
+    active--;
+    const next = waiters.shift();
+    if (next) next();
+  }
+
+  async function run(fn) {
+    await acquire();
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
+
+  return { run };
+}
+
+function buildCdnManifestUrl(activeCdnBase, pkgName, version) {
+  if (!isValidNpmPackageName(pkgName) || !isValidResolvedNpmVersion(version)) return null;
+  let baseOrigin = '';
+  try {
+    baseOrigin = new URL(String(activeCdnBase || '')).origin;
+  } catch (_err) {
+    return null;
+  }
+  const pkgSeg = `${pkgName}@${version}`;
+  let candidate = '';
+  let expectedPrefix = '';
+  if (baseOrigin === 'https://cdn.jsdelivr.net') {
+    expectedPrefix = '/v1/packages/npm/';
+    candidate = `https://data.jsdelivr.com${expectedPrefix}${pkgSeg}?structure=flat`;
+  } else if (baseOrigin === 'https://unpkg.com') {
+    expectedPrefix = '/';
+    candidate = `https://unpkg.com/${pkgSeg}/?meta`;
+  } else {
+    return null;
+  }
+  let parsed;
+  try {
+    parsed = new URL(candidate);
+  } catch (_err) {
+    return null;
+  }
+  if (
+    parsed.protocol !== 'https:' ||
+    !ALLOWED_MANIFEST_ORIGINS.includes(parsed.origin) ||
+    !parsed.pathname.startsWith(expectedPrefix) ||
+    parsed.hash ||
+    parsed.pathname.includes('..') ||
+    /%2e|%2f/i.test(parsed.pathname)
+  ) {
+    return null;
+  }
+  let decodedRel = '';
+  try {
+    decodedRel = decodeURIComponent(parsed.pathname.slice(expectedPrefix.length)).replace(
+      /\/+$/,
+      ''
+    );
+  } catch (_err) {
+    return null;
+  }
+  if (decodedRel !== pkgSeg) return null;
+  return candidate;
+}
+
+function collectManifestPaths(entries, out) {
+  if (!Array.isArray(entries)) return;
+  for (const entry of entries) {
+    if (!entry) continue;
+    if (typeof entry === 'string') {
+      const raw = entry.replace(/^\/+/, '');
+      if (raw && !raw.endsWith('/')) {
+        const rel = stripRelPath(raw);
+        if (rel) out.add(rel);
+      }
+      continue;
+    }
+    if (typeof entry !== 'object') continue;
+    if (entry.type === 'directory' || Array.isArray(entry.files)) {
+      collectManifestPaths(entry.files, out);
+      continue;
+    }
+    const rawPath =
+      typeof entry.name === 'string'
+        ? entry.name
+        : typeof entry.path === 'string'
+          ? entry.path
+          : '';
+    if (!rawPath || rawPath.endsWith('/')) continue;
+    const trimmed = rawPath.replace(/^\/+/, '');
+    if (!trimmed || trimmed.endsWith('/')) continue;
+    const rel = stripRelPath(trimmed);
+    if (rel) out.add(rel);
+  }
+}
+
+async function fetchPackageManifest(fetchImpl, activeCdnBase, name, version, limiter) {
+  const manifestUrl = buildCdnManifestUrl(activeCdnBase, name, version);
+  if (!manifestUrl) return null;
+  const doFetch = async () => {
+    try {
+      const res = await fetchImpl(manifestUrl);
+      if (!res) return null;
+      const ok = res.ok === true || res.status === 200 || res.status === undefined;
+      if (!ok || res.status === 404) return null;
+      const contentType =
+        res.headers && typeof res.headers.get === 'function'
+          ? res.headers.get('content-type') || ''
+          : '';
+      if (/text\/html/i.test(contentType)) return null;
+      let data = null;
+      if (typeof res.text === 'function') {
+        const text = await res.text();
+        if (!text || /^\s*(?:<!doctype\s+html|<html[\s>]|<head[\s>])/i.test(text)) return null;
+        data = JSON.parse(text);
+      } else if (typeof res.json === 'function') {
+        data = await res.json();
+      }
+      const list = Array.isArray(data)
+        ? data
+        : data && Array.isArray(data.files)
+          ? data.files
+          : null;
+      if (!list || list.length === 0) return null;
+      const fileSet = new Set();
+      collectManifestPaths(list, fileSet);
+      return fileSet.size > 0 ? fileSet : null;
+    } catch (err) {
+      _shellLogger.debug('Package manifest fetch fell back to probing.', manifestUrl, err);
+      return null;
+    }
+  };
+  return limiter ? limiter.run(doFetch) : doFetch();
+}
+
+function resolveFromManifest(target, manifestSet) {
+  const safe = stripRelPath(target);
+  if (!safe) return null;
+  for (const suffix of NODE_EXT_SUFFIXES) {
+    const cand = stripRelPath(safe + suffix);
+    if (cand && manifestSet.has(cand)) return cand;
+  }
+  return null;
+}
+
+function getProbeCandidates(target) {
+  const safe = stripRelPath(target);
+  if (!safe) return [];
+  if (/\.[a-z0-9]+$/i.test(safe)) return [safe];
+  const cands = [];
+  for (const suffix of NODE_EXT_SUFFIXES) {
+    const cand = stripRelPath(safe + suffix);
+    if (cand && !cands.includes(cand)) cands.push(cand);
+  }
+  return cands;
+}
+
 // Download a package's entry module, its relative submodules and record its
 // declared dependencies so the caller can resolve them transitively.
 async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}) {
@@ -5651,102 +5842,142 @@ async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}
 
   const entry = resolveEntryRelPath(meta);
   const files = [];
-  const visited = new Set();
-  // Seed with the package entry plus any declared `exports` subpaths, so a
-  // later `require('pkg/subpath')` (e.g. `entities/decode`) resolves offline.
-  // A `main` may point at a *directory* (e.g. chalk: `"main": "source"`); Node
-  // resolves that to `<dir>/index.<ext>`, so those candidates must be seeded
-  // too or the package installs with only its manifest.
-  const seed = [
-    entry,
-    `${entry}.js`,
-    `${entry}.json`,
-    `${entry}.mjs`,
-    `${entry}.cjs`,
-    `${entry}/index.js`,
-    `${entry}/index.json`,
-    `${entry}/index.mjs`,
-    `${entry}/index.cjs`
-  ];
-  const expMap = meta.exports;
-  if (expMap && typeof expMap === 'object') {
-    // Seed *every* declared subpath. A low cap silently dropped the tail of
-    // packages that list each file in `exports` (lit-html has 29 keys, so
-    // `lit-html/is-server.js` was never fetched and `require` failed later).
-    // Wildcard keys (`./*`) need no seeding — their files are reached through
-    // the relative-require closure or fetched on demand.
-    for (const key of Object.keys(expMap)) {
-      if (key === '.' || key.slice(0, 2) !== './' || key.includes('*')) continue;
-      const target = pickConditionalEntry(expMap[key]);
-      const safeTarget = stripRelPath(target);
-      if (safeTarget) seed.push(safeTarget);
-    }
-  }
-  let frontier = seed;
-  while (frontier.length > 0) {
-    const batch = [];
-    for (const raw of frontier) {
-      const rel = stripRelPath(raw);
-      // Directory targets (e.g. `exports["./lib/"] === "./libcjs/"`) must never
-      // be fetched as files — that is what produced the EISDIR crash.
-      if (!rel || rel.endsWith('/') || visited.has(rel)) continue;
-      visited.add(rel);
-      batch.push(rel);
-    }
-    frontier = [];
-    if (batch.length === 0) break;
-    const texts = await Promise.all(
-      batch.map((rel) => {
-        const fileUrl = buildCdnPackageUrl({
-          base: activeCdnBase,
-          pkgName: name,
-          version,
-          exactVersion: true,
-          subpath: rel
-        });
-        if (!fileUrl) return Promise.resolve(null);
-        return fetchTextFromCdn(fetchImpl, fileUrl);
-      })
-    );
-    for (let idx = 0; idx < batch.length; idx++) {
-      const rel = batch[idx];
-      const text = texts[idx];
-      if (text === null) continue;
-      files.push({ rel, content: text });
-      const baseDir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
-      for (const spec of extractRelativeSpecifiers(text)) {
-        const target = normalizeRelPath(baseDir, spec);
-        if (!target) continue;
-        // Only guess extensions when the specifier omits one; non-existent
-        // candidates 404 harmlessly.
-        const cands = /\.[a-z0-9]+$/i.test(target)
-          ? [target]
-          : [
-              target,
-              `${target}.js`,
-              `${target}.json`,
-              `${target}.mjs`,
-              `${target}.cjs`,
-              `${target}/index.js`
-            ];
-        for (const cand of cands) {
-          const c = stripRelPath(cand);
-          if (c && !visited.has(c)) frontier.push(c);
-        }
-      }
-    }
-  }
-  // The declared entry may be missing on the CDN; fall back to index.js.
-  if (!files.some((f) => f.rel === entry)) {
-    const idxUrl = buildCdnPackageUrl({
+  const recordedFiles = new Set();
+  const inFlightFiles = new Map();
+  const fileFetchLimiter =
+    opts && opts.fileFetchLimiter
+      ? opts.fileFetchLimiter
+      : createConcurrencyLimiter(CDN_FILE_FETCH_CONCURRENCY);
+
+  const fetchPackageFile = (rel) => {
+    const safeRel = stripRelPath(rel);
+    if (!safeRel || safeRel.endsWith('/')) return Promise.resolve(null);
+    if (inFlightFiles.has(safeRel)) return inFlightFiles.get(safeRel);
+    const fileUrl = buildCdnPackageUrl({
       base: activeCdnBase,
       pkgName: name,
       version,
       exactVersion: true,
-      subpath: 'index.js'
+      subpath: safeRel
     });
-    const idxText = idxUrl ? await fetchTextFromCdn(fetchImpl, idxUrl) : null;
-    if (idxText !== null) files.push({ rel: 'index.js', content: idxText });
+    if (!fileUrl) {
+      const missed = Promise.resolve(null);
+      inFlightFiles.set(safeRel, missed);
+      return missed;
+    }
+    const pending = fileFetchLimiter.run(() => fetchTextFromCdn(fetchImpl, fileUrl));
+    inFlightFiles.set(safeRel, pending);
+    return pending;
+  };
+
+  const manifestSet = await fetchPackageManifest(
+    fetchImpl,
+    activeCdnBase,
+    name,
+    version,
+    fileFetchLimiter
+  );
+
+  // Seed with the package entry plus any declared `exports` subpaths, so a
+  // later `require('pkg/subpath')` (e.g. `entities/decode`) resolves offline.
+  // Wildcard keys (`./*`) need no seeding — their files are reached through
+  // the relative-require closure or fetched on demand.
+  const seedTargets = [entry];
+  const expMap = meta.exports;
+  if (expMap && typeof expMap === 'object') {
+    for (const expKey of Object.keys(expMap)) {
+      if (expKey === '.' || expKey.slice(0, 2) !== './' || expKey.includes('*')) continue;
+      const target = pickConditionalEntry(expMap[expKey]);
+      const safeTarget = stripRelPath(target);
+      if (safeTarget) seedTargets.push(safeTarget);
+    }
+  }
+
+  if (manifestSet) {
+    const visited = new Set();
+    let frontier = [];
+    for (const target of seedTargets) {
+      const resolved = resolveFromManifest(target, manifestSet);
+      if (resolved && !visited.has(resolved)) {
+        visited.add(resolved);
+        frontier.push(resolved);
+      }
+    }
+    while (frontier.length > 0) {
+      const batch = frontier;
+      frontier = [];
+      const texts = await Promise.all(batch.map((rel) => fetchPackageFile(rel)));
+      for (let idx = 0; idx < batch.length; idx++) {
+        const rel = batch[idx];
+        const text = texts[idx];
+        if (text === null) continue;
+        if (!recordedFiles.has(rel)) {
+          recordedFiles.add(rel);
+          files.push({ rel, content: text });
+        }
+        const baseDir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+        for (const spec of extractRelativeSpecifiers(text)) {
+          const target = normalizeRelPath(baseDir, spec);
+          if (!target) continue;
+          const resolved = resolveFromManifest(target, manifestSet);
+          if (resolved && !visited.has(resolved)) {
+            visited.add(resolved);
+            frontier.push(resolved);
+          }
+        }
+      }
+    }
+  } else {
+    const visitedTargets = new Set();
+    let frontier = [];
+    for (const target of seedTargets) {
+      const safeTarget = stripRelPath(target);
+      if (safeTarget && !safeTarget.endsWith('/') && !visitedTargets.has(safeTarget)) {
+        visitedTargets.add(safeTarget);
+        frontier.push(safeTarget);
+      }
+    }
+    while (frontier.length > 0) {
+      const batch = frontier;
+      frontier = [];
+      const results = await Promise.all(
+        batch.map(async (target) => {
+          const cands = getProbeCandidates(target);
+          for (const cand of cands) {
+            const text = await fetchPackageFile(cand);
+            if (text !== null) return { rel: cand, text };
+          }
+          return null;
+        })
+      );
+      for (const hit of results) {
+        if (!hit) continue;
+        const { rel, text } = hit;
+        if (recordedFiles.has(rel)) continue;
+        recordedFiles.add(rel);
+        files.push({ rel, content: text });
+        const baseDir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+        for (const spec of extractRelativeSpecifiers(text)) {
+          const target = normalizeRelPath(baseDir, spec);
+          if (!target || visitedTargets.has(target)) continue;
+          visitedTargets.add(target);
+          frontier.push(target);
+        }
+      }
+    }
+  }
+
+  // The declared entry may be missing on the CDN; fall back to index.js.
+  if (
+    !files.some((f) => f.rel === entry) &&
+    !recordedFiles.has('index.js') &&
+    (!manifestSet || manifestSet.has('index.js'))
+  ) {
+    const idxText = await fetchPackageFile('index.js');
+    if (idxText !== null) {
+      recordedFiles.add('index.js');
+      files.push({ rel: 'index.js', content: idxText });
+    }
   }
 
   // Declared dependencies plus non-optional peer dependencies (npm v7+ style),
@@ -6054,6 +6285,11 @@ async function installPackageBatch(pkgSpecs, ctx, opts) {
 
   const installed = [];
   let warning = failed.length > 0 ? failed[0].reason : null;
+  const fileFetchLimiter = createConcurrencyLimiter(
+    typeof options.fileFetchConcurrency === 'number' && options.fileFetchConcurrency > 0
+      ? Math.floor(options.fileFetchConcurrency)
+      : CDN_FILE_FETCH_CONCURRENCY
+  );
 
   await drainDynamicQueue(queue, PACKAGE_INSTALL_CONCURRENCY, async (item) => {
     if (replaceExisting && item.direct) {
@@ -6066,7 +6302,8 @@ async function installPackageBatch(pkgSpecs, ctx, opts) {
     const info = fetchImpl
       ? await downloadPackageFiles(fetchImpl, item.name, item.range, seen, {
           strict: Boolean(strict && item.direct),
-          force: Boolean(replaceExisting && item.direct)
+          force: Boolean(replaceExisting && item.direct),
+          fileFetchLimiter
         })
       : { ok: false, reason: `${item.name}: no fetch implementation available` };
 
