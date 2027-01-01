@@ -574,7 +574,7 @@ test.describe('Cloud IDE GitHub Clone Ergonomics (errors, token retry, truncatio
         });
         return;
       }
-      const resetEpochSec = Math.floor((Date.now() + 2500) / 1000);
+      const resetEpochSec = Math.ceil((Date.now() + 4500) / 1000);
       await route.fulfill({
         status: 403,
         headers: {
@@ -605,9 +605,6 @@ test.describe('Cloud IDE GitHub Clone Ergonomics (errors, token retry, truncatio
     await expect(errorPanel).toBeVisible({ timeout: 10_000 });
     await expect(page.locator('#clone-error-code')).toHaveText('RATE_LIMITED');
     await expect(countdown).toContainText(/Resets in \d+s/);
-
-    await errorPanel.scrollIntoViewIfNeeded();
-    await errorPanel.screenshot({ path: '/tmp/cloud-ide-rate-limit-panel.png' });
 
     // Outer panel has no role="alert" or aria-live; static summary owns role="alert" aria-atomic="true"
     await expect(errorPanel).not.toHaveAttribute('role', 'alert');
@@ -650,7 +647,7 @@ test.describe('Cloud IDE GitHub Clone Ergonomics (errors, token retry, truncatio
       }
     });
 
-    await expect(countdown).toContainText('Quota reset', { timeout: 6_000 });
+    await expect(countdown).toContainText('Quota reset', { timeout: 10_000 });
     await expect(rateLimitStatus).toContainText('Quota reset');
 
     const a11yAfterReset = await page.evaluate(() => ({

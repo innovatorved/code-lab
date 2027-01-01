@@ -400,6 +400,22 @@ export function buildPreviewShims(): string {
     }
     return {};
   }
+  var _importMapCache = null;
+  function getPreviewImportMap() {
+    if (_importMapCache) return _importMapCache;
+    try {
+      var el = document && document.querySelector ? document.querySelector('script[type="importmap"]') : null;
+      if (!el || !el.textContent) return {};
+      var parsed = JSON.parse(el.textContent);
+      if (parsed && parsed.imports && typeof parsed.imports === 'object') {
+        _importMapCache = parsed.imports;
+        return _importMapCache;
+      }
+    } catch (err) {
+      void err;
+    }
+    return {};
+  }
   function lookupSourceMapEntry(rawUrl) {
     if (!rawUrl || typeof rawUrl !== 'string') return null;
     var maps = getPreviewSourceMaps();
@@ -414,6 +430,28 @@ export function buildPreviewShims(): string {
       var rest = clean.slice(idx + '/__preview/'.length);
       var slash = rest.indexOf('/');
       if (slash !== -1) rel = rest.slice(slash + 1);
+    } else if (rawUrl.indexOf('data:') === 0) {
+      var sm = /sourceURL(?:%3D|=)codelab(?:%3A%2F%2F|:\\/\\/)workspace(?:%2F|\\/)((?:(?!%0[aAdD]|[\\r\\n]).)+)/.exec(rawUrl);
+      if (sm && sm[1]) {
+        try {
+          rel = decodeURIComponent(sm[1]);
+        } catch (err) {
+          void err;
+          rel = sm[1];
+        }
+      }
+      if (!rel) {
+        var imp = getPreviewImportMap();
+        var keys = Object.keys(imp);
+        for (var ki = 0; ki < keys.length; ki++) {
+          var k = keys[ki];
+          var v = imp[k];
+          if (k.indexOf('@codelab-local/') === 0 && typeof v === 'string' && v.indexOf(rawUrl) === 0) {
+            rel = k.slice('@codelab-local/'.length);
+            break;
+          }
+        }
+      }
     }
     if (rel) {
       var canon = 'codelab://workspace/' + rel.replace(/^\\/+/, '');

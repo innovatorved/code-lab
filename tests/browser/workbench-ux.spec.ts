@@ -406,8 +406,8 @@ test('Activity Bar views (Explorer, Search match jump, Source Control init/stage
   await page.evaluate(() => (window as any).__codelabTest.ide.showSearchModal('computeTotal'));
   await expect(page.locator('#cl-modal-slot .codelab-modal-backdrop')).toHaveCount(0);
   await expect(page.locator('#cl-sidebar-search')).toBeVisible();
+  await expect(page.locator('#cl-search-results')).toContainText('src/calc.js');
   const searchResultsText = await page.locator('#cl-search-results').innerText();
-  expect(searchResultsText).toContain('src/calc.js');
   expect(searchResultsText).not.toContain('undefined');
 
   await page.locator('#cl-search-results [data-cl-search-file="src/calc.js"]').first().click();
