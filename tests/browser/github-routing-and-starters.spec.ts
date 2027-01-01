@@ -215,4 +215,120 @@ test.describe('Static /github/ Routing & Built-In Starter Catalog', () => {
     await expect(welcomeHost.locator('[data-cl-action="welcome-load-template"]')).toHaveCount(0);
     await expect(welcomeHost).toContainText('Walkthroughs');
   });
+
+  test('Starter template click in non-empty workspace confirms, preserves on Cancel, syncs SQL language on Replace, and isolates on New Isolated Workspace', async ({
+    page
+  }) => {
+    await page.goto('/workbench?blank=1&persist=0');
+    await page.evaluate(() => {
+      (window as any).__codelabTest.unmount();
+      const ide = (window as any).__codelabTest.mount({
+        labId: 'e2e-active-js-ws',
+        title: 'Active JS Workspace',
+        lang: 'js',
+        files: {
+          'app.js': 'console.log("keep my work");\n'
+        },
+        entry: 'app.js',
+        persistState: true
+      });
+      ide.openWelcomeTab();
+    });
+
+    const welcomeHost = page.locator('#cl-welcome-host');
+    await expect(welcomeHost).toBeVisible({ timeout: 10_000 });
+
+    const sqlCard = welcomeHost.locator(
+      '[data-cl-action="welcome-load-template"][data-demo="sql"]'
+    );
+    await sqlCard.focus();
+    await sqlCard.click();
+
+    const modal = page.locator('#workspace-confirm-modal');
+    await expect(modal).toBeVisible();
+    await expect(modal).toContainText('SQL Studio');
+    await page.screenshot({ path: '/tmp/template-confirm-modal.png' });
+
+    // Cancel preserves files, active language, Welcome tab, and restores focus
+    await modal.locator('[data-cl-confirm="cancel"]').click();
+    await expect(modal).toHaveCount(0);
+    await expect(welcomeHost).toBeVisible();
+    const afterCancel = await page.evaluate(() => {
+      const ide = (window as any).__codelabIde;
+      return {
+        labId: ide.labId,
+        lang: ide.lang,
+        appJs: ide.files['app.js'],
+        focusedDemo: document.activeElement?.getAttribute('data-demo')
+      };
+    });
+    expect(afterCancel.labId).toBe('e2e-active-js-ws');
+    expect(afterCancel.lang).toBe('js');
+    expect(afterCancel.appJs).toBe('console.log("keep my work");\n');
+    expect(afterCancel.focusedDemo).toBe('sql');
+
+    // New Isolated Workspace preserves prior workspace in Recent Workspaces
+    await sqlCard.click();
+    await expect(modal).toBeVisible();
+    await modal.locator('[data-cl-confirm="isolated"]').click();
+    await expect(modal).toHaveCount(0);
+    await expect(welcomeHost).toBeHidden();
+
+    const afterIsolated = await page.evaluate(() => {
+      const ide = (window as any).__codelabIde;
+      const wsMod = ide._getWorkspaceStorageMod();
+      const recents =
+        wsMod && typeof wsMod.listWorkspaces === 'function' ? wsMod.listWorkspaces() : [];
+      return {
+        labId: ide.labId,
+        lang: ide.lang,
+        activeFile: ide.activeFile,
+        hasOldFile: Object.hasOwn(ide.files, 'app.js'),
+        hasQuerySql: Object.hasOwn(ide.files, 'query.sql'),
+        editorLangId: ide.contextKeys.getContext('editorLangId'),
+        drawerTab: ide.drawerTab,
+        priorInRecents: recents.some((w: any) => w && w.labId === 'e2e-active-js-ws')
+      };
+    });
+    expect(afterIsolated.labId).not.toBe('e2e-active-js-ws');
+    expect(afterIsolated.lang).toBe('sql');
+    expect(afterIsolated.activeFile).toBe('query.sql');
+    expect(afterIsolated.hasOldFile).toBe(false);
+    expect(afterIsolated.hasQuerySql).toBe(true);
+    expect(afterIsolated.editorLangId).toBe('sql');
+    expect(afterIsolated.drawerTab).toBe('sql-results');
+    expect(afterIsolated.priorInRecents).toBe(true);
+    await expect(page.locator('[data-cl-drawertab="sql-results"]')).toBeVisible();
+    await page.screenshot({ path: '/tmp/template-sql-loaded.png' });
+
+    // Replace Current Workspace from SQL -> Python updates language and keeps isolated labId
+    await page.evaluate(() => {
+      (window as any).__codelabIde.openWelcomeTab();
+    });
+    await expect(welcomeHost).toBeVisible();
+    await welcomeHost
+      .locator('[data-cl-action="welcome-load-template"][data-demo="python"]')
+      .click();
+    await expect(modal).toBeVisible();
+    await modal.locator('[data-cl-confirm="replace"]').click();
+    await expect(modal).toHaveCount(0);
+
+    const afterReplace = await page.evaluate(() => {
+      const ide = (window as any).__codelabIde;
+      return {
+        labId: ide.labId,
+        lang: ide.lang,
+        activeFile: ide.activeFile,
+        hasQuerySql: Object.hasOwn(ide.files, 'query.sql'),
+        hasMainPy: Object.hasOwn(ide.files, 'main.py'),
+        editorLangId: ide.contextKeys.getContext('editorLangId')
+      };
+    });
+    expect(afterReplace.labId).toBe(afterIsolated.labId);
+    expect(afterReplace.lang).toBe('py');
+    expect(afterReplace.activeFile).toBe('main.py');
+    expect(afterReplace.hasQuerySql).toBe(false);
+    expect(afterReplace.hasMainPy).toBe(true);
+    expect(afterReplace.editorLangId).toBe('py');
+  });
 });

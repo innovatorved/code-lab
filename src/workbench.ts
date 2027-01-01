@@ -25289,24 +25289,7 @@ class CodeLabWorkbench {
           }
         } else if (action === 'welcome-load-template') {
           const demoId = actionBtn.dataset.demo || '';
-          if (this.options && typeof this.options.onSelectWelcomeTemplate === 'function') {
-            this.closeWelcomeTab();
-            this.options.onSelectWelcomeTemplate(demoId, this);
-          } else {
-            const availableTemplates = this._getWelcomeTemplates();
-            const tpl = availableTemplates.find((t) => t && t.id === demoId);
-            if (tpl && tpl.files && typeof tpl.files === 'object') {
-              this.closeWelcomeTab();
-              if (tpl.language) this.lang = tpl.language;
-              if (tpl.entry) this.explicitEntry = tpl.entry;
-              if (tpl.title) this.title = tpl.title;
-              this.setFiles(tpl.files);
-              this._updateTopbarBrandTitle();
-              const firstFile =
-                tpl.entry && tpl.files[tpl.entry] ? tpl.entry : Object.keys(tpl.files)[0];
-              if (firstFile) this.openFile(firstFile);
-            }
-          }
+          void this._loadWelcomeTemplate(demoId, { ui: true });
         } else if (action === 'scm-toggle-diff-mode') {
           const nextSideBySide =
             this._scmDiffManager && typeof this._scmDiffManager.toggleDiffLayout === 'function'
@@ -42545,8 +42528,57 @@ class CodeLabWorkbench {
       repo: null,
       title: this.title
     });
-    this._showToast(`Created blank workspace (${nextId})`, 'info');
+    if (!(opts && opts.silent)) {
+      this._showToast(`Created blank workspace (${nextId})`, 'info');
+    }
     return nextId;
+  }
+
+  async _loadWelcomeTemplate(demoId, opts: any = {}) {
+    if (this.options && typeof this.options.onSelectWelcomeTemplate === 'function') {
+      this.closeWelcomeTab();
+      this.options.onSelectWelcomeTemplate(demoId, this);
+      return true;
+    }
+    const availableTemplates = this._getWelcomeTemplates();
+    const tpl = availableTemplates.find((t) => t && t.id === demoId);
+    if (!tpl || !tpl.files || typeof tpl.files !== 'object') return false;
+
+    const templateTitle = tpl.title || tpl.id || 'Starter Template';
+    const force = Boolean(opts && opts.force);
+    const isInteractiveBrowser = Boolean((opts && opts.ui) || this._isRealBrowserDom());
+    let choice = 'replace';
+    if (!force && isInteractiveBrowser && this._needsWorkspaceConfirm()) {
+      choice = String(
+        await this._showWorkspaceConfirmModal({
+          title: `Load "${templateTitle}"`,
+          message: `Your current workspace contains files or unsaved edits. Load "${templateTitle}" into a new isolated workspace (preserving your current work in Recent Workspaces) or replace the current workspace?`,
+          isolateLabel: 'New Isolated Workspace',
+          replaceLabel: 'Replace Current Workspace'
+        })
+      );
+      if (choice === 'cancel') return false;
+    }
+
+    if (choice === 'isolated') {
+      this._createIsolatedBlankWorkspace(tpl.title || undefined, { silent: true });
+    }
+
+    this.closeWelcomeTab();
+    this.explicitEntry = tpl.entry || null;
+    if (tpl.title) this.title = tpl.title;
+    if (tpl.language) {
+      this.setLanguage(tpl.language);
+    }
+    this.setFiles(tpl.files);
+    this._updateTopbarBrandTitle();
+    if (typeof this._refreshToolbarAndTabs === 'function') {
+      this._refreshToolbarAndTabs();
+    }
+    const firstFile =
+      tpl.entry && Object.hasOwn(tpl.files, tpl.entry) ? tpl.entry : Object.keys(tpl.files)[0];
+    if (firstFile) this.openFile(firstFile);
+    return true;
   }
 
   _replaceCurrentWithBlankWorkspace(titleOverride) {
