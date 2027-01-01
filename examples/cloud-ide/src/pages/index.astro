@@ -1009,6 +1009,12 @@ import githubRoutingScript from '../lib/github-routing.js?raw';
       display: flex;
     }
 
+    .clone-error-summary {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
     .clone-error-header {
       display: flex;
       align-items: center;
@@ -1036,6 +1042,10 @@ import githubRoutingScript from '../lib/github-routing.js?raw';
       font-size: 11px;
       color: var(--warning);
       font-variant-numeric: tabular-nums;
+    }
+
+    .clone-error-countdown:empty {
+      display: none;
     }
 
     .clone-error-message {
@@ -1364,13 +1374,16 @@ import githubRoutingScript from '../lib/github-routing.js?raw';
           </div>
 
           <!-- Structured Clone Error & Recovery Panel -->
-          <div class="clone-error-panel" id="clone-error-panel" role="alert" aria-live="polite">
-            <div class="clone-error-header">
-              <span class="clone-error-code" id="clone-error-code">ERROR</span>
-              <span class="clone-error-countdown" id="clone-rate-limit-countdown"></span>
+          <div class="clone-error-panel" id="clone-error-panel">
+            <div class="clone-error-summary" id="clone-error-summary" role="alert" aria-atomic="true">
+              <div class="clone-error-header">
+                <span class="clone-error-code" id="clone-error-code">ERROR</span>
+              </div>
+              <div class="clone-error-message" id="clone-error-message"></div>
+              <div class="clone-error-hint" id="clone-error-hint"></div>
             </div>
-            <div class="clone-error-message" id="clone-error-message"></div>
-            <div class="clone-error-hint" id="clone-error-hint"></div>
+            <span class="clone-error-countdown" id="clone-rate-limit-countdown" aria-live="off"></span>
+            <span class="visually-hidden" id="clone-rate-limit-status" role="status" aria-live="polite" aria-atomic="true"></span>
             <div class="clone-token-row" id="clone-token-row">
               <label for="landing-token-input" class="visually-hidden">GitHub personal access token (memory only)</label>
               <input
@@ -1425,6 +1438,7 @@ import githubRoutingScript from '../lib/github-routing.js?raw';
       const errorPanel = document.getElementById('clone-error-panel');
       const errorCodeEl = document.getElementById('clone-error-code');
       const errorCountdownEl = document.getElementById('clone-rate-limit-countdown');
+      const errorRateLimitStatusEl = document.getElementById('clone-rate-limit-status');
       const errorMessageEl = document.getElementById('clone-error-message');
       const errorHintEl = document.getElementById('clone-error-hint');
       const tokenRowEl = document.getElementById('clone-token-row');
@@ -1814,10 +1828,22 @@ import githubRoutingScript from '../lib/github-routing.js?raw';
         return `Resets in ${secs}s`;
       }
 
+      function clearRepoInputErrorState() {
+        if (!repoInput) return;
+        repoInput.removeAttribute('aria-invalid');
+        repoInput.removeAttribute('aria-describedby');
+      }
+
+      if (repoInput) {
+        repoInput.addEventListener('input', clearRepoInputErrorState);
+      }
+
       function hideCloneError() {
         clearRateLimitTimer();
+        clearRepoInputErrorState();
         if (errorPanel) errorPanel.classList.remove('active');
         if (errorCountdownEl) errorCountdownEl.textContent = '';
+        if (errorRateLimitStatusEl) errorRateLimitStatusEl.textContent = '';
         if (tokenRowEl) tokenRowEl.classList.remove('active');
         if (tokenNoteEl) tokenNoteEl.classList.remove('active');
       }
@@ -1840,20 +1866,32 @@ import githubRoutingScript from '../lib/github-routing.js?raw';
         if (errorCodeEl) errorCodeEl.textContent = code;
         if (errorMessageEl) errorMessageEl.textContent = message;
         if (errorHintEl) errorHintEl.textContent = hint;
+        if (errorRateLimitStatusEl) errorRateLimitStatusEl.textContent = '';
+
+        if (repoInput) {
+          repoInput.setAttribute('aria-invalid', 'true');
+          repoInput.setAttribute('aria-describedby', 'clone-error-message clone-error-hint');
+        }
 
         if (errorCountdownEl) {
           if (code === 'RATE_LIMITED' && err && typeof err.resetAt === 'number' && err.resetAt > 0) {
             const updateCountdown = () => {
               const remaining = err.resetAt - Date.now();
               if (remaining <= 0) {
-                errorCountdownEl.textContent = 'Quota reset — ready to retry';
+                const resetMessage = 'Quota reset — ready to retry';
+                errorCountdownEl.textContent = resetMessage;
+                if (errorRateLimitStatusEl) {
+                  errorRateLimitStatusEl.textContent = resetMessage;
+                }
                 clearRateLimitTimer();
-              } else {
-                errorCountdownEl.textContent = formatCountdown(remaining);
+                return false;
               }
+              errorCountdownEl.textContent = formatCountdown(remaining);
+              return true;
             };
-            updateCountdown();
-            rateLimitTimerId = setInterval(updateCountdown, 1000);
+            if (updateCountdown()) {
+              rateLimitTimerId = setInterval(updateCountdown, 1000);
+            }
           } else {
             errorCountdownEl.textContent = '';
           }
