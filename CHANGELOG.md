@@ -4,6 +4,40 @@ All notable changes to `@innovatorved/code-lab` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0] - 2027-01-01
+
+### Added
+
+- **SQL Table Editor & CSV/JSON Import Wizard (#257)**: Added direct SQL Table Editor with batched DML and an interactive CSV/JSON Import Wizard.
+- **Persistent Python REPL & Variables Drawer (#255)**: Added persistent Python REPL sessions, multi-line buffering, and a **Variables** drawer tab.
+- **Official Emmet 2.0 & Snippets (#230)**: Bundled official Emmet 2.0 with built-in and workspace snippets.
+- **Per-File Git Timeline & Local History (#240)**: Added per-file Git timeline and IndexedDB Local History with diff and restore support.
+- **URL Embed Mode & Share Configurator (#242)**: Added URL embed mode and an interactive Share & Embed configurator.
+- **Editor Navigation History & Breadcrumb Pickers (#226, #252)**: Added bounded editor navigation history with shortcuts and Go menu entries, plus inline breadcrumb dropdown pickers with keyboard navigation.
+- **Workspace Fork, Rename & Terminal History (#200, #214)**: Added workspace fork, inline rename, shared snapshot branching, and persisted bounded terminal command history.
+- **SCM Amendments, Blame & Stash Merge (#216, #229)**: Added 3-way stash merge with dirty-worktree merge guards, merge state tracking, commit amend, undo last commit, inline and status bar blame, and history search.
+- **Live Preview Hot-Swap & Error Overlay (#210, #227)**: Added in-place CSS hot-swap over the preview `postMessage` bridge, source-mapped modules, and an interactive error overlay.
+- **Shared Accessibility & UI Controllers (#205, #207, #208, #221, #243, #246, #248)**: Added `InlineFocusLifecycleController`, `SplitterController`, `PanelFocusGuard`, `LiveLogController`, `TreeController`, shared overlay focus/menu controllers, 24px target sizing helpers, Explorer action toolbar, Problems tree, and Guided Lab ARIA semantics.
+
+### Changed
+
+- **Lazy Chunks & Bundle Optimization (#201, #232, #254, #258)**: Split SQL Studio, Web Preview, SCM panel, Python runtime, and keybindings CSS into lazy runtime chunks; deferred IntelliSense; externalized umbrella globals; and split UI dialogs.
+- **Performance (#191, #206, #220, #222, #224, #225, #241)**: Indexed SQLite primary keys for O(1) inserts, debounced SQL schema refresh and decoupled seed execution, switched terminal stream parsing to sticky ANSI regexes with bulk slicing, cached per-file symbols/CSS variables/SQL tables, added whole-file search pre-checks with hoisted regexes, and tracked trailing token state in O(1) with transpiled module caching.
+- **Refactoring & Cleanup (#190, #192, #193, #213, #219, #231, #233, #235, #244, #245, #247, #249)**: Extracted shared helpers (`_spawnBackgroundJob`, blank workspace reset, VFS batch mutation, streaming fetch, `RingScrollbackBuffer`, `formatPrintfArgs`), migrated decorations to `createDecorationsCollection`, modernized ES5 idioms in `src/csp.ts`, and removed dead code and obsolete `AbortController` guards.
+- **SQL & Template UX (#199, #203, #204, #236)**: Kept compact Run Query and Explain Plan buttons in SQL toolbar, contained split history panes with inline subbar filters, unified starter titles with formatted built-in templates, and prompted to confirm or isolate workspace before loading starter templates.
+- **CI, Governance & Release Hardening (#198, #212, #228, #234, #238, #253, #256)**: Added Playwright/Bun caching, main branch ruleset config and PR workflow docs, SHA-pinned release workflow actions, Cloud IDE dependency auditing and Dependabot coverage, verified tarball promotion to publish, release verify CI gates, and main branch release policy docs.
+
+### Security
+
+- **Worker VFS Containment & Redirect Hardening (#194, #250)**: Enforced canonical `/workspace` containment on worker VFS sync-back and validated same-origin prefix in the Cloud IDE 404 fallback router.
+- **CSV Export & Package Fetch Hardening (#196, #209)**: Sanitized formula-prefixed SQL column headers during CSV export and resolved npm package paths via CDN file manifest with a bounded fetch pool.
+- **Binary Image Guards (#237)**: Guarded binary raster images across save, local disk sync, and ZIP export.
+
+### Fixed
+
+- **Accessibility & Focus Management (#195, #197, #215, #223, #239)**: Restored keyboard focus and ARIA semantics in Ports panel and keybindings editor, wired Escape-then-Tab exit with `aria-describedby` hints in Monaco editors, consolidated border tokens and split Cloud IDE alert regions, and migrated modals to `_openModalDialog` with focus restoration.
+- **Runtime, Shell, Search & Workbench Fixes (#189, #202, #211, #217, #218, #251)**: Passed resolved `pyCompiler` explicitly into `runPy`, evaluated regex replacements in line context with grouped whole-word patterns, scoped auto-close tags to markup/JSX, shared Cloud IDE GitHub routing with saved isolated workspace priority, enforced SQLite relational and NULL semantics, and centralized inline diff dismissal during workbench navigation.
+
 ## [0.11.0] - 2026-12-31
 
 ### Added
