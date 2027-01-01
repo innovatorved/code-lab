@@ -202,6 +202,8 @@ function main() {
     path.join(ROOT, 'examples/cloud-ide/src/pages/index.astro'),
     'utf8'
   );
+  const sqlStylesTs = fs.readFileSync(path.join(ROOT, 'packages/sql/src/styles.ts'), 'utf8');
+  const sampleHtml = fs.readFileSync(path.join(ROOT, 'src/sample.html'), 'utf8');
 
   const tsDark = parseTsThemeBlock(themesTs, 'DARK_THEME');
   const tsLight = parseTsThemeBlock(themesTs, 'LIGHT_THEME');
@@ -216,6 +218,15 @@ function main() {
     css,
     /\[data-theme=['"]high-contrast['"]\],\s*\n\[data-cl-theme=['"]high-contrast['"]\],/
   );
+  const sqlDark = parseCssBlockTokens(sqlStylesTs, /\.cl-sql-root\s*\{/);
+  const sqlLight = parseCssBlockTokens(sqlStylesTs, /\.cl-sql-root\[data-cl-sql-theme="light"\],/);
+  const sqlCompDark = parseCssBlockTokens(sqlStylesTs, /\.cl-sql-completions\s*\{/);
+  const sqlCompLight = parseCssBlockTokens(
+    sqlStylesTs,
+    /\.cl-sql-completions\[data-cl-sql-theme="light"\],/
+  );
+  const sampleDark = parseCssBlockTokens(sampleHtml, /:root,\s*\n\s*\[data-theme='dark'\]\s*\{/);
+  const sampleLight = parseCssBlockTokens(sampleHtml, /\[data-theme='light'\]\s*\{/);
 
   // 1. Synchronization between packages/ui/src/themes.ts and src/code-lab.css
   console.log('1. Token Synchronization (packages/ui/src/themes.ts <-> src/code-lab.css)');
@@ -261,6 +272,55 @@ function main() {
         cssLight[token],
         `Light ${token} drift: themes.ts=${tsLight[token]} vs code-lab.css=${cssLight[token]}`
       );
+    });
+  }
+
+  // Border token sync across packages/ui/src/themes.ts, packages/sql/src/styles.ts, and src/sample.html
+  const crossPackageBorderSync = [
+    ['SQL dark .cl-sql-root --cl-border', tsDark['--cl-border'], sqlDark['--cl-border']],
+    [
+      'SQL dark .cl-sql-root --cl-border-strong',
+      tsDark['--cl-border-strong'],
+      sqlDark['--cl-border-strong']
+    ],
+    [
+      'SQL dark .cl-sql-root --cl-sql-info-border',
+      tsDark['--cl-info-border'],
+      sqlDark['--cl-sql-info-border']
+    ],
+    ['SQL dark .cl-sql-completions --cl-border', tsDark['--cl-border'], sqlCompDark['--cl-border']],
+    ['SQL light .cl-sql-root --cl-border', tsLight['--cl-border'], sqlLight['--cl-border']],
+    [
+      'SQL light .cl-sql-root --cl-border-strong',
+      tsLight['--cl-border-strong'],
+      sqlLight['--cl-border-strong']
+    ],
+    [
+      'SQL light .cl-sql-root --cl-sql-info-border',
+      tsLight['--cl-info-border'],
+      sqlLight['--cl-sql-info-border']
+    ],
+    [
+      'SQL light .cl-sql-completions --cl-border',
+      tsLight['--cl-border'],
+      sqlCompLight['--cl-border']
+    ],
+    ['sample.html dark --border', tsDark['--cl-border'], sampleDark['--border']],
+    [
+      'sample.html dark --border-strong',
+      tsDark['--cl-border-strong'],
+      sampleDark['--border-strong']
+    ],
+    ['sample.html light --border', tsLight['--cl-border'], sampleLight['--border']],
+    [
+      'sample.html light --border-strong',
+      tsLight['--cl-border-strong'],
+      sampleLight['--border-strong']
+    ]
+  ];
+  for (const [label, expected, actual] of crossPackageBorderSync) {
+    checkAssertion(`Border token sync: ${label}`, () => {
+      assert.equal(actual, expected, `${label} drift: expected=${expected} vs actual=${actual}`);
     });
   }
 
@@ -601,6 +661,119 @@ function main() {
     'Cloud IDE light --border-strong on --bg',
     cloudLight['--border-strong'],
     cloudLight['--bg'],
+    3.0
+  );
+
+  // SQL embed borders (packages/sql/src/styles.ts)
+  checkContrast('SQL dark --cl-border on --cl-bg', sqlDark['--cl-border'], sqlDark['--cl-bg'], 3.0);
+  checkContrast(
+    'SQL dark --cl-border on --cl-surface',
+    sqlDark['--cl-border'],
+    sqlDark['--cl-surface'],
+    3.0
+  );
+  checkContrast(
+    'SQL dark --cl-border on --cl-sql-gutter-bg',
+    sqlDark['--cl-border'],
+    sqlDark['--cl-sql-gutter-bg'],
+    3.0
+  );
+  checkContrast(
+    'SQL dark --cl-border-strong on --cl-surface-hover',
+    sqlDark['--cl-border-strong'],
+    sqlDark['--cl-surface-hover'],
+    3.0
+  );
+  checkContrast(
+    'SQL dark --cl-sql-info-border on --cl-sql-info-bg',
+    sqlDark['--cl-sql-info-border'],
+    sqlDark['--cl-sql-info-bg'],
+    3.0
+  );
+  checkContrast(
+    'SQL dark .cl-sql-completions --cl-border on --cl-sql-popup-bg',
+    sqlCompDark['--cl-border'],
+    sqlCompDark['--cl-sql-popup-bg'],
+    3.0
+  );
+  checkContrast(
+    'SQL light --cl-border on --cl-bg',
+    sqlLight['--cl-border'],
+    sqlLight['--cl-bg'],
+    3.0
+  );
+  checkContrast(
+    'SQL light --cl-border on --cl-surface',
+    sqlLight['--cl-border'],
+    sqlLight['--cl-surface'],
+    3.0
+  );
+  checkContrast(
+    'SQL light --cl-border on --cl-sql-gutter-bg',
+    sqlLight['--cl-border'],
+    sqlLight['--cl-sql-gutter-bg'],
+    3.0
+  );
+  checkContrast(
+    'SQL light --cl-border-strong on --cl-surface-hover',
+    sqlLight['--cl-border-strong'],
+    sqlLight['--cl-surface-hover'],
+    3.0
+  );
+  checkContrast(
+    'SQL light --cl-sql-info-border on --cl-sql-info-bg',
+    sqlLight['--cl-sql-info-border'],
+    sqlLight['--cl-sql-info-bg'],
+    3.0
+  );
+  checkContrast(
+    'SQL light .cl-sql-completions --cl-border on --cl-sql-popup-bg',
+    sqlCompLight['--cl-border'],
+    sqlCompLight['--cl-sql-popup-bg'],
+    3.0
+  );
+
+  // Standalone sample borders (src/sample.html)
+  checkContrast(
+    'sample.html dark --border on --bg',
+    sampleDark['--border'],
+    sampleDark['--bg'],
+    3.0
+  );
+  checkContrast(
+    'sample.html dark --border on --surface',
+    sampleDark['--border'],
+    sampleDark['--surface'],
+    3.0
+  );
+  checkContrast(
+    'sample.html dark --border-strong on --surface',
+    sampleDark['--border-strong'],
+    sampleDark['--surface'],
+    3.0
+  );
+  checkContrast(
+    'sample.html light --border on --bg',
+    sampleLight['--border'],
+    sampleLight['--bg'],
+    3.0
+  );
+  checkContrast(
+    'sample.html light --border on --surface',
+    sampleLight['--border'],
+    sampleLight['--surface'],
+    3.0
+  );
+  checkContrast(
+    'sample.html light --border-strong on --bg',
+    sampleLight['--border-strong'],
+    sampleLight['--bg'],
+    3.0
+  );
+  checkContrast(
+    'sample.html light --border-strong on --surface',
+    sampleLight['--border-strong'],
+    sampleLight['--surface'],
     3.0
   );
 

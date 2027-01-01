@@ -8,8 +8,8 @@ export const SQL_EDITOR_CSS = `/* @innovatorved/code-lab/sql — Lightweight SQL
   --cl-accent-hover: #ffffff;
   --cl-accent-fg: var(--brand-accent-ink, var(--accent-fg, #0f0f10));
   --cl-focus-ring: var(--focus-ring, #f4f4f5);
-  --cl-border: var(--ds-border, var(--border, #27272a));
-  --cl-border-strong: var(--ds-border-strong, var(--border-strong, #3a3a3e));
+  --cl-border: var(--ds-border, var(--border, #686870));
+  --cl-border-strong: var(--ds-border-strong, var(--border-strong, #82828c));
   --cl-surface: var(--ds-surface, var(--surface, #18181a));
   --cl-surface-hover: var(--ds-surface-hover, var(--surface-hover, #1f1f22));
   --cl-font-sans: var(--ds-font-sans, var(--font-sans, "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif));
@@ -43,7 +43,7 @@ export const SQL_EDITOR_CSS = `/* @innovatorved/code-lab/sql — Lightweight SQL
   --cl-sql-warn-border: rgba(251, 191, 36, 0.30);
   --cl-sql-info: #e4e4e7;
   --cl-sql-info-bg: #1d1d20;
-  --cl-sql-info-border: #323236;
+  --cl-sql-info-border: #686870;
   --cl-sql-font-size: 0.8125rem;
   --cl-sql-line-height: 1.55;
 
@@ -75,8 +75,8 @@ export const SQL_EDITOR_CSS = `/* @innovatorved/code-lab/sql — Lightweight SQL
   --cl-accent-hover: #27272a;
   --cl-accent-fg: var(--brand-accent-ink, var(--accent-fg, #ffffff));
   --cl-focus-ring: var(--focus-ring, #171717);
-  --cl-border: var(--ds-border, var(--border, #e6e4df));
-  --cl-border-strong: var(--ds-border-strong, var(--border-strong, #d3d0c9));
+  --cl-border: var(--ds-border, var(--border, #8a8a8a));
+  --cl-border-strong: var(--ds-border-strong, var(--border-strong, #737373));
   --cl-surface: var(--ds-surface, var(--surface, #ffffff));
   --cl-surface-hover: var(--ds-surface-hover, var(--surface-hover, #f5f5f2));
   --cl-sql-gutter-bg: var(--ds-canvas, var(--bg, #f7f7f5));
@@ -105,7 +105,7 @@ export const SQL_EDITOR_CSS = `/* @innovatorved/code-lab/sql — Lightweight SQL
   --cl-sql-warn-border: #fedf89;
   --cl-sql-info: #18181b;
   --cl-sql-info-bg: #f3f3f0;
-  --cl-sql-info-border: #dcdad3;
+  --cl-sql-info-border: #8a8a8a;
   color-scheme: light;
   background: var(--cl-bg);
   color: var(--cl-fg);
@@ -503,7 +503,7 @@ export const SQL_EDITOR_CSS = `/* @innovatorved/code-lab/sql — Lightweight SQL
 /* Schema-aware completion popup (viewport-anchored fixed portal) */
 .cl-sql-completions {
   --cl-fg: var(--code-fg, var(--ds-ink, var(--fg, #f4f4f5)));
-  --cl-border: var(--ds-border, var(--border, #27272a));
+  --cl-border: var(--ds-border, var(--border, #686870));
   --cl-font-sans: var(--ds-font-sans, var(--font-sans, "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif));
   --cl-font-mono: var(--ds-font-mono, var(--font-mono, "Geist Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace));
   --cl-text-2xs: var(--ds-text-2xs, 0.6875rem);
@@ -544,7 +544,7 @@ export const SQL_EDITOR_CSS = `/* @innovatorved/code-lab/sql — Lightweight SQL
 .cl-sql-completions[data-cl-sql-theme="light"],
 :root[data-theme="light"] .cl-sql-completions:not([data-cl-sql-theme="dark"]) {
   --cl-fg: var(--code-fg, var(--ds-ink, var(--fg, #18181b)));
-  --cl-border: var(--ds-border, var(--border, #e6e4df));
+  --cl-border: var(--ds-border, var(--border, #8a8a8a));
   --cl-sql-gutter-bg: var(--ds-canvas, var(--bg, #f7f7f5));
   --cl-sql-gutter-fg: var(--ds-ink-faint, #6e6a64);
   --cl-sql-popup-bg: #ffffff;
