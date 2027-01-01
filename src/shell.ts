@@ -13771,50 +13771,13 @@ class PosixShell {
         };
       }
       if (item.background) {
-        const pid = this.nextPid++;
-        const jobId = this.nextJobId++;
-        const jobAbortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const job: any = {
-          id: jobId,
-          pid,
-          command: trimmed,
-          status: 'Running',
-          startTime: Date.now(),
-          abort: () => {
-            if (jobAbortCtrl) jobAbortCtrl.abort();
-          }
-        };
-        this.jobs.set(jobId, job);
-        if (typeof this.options.onJobStart === 'function') this.options.onJobStart(job);
-
-        // Run in background promise with its own independent AbortSignal
-        this._executeAstNode(item.node, {
-          ...execOptions,
-          signal: jobAbortCtrl ? jobAbortCtrl.signal : undefined,
-          env: Object.assign({}, this.env, currentEnv),
-          cwd: this.cwd,
-          pid,
-          isBackground: true
-        })
-          .then((res) => {
-            if (job.status !== 'Terminated') {
-              job.status = 'Done';
-              job.exitCode = res.code;
-              if (typeof this.options.onJobEnd === 'function') this.options.onJobEnd(job);
-            }
-          })
-          .catch((err) => {
-            if (job.status !== 'Terminated') {
-              job.status = 'Failed';
-              job.error = err;
-              if (typeof this.options.onJobEnd === 'function') this.options.onJobEnd(job);
-            }
-          });
-
-        const bgMsg = `[${jobId}] ${pid}\n`;
+        const bgMsg = this._spawnBackgroundJob(
+          item.node,
+          { ...execOptions, env: currentEnv },
+          trimmed
+        );
         combinedStdout += bgMsg;
         lastCode = 0;
-        if (execOptions.onStdout) execOptions.onStdout(bgMsg);
       } else {
         const runContext = {
           ...execOptions,
@@ -14167,6 +14130,99 @@ class PosixShell {
     };
   }
 
+  _formatAstNodeLabel(node) {
+    if (!node) return '';
+    if (node.type === 'Command') {
+      const parts = [];
+      for (const envVar of node.envVars || []) {
+        if (envVar && envVar.token && envVar.token.raw) parts.push(envVar.token.raw);
+      }
+      if (node.name && node.name.raw) parts.push(node.name.raw);
+      for (const arg of node.args || []) {
+        if (arg && arg.raw) parts.push(arg.raw);
+      }
+      return parts.join(' ');
+    }
+    if (node.type === 'Pipeline') {
+      const body = (node.commands || [])
+        .map((cmd) => this._formatAstNodeLabel(cmd))
+        .filter(Boolean)
+        .join(' | ');
+      return body ? (node.negated ? `! ${body}` : body) : '';
+    }
+    if (node.type === 'Logical') {
+      const left = this._formatAstNodeLabel(node.left);
+      const right = this._formatAstNodeLabel(node.right);
+      if (left && right) return `${left} ${node.op} ${right}`;
+      return left || right;
+    }
+    if (node.type === 'Sequence') {
+      return (node.items || [])
+        .map((it) => {
+          const text = this._formatAstNodeLabel(it.node);
+          return text ? (it.background ? `${text} &` : text) : '';
+        })
+        .filter(Boolean)
+        .join('; ');
+    }
+    if (node.type === 'BraceGroup') {
+      const body = this._formatAstNodeLabel(node.body);
+      return body ? `{ ${body}; }` : '';
+    }
+    if (node.type === 'Subshell') {
+      const body = this._formatAstNodeLabel(node.body);
+      return body ? `(${body})` : '';
+    }
+    return '';
+  }
+
+  _spawnBackgroundJob(node, runContext, commandLabel) {
+    const ctx = runContext || {};
+    const pid = this.nextPid++;
+    const jobId = this.nextJobId++;
+    const jobAbortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const job: any = {
+      id: jobId,
+      pid,
+      command: commandLabel || 'background',
+      status: 'Running',
+      startTime: Date.now(),
+      abort: () => {
+        if (jobAbortCtrl) jobAbortCtrl.abort();
+      }
+    };
+    this.jobs.set(jobId, job);
+    if (typeof this.options.onJobStart === 'function') this.options.onJobStart(job);
+
+    // Run in background promise with its own independent AbortSignal
+    this._executeAstNode(node, {
+      ...ctx,
+      signal: jobAbortCtrl ? jobAbortCtrl.signal : undefined,
+      env: Object.assign({}, this.env, ctx.env || {}),
+      cwd: this.cwd,
+      pid,
+      isBackground: true
+    })
+      .then((res) => {
+        if (job.status !== 'Terminated') {
+          job.status = 'Done';
+          job.exitCode = res.code;
+          if (typeof this.options.onJobEnd === 'function') this.options.onJobEnd(job);
+        }
+      })
+      .catch((err) => {
+        if (job.status !== 'Terminated') {
+          job.status = 'Failed';
+          job.error = err;
+          if (typeof this.options.onJobEnd === 'function') this.options.onJobEnd(job);
+        }
+      });
+
+    const bgMsg = `[${jobId}] ${pid}\n`;
+    if (ctx.onStdout) ctx.onStdout(bgMsg);
+    return bgMsg;
+  }
+
   async _executeAstNode(node, context) {
     if (!node) return { code: 0, stdout: '', stderr: '' };
     if (context.signal && context.signal.aborted) {
@@ -14185,48 +14241,13 @@ class PosixShell {
           return { code: 130, stdout: combinedStdout, stderr: combinedStderr, aborted: true };
         }
         if (item.background) {
-          const pid = this.nextPid++;
-          const jobId = this.nextJobId++;
-          const jobAbortCtrl =
-            typeof AbortController !== 'undefined' ? new AbortController() : null;
-          const job: any = {
-            id: jobId,
-            pid,
-            command: 'background',
-            status: 'Running',
-            startTime: Date.now(),
-            abort: () => {
-              if (jobAbortCtrl) jobAbortCtrl.abort();
-            }
-          };
-          this.jobs.set(jobId, job);
-          if (typeof this.options.onJobStart === 'function') this.options.onJobStart(job);
-
-          this._executeAstNode(item.node, {
-            ...context,
-            signal: jobAbortCtrl ? jobAbortCtrl.signal : undefined,
-            pid,
-            isBackground: true
-          })
-            .then((res) => {
-              if (job.status !== 'Terminated') {
-                job.status = 'Done';
-                job.exitCode = res.code;
-                if (typeof this.options.onJobEnd === 'function') this.options.onJobEnd(job);
-              }
-            })
-            .catch((err) => {
-              if (job.status !== 'Terminated') {
-                job.status = 'Failed';
-                job.error = err;
-                if (typeof this.options.onJobEnd === 'function') this.options.onJobEnd(job);
-              }
-            });
-
-          const bgMsg = `[${jobId}] ${pid}\n`;
+          const bgMsg = this._spawnBackgroundJob(
+            item.node,
+            context,
+            this._formatAstNodeLabel(item.node) || 'background'
+          );
           combinedStdout += bgMsg;
           lastCode = 0;
-          if (context.onStdout) context.onStdout(bgMsg);
         } else {
           const res = await this._executeAstNode(item.node, context);
           combinedStdout += res.stdout || '';
