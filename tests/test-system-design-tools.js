@@ -290,7 +290,7 @@ async function runSuite() {
       ]
     );
 
-    // Null equality preserves existing String(lv) === String(rv) semantics
+    // SQLite NULL semantics: NULL never matches NULL in INNER JOIN
     const nullJoin = db
       .query(
         'SELECT u.id AS uid, o.id AS oid FROM users u INNER JOIN orders o ON u.alt_id = o.user_id'
@@ -301,8 +301,7 @@ async function runSuite() {
       [
         [1, 10],
         [1, 11],
-        [3, 12],
-        [4, 13]
+        [3, 12]
       ]
     );
 
