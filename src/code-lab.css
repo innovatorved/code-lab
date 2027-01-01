@@ -11139,6 +11139,8 @@ dialog.codelab-dialog ::-webkit-scrollbar-thumb:hover {
 }
 
 .cl-kb-header__title {
+  margin: 0;
+  font-size: inherit;
   font-weight: 600;
 }
 
@@ -11575,6 +11577,7 @@ dialog.codelab-dialog ::-webkit-scrollbar-thumb:hover {
 }
 
 .cl-kb-recorder__title {
+  margin: 0;
   font-size: var(--cl-text-sm, 0.8125rem);
   font-weight: 600;
   color: var(--cl-fg);

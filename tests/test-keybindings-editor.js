@@ -6,9 +6,18 @@
  */
 
 const assert = require('node:assert/strict');
+const { doc, DOMEvent } = require('./helpers/mock-dom.js');
 const loader = require('./helpers/load.js');
 
 const Modular = loader.modular;
+
+const sampleEl = doc.createElement('div');
+const MockElProto = Object.getPrototypeOf(sampleEl);
+MockElProto.focus = function focus() {
+  if (this.ownerDocument) {
+    this.ownerDocument.activeElement = this;
+  }
+};
 
 let passed = 0;
 const failures = [];
@@ -347,6 +356,222 @@ async function main() {
       assert.equal(kb.lookupKeybinding('workbench.action.terminal.new'), undefined);
 
       kb.dispose();
+      ctx.dispose();
+    }
+  );
+
+  await runTest(
+    'KeybindingsEditorController renders accessible headings, live regions, button labels, inert recorder, and restores focus',
+    () => {
+      const ctx = new Modular.ContextKeyService();
+      const cmds = new Modular.CommandRegistry();
+      const kb = new Modular.KeybindingService(ctx);
+
+      cmds.registerCommand({
+        id: 'workbench.action.togglePanel',
+        title: 'View: Toggle Panel Visibility',
+        category: 'View',
+        handler: () => {}
+      });
+      cmds.registerCommand({
+        id: 'workbench.action.toggleSidebarVisibility',
+        title: 'View: Toggle Primary Side Bar Visibility',
+        category: 'View',
+        handler: () => {}
+      });
+
+      kb.registerKeybinding({
+        key: 'Mod+j',
+        command: 'workbench.action.togglePanel',
+        source: 'default'
+      });
+      kb.registerKeybinding({
+        key: 'Mod+b',
+        command: 'workbench.action.toggleSidebarVisibility',
+        source: 'default'
+      });
+
+      let jsonc = '[]\n';
+      const host = doc.createElement('div');
+      doc.body.appendChild(host);
+
+      const ctrl = new Modular.KeybindingsEditorController({
+        keybindings: kb,
+        commands: cmds,
+        isMac: false,
+        readKeybindingsJsonc: () => jsonc,
+        writeKeybindingsJsonc: (nextJsonc, nextRules) => {
+          jsonc = nextJsonc;
+          kb.setUserKeybindings(nextRules);
+        },
+        onOpenJson: () => {},
+        onClose: () => {}
+      });
+
+      ctrl.mount(host);
+
+      // 1. Dialog heading, aria-labelledby, live count status, and command-specific button labels
+      const dialog = host.querySelector('dialog.codelab-dialog--keybindings');
+      assert.ok(dialog);
+      assert.equal(dialog.getAttribute('aria-labelledby'), 'cl-kb-dialog-title');
+
+      const heading = host.querySelector('h2#cl-kb-dialog-title');
+      assert.ok(heading);
+      assert.equal(heading.textContent, 'Keyboard Shortcuts');
+
+      const countEl = host.querySelector('[data-cl-kb-role="count"]');
+      assert.ok(countEl);
+      assert.equal(countEl.getAttribute('role'), 'status');
+      assert.equal(countEl.getAttribute('aria-live'), 'polite');
+
+      const panelRow = host.querySelector('tr[data-cl-kb-command="workbench.action.togglePanel"]');
+      assert.ok(panelRow);
+      const editBtn = panelRow.querySelector('[data-cl-kb-action="edit"]');
+      const unbindBtn = panelRow.querySelector('[data-cl-kb-action="unbind"]');
+      assert.equal(
+        editBtn.getAttribute('aria-label'),
+        'Edit keybinding for View: Toggle Panel Visibility'
+      );
+      assert.equal(
+        unbindBtn.getAttribute('aria-label'),
+        'Unbind keybinding for View: Toggle Panel Visibility'
+      );
+
+      // 2. Clicking a row updates .is-selected without replacing row DOM nodes
+      panelRow.dispatchEvent(new DOMEvent('click', { bubbles: true }));
+      assert.ok(
+        host.querySelector('tr[data-cl-kb-command="workbench.action.togglePanel"]') === panelRow,
+        'row selection should update class in place without rebuilding tbody'
+      );
+      assert.equal(panelRow.classList.contains('is-selected'), true);
+
+      // 3. Opening recorder mounts once with <h3>, textbox capture box, persistent status, and inert siblings
+      editBtn.dispatchEvent(new DOMEvent('click', { bubbles: true }));
+      const recorder = host.querySelector('[data-cl-kb-recorder="active"]');
+      assert.ok(recorder);
+      assert.equal(recorder.getAttribute('aria-labelledby'), 'cl-kb-recorder-title');
+      assert.ok(recorder.querySelector('h3#cl-kb-recorder-title'));
+
+      const captureBox = recorder.querySelector('[data-cl-kb-role="capture-box"]');
+      const statusNode = recorder.querySelector('[data-cl-kb-role="recorder-status"]');
+      assert.ok(captureBox);
+      assert.ok(statusNode);
+      assert.equal(captureBox.getAttribute('role'), 'textbox');
+      assert.equal(captureBox.getAttribute('aria-readonly'), 'true');
+      assert.equal(
+        captureBox.getAttribute('aria-label'),
+        'Keybinding input for View: Toggle Panel Visibility'
+      );
+      assert.equal(statusNode.getAttribute('role'), 'status');
+      assert.equal(statusNode.getAttribute('aria-live'), 'polite');
+      assert.ok(doc.activeElement === captureBox, 'capture box should receive initial focus');
+
+      const headerEl = host.querySelector('.cl-kb-header');
+      const toolbarEl = host.querySelector('.cl-kb-toolbar');
+      const bodyEl = host.querySelector('.cl-kb-body');
+      assert.equal(headerEl.hasAttribute('inert'), true);
+      assert.equal(toolbarEl.hasAttribute('inert'), true);
+      assert.equal(bodyEl.hasAttribute('inert'), true);
+
+      // 4. Recording multiple chords updates persistent capture box & status node in place
+      const conflictKey = new DOMEvent('keydown', { bubbles: true, cancelable: true });
+      conflictKey.key = 'b';
+      conflictKey.ctrlKey = true;
+      doc.dispatchEvent(conflictKey);
+      assert.ok(
+        host.querySelector('[data-cl-kb-role="capture-box"]') === captureBox,
+        'capture box node must persist across keystrokes'
+      );
+      assert.ok(
+        host.querySelector('[data-cl-kb-role="recorder-status"]') === statusNode,
+        'status live region must persist across keystrokes'
+      );
+      assert.ok(statusNode.textContent.includes('1 existing command has this keybinding'));
+
+      const nonConflictKey = new DOMEvent('keydown', { bubbles: true, cancelable: true });
+      nonConflictKey.key = 'p';
+      nonConflictKey.altKey = true;
+      nonConflictKey.shiftKey = true;
+      doc.dispatchEvent(nonConflictKey);
+      assert.ok(statusNode.textContent.includes('Alt+Shift+p'));
+      assert.equal(statusNode.textContent.includes('existing command'), false);
+
+      // 5. Focused recorder button lets Enter/Space pass natively and does not record other chords
+      const cancelBtn = recorder.querySelector('[data-cl-kb-action="recorder-cancel"]');
+      cancelBtn.focus();
+      const spaceOnCancel = new DOMEvent('keydown', { bubbles: true, cancelable: true });
+      spaceOnCancel.key = ' ';
+      spaceOnCancel.code = 'Space';
+      doc.dispatchEvent(spaceOnCancel);
+      assert.equal(
+        spaceOnCancel.defaultPrevented,
+        false,
+        'Space on Cancel button must allow native button activation'
+      );
+
+      const chordOnCancel = new DOMEvent('keydown', { bubbles: true, cancelable: true });
+      chordOnCancel.key = 'k';
+      chordOnCancel.altKey = true;
+      doc.dispatchEvent(chordOnCancel);
+      assert.equal(chordOnCancel.defaultPrevented, true);
+      assert.ok(
+        statusNode.textContent.includes('Alt+Shift+p'),
+        'pressing a chord while Cancel button is focused must not overwrite recorded chord'
+      );
+
+      // 6. Confirming via Enter on capture box saves, removes inert, and focuses updated row Edit button
+      captureBox.focus();
+      const enterConfirm = new DOMEvent('keydown', { bubbles: true, cancelable: true });
+      enterConfirm.key = 'Enter';
+      doc.dispatchEvent(enterConfirm);
+      assert.equal(host.querySelector('[data-cl-kb-recorder="active"]'), null);
+      assert.equal(headerEl.hasAttribute('inert'), false);
+      assert.equal(toolbarEl.hasAttribute('inert'), false);
+      assert.equal(bodyEl.hasAttribute('inert'), false);
+
+      const updatedEditBtn = host.querySelector(
+        'tr[data-cl-kb-command="workbench.action.togglePanel"] [data-cl-kb-action="edit"]'
+      );
+      assert.ok(
+        doc.activeElement === updatedEditBtn,
+        'confirmRecording should restore focus to updated row Edit button'
+      );
+
+      // 7. Unbind restores focus to updated row Edit button
+      const updatedUnbindBtn = host.querySelector(
+        'tr[data-cl-kb-command="workbench.action.togglePanel"] [data-cl-kb-action="unbind"]'
+      );
+      updatedUnbindBtn.dispatchEvent(new DOMEvent('click', { bubbles: true }));
+      const postUnbindEditBtn = host.querySelector(
+        'tr[data-cl-kb-command="workbench.action.togglePanel"] [data-cl-kb-action="edit"]'
+      );
+      assert.ok(
+        doc.activeElement === postUnbindEditBtn,
+        'handleUnbind should restore focus to updated row Edit button'
+      );
+
+      // 8. Filtering by @source:user then Reset removes row and falls back to search input
+      const searchInput = host.querySelector('[data-cl-kb-role="search"]');
+      searchInput.value = '@source:user';
+      searchInput.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+      const resetBtn = host.querySelector(
+        'tr[data-cl-kb-command="workbench.action.togglePanel"] [data-cl-kb-action="reset"]'
+      );
+      assert.ok(resetBtn);
+      assert.equal(
+        resetBtn.getAttribute('aria-label'),
+        'Reset keybinding for View: Toggle Panel Visibility'
+      );
+      resetBtn.dispatchEvent(new DOMEvent('click', { bubbles: true }));
+      assert.ok(
+        doc.activeElement === searchInput,
+        'handleReset should focus search input when filtered table becomes empty'
+      );
+
+      ctrl.dispose();
+      host.remove();
+      kb.dispose();
+      cmds.dispose();
       ctx.dispose();
     }
   );

@@ -10,6 +10,7 @@ import {
 } from '@code-lab/commands';
 import { parseJsonc } from '@code-lab/settings';
 import { escapeHtml } from './html';
+import { getFocusableElements, ModalDialogController } from './modal-dialog';
 
 export type KeybindingRowSource = 'default' | 'user' | 'plugin' | 'unbound';
 
@@ -474,23 +475,6 @@ export function applyKeybindingReset(
   return existingUserRules.filter((r) => r.command !== commandId && r.command !== `-${commandId}`);
 }
 
-function getFocusableElements(rootEl: HTMLElement): HTMLElement[] {
-  const selector = [
-    'button:not([disabled])',
-    'input:not([disabled])',
-    'select:not([disabled])',
-    'textarea:not([disabled])',
-    'a[href]',
-    '[tabindex]:not([tabindex="-1"])'
-  ].join(', ');
-  const nodes = Array.from(rootEl.querySelectorAll<HTMLElement>(selector));
-  return nodes.filter((el) => {
-    if (el.hidden) return false;
-    if (el.getAttribute('aria-hidden') === 'true') return false;
-    return true;
-  });
-}
-
 export class KeybindingsEditorController implements IDisposable {
   private readonly opts: KeybindingsEditorOptions;
   private readonly isMac: boolean;
@@ -509,6 +493,7 @@ export class KeybindingsEditorController implements IDisposable {
   private recordingRow: KeybindingRow | null = null;
   private recordedChord = '';
   private recordedConflicts: KeybindingConflict[] = [];
+  private recorderModal: ModalDialogController | null = null;
   private recorderKeydownListener: ((e: KeyboardEvent) => void) | null = null;
   private modalKeydownListener: ((e: KeyboardEvent) => void) | null = null;
   private disposed = false;
@@ -565,12 +550,12 @@ export class KeybindingsEditorController implements IDisposable {
   private renderShell(): void {
     if (!this.host) return;
     this.host.innerHTML = `
-      <dialog class="codelab-dialog codelab-dialog--keybindings" closedby="any" aria-modal="true" aria-label="Keyboard Shortcuts">
+      <dialog class="codelab-dialog codelab-dialog--keybindings" closedby="any" aria-modal="true" aria-labelledby="cl-kb-dialog-title">
         <div class="codelab-modal cl-kb-modal" data-cl-kb-dialog="true">
           <div class="codelab-modal__header cl-kb-header">
             <div class="cl-kb-header__title-group">
-              <span class="cl-kb-header__title">Keyboard Shortcuts</span>
-              <span class="cl-kb-header__count" data-cl-kb-role="count"></span>
+              <h2 id="cl-kb-dialog-title" class="cl-kb-header__title">Keyboard Shortcuts</h2>
+              <span class="cl-kb-header__count" data-cl-kb-role="count" role="status" aria-live="polite"></span>
             </div>
             <div class="cl-kb-header__actions">
               <button type="button" class="codelab-btn cl-kb-json-btn" data-cl-kb-action="open-json" aria-label="Open Keyboard Shortcuts (JSON)" title="Open Keyboard Shortcuts (JSON) (.codelab/keybindings.json)"><span class="cl-kb-json-btn__full">Open Keyboard Shortcuts (JSON)</span><span class="cl-kb-json-btn__short" aria-hidden="true">JSON</span></button>
@@ -703,15 +688,15 @@ export class KeybindingsEditorController implements IDisposable {
             <td class="cl-kb-cell-source" data-label="Source"><span class="${sourceClass}">${escapeHtml(sourceLabel)}</span></td>
             <td class="cl-kb-cell-actions" data-label="Actions">
               <div class="cl-kb-actions">
-                <button type="button" class="codelab-btn cl-kb-action-btn" data-cl-kb-action="edit" data-cl-kb-row-id="${escapeHtml(row.rowId)}"${disabledAttr}>Edit</button>
+                <button type="button" class="codelab-btn cl-kb-action-btn" data-cl-kb-action="edit" data-cl-kb-row-id="${escapeHtml(row.rowId)}" aria-label="Edit keybinding for ${escapeHtml(row.title)}"${disabledAttr}>Edit</button>
                 ${
                   !row.isUnbound
-                    ? `<button type="button" class="codelab-btn cl-kb-action-btn" data-cl-kb-action="unbind" data-cl-kb-row-id="${escapeHtml(row.rowId)}"${disabledAttr}>Unbind</button>`
+                    ? `<button type="button" class="codelab-btn cl-kb-action-btn" data-cl-kb-action="unbind" data-cl-kb-row-id="${escapeHtml(row.rowId)}" aria-label="Unbind keybinding for ${escapeHtml(row.title)}"${disabledAttr}>Unbind</button>`
                     : ''
                 }
                 ${
                   row.hasUserOverride
-                    ? `<button type="button" class="codelab-btn cl-kb-action-btn" data-cl-kb-action="reset" data-cl-kb-row-id="${escapeHtml(row.rowId)}"${disabledAttr}>Reset</button>`
+                    ? `<button type="button" class="codelab-btn cl-kb-action-btn" data-cl-kb-action="reset" data-cl-kb-row-id="${escapeHtml(row.rowId)}" aria-label="Reset keybinding for ${escapeHtml(row.title)}"${disabledAttr}>Reset</button>`
                     : ''
                 }
               </div>
@@ -793,7 +778,7 @@ export class KeybindingsEditorController implements IDisposable {
         const rowId = rowEl.getAttribute('data-cl-kb-row-id');
         if (rowId && rowId !== this.selectedRowId) {
           this.selectedRowId = rowId;
-          this.renderRows();
+          this.updateSelectedRowClass();
         }
       }
     };
@@ -855,37 +840,125 @@ export class KeybindingsEditorController implements IDisposable {
     });
   }
 
+  private updateSelectedRowClass(): void {
+    if (!this.host) return;
+    const rows = this.host.querySelectorAll<HTMLElement>('tr[data-cl-kb-row-id]');
+    rows.forEach((tr) => {
+      tr.classList.toggle(
+        'is-selected',
+        tr.getAttribute('data-cl-kb-row-id') === this.selectedRowId
+      );
+    });
+  }
+
+  private getFilteredRowIndex(rowId: string): number {
+    return this.filteredRows.findIndex((r) => r.rowId === rowId);
+  }
+
+  private escapeAttrValue(value: string): string {
+    return typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(value)
+      : value.replace(/["\\]/g, '\\$&');
+  }
+
+  private restoreRowFocus(commandId: string, fallbackIndex: number, preferredRowId?: string): void {
+    if (!this.host || this.disposed) return;
+
+    if (preferredRowId) {
+      const preferredEditBtn = this.host.querySelector<HTMLElement>(
+        `[data-cl-kb-action="edit"][data-cl-kb-row-id="${this.escapeAttrValue(preferredRowId)}"]`
+      );
+      if (preferredEditBtn && typeof preferredEditBtn.focus === 'function') {
+        preferredEditBtn.focus();
+        return;
+      }
+    }
+
+    const matchingRow = this.host.querySelector<HTMLElement>(
+      `tr[data-cl-kb-command="${this.escapeAttrValue(commandId)}"]`
+    );
+    const matchingEditBtn = matchingRow?.querySelector<HTMLElement>('[data-cl-kb-action="edit"]');
+    if (matchingEditBtn && typeof matchingEditBtn.focus === 'function') {
+      matchingEditBtn.focus();
+      return;
+    }
+
+    const rowEls = Array.from(this.host.querySelectorAll<HTMLElement>('tr[data-cl-kb-row-id]'));
+    if (rowEls.length > 0) {
+      const clampedIdx = Math.max(0, Math.min(fallbackIndex, rowEls.length - 1));
+      const fallbackEditBtn = rowEls[clampedIdx]?.querySelector<HTMLElement>(
+        '[data-cl-kb-action="edit"]'
+      );
+      if (fallbackEditBtn && typeof fallbackEditBtn.focus === 'function') {
+        fallbackEditBtn.focus();
+        return;
+      }
+    }
+
+    const searchInput = this.host.querySelector<HTMLInputElement>('[data-cl-kb-role="search"]');
+    if (searchInput && typeof searchInput.focus === 'function') {
+      searchInput.focus();
+    }
+  }
+
+  private teardownRecorder(): void {
+    this.detachRecorderListener();
+    if (this.recorderModal) {
+      const modal = this.recorderModal;
+      this.recorderModal = null;
+      modal.close({ restoreFocus: false });
+      modal.dispose();
+    }
+    const slot = this.host?.querySelector<HTMLElement>('[data-cl-kb-role="recorder-slot"]');
+    if (slot) {
+      slot.innerHTML = '';
+    }
+  }
+
   private startRecording(row: KeybindingRow): void {
-    if (this.parsedFile.hasSyntaxError) return;
+    if (this.parsedFile.hasSyntaxError || !this.host) return;
+    this.teardownRecorder();
     this.recordingRow = row;
     this.recordedChord = '';
     this.recordedConflicts = [];
     this.opts.onRecordingChange?.(true);
-    this.renderRecorder();
-    this.attachRecorderListener();
+    this.mountRecorderShell(row);
 
-    const captureBox = this.host?.querySelector<HTMLElement>('[data-cl-kb-role="capture-box"]');
-    if (captureBox && typeof captureBox.focus === 'function') {
-      captureBox.focus();
+    const recorderEl = this.host.querySelector<HTMLElement>('[data-cl-kb-recorder="active"]');
+    const modalRoot = this.host.querySelector<HTMLElement>('[data-cl-kb-dialog="true"]');
+    if (recorderEl) {
+      this.recorderModal = new ModalDialogController(recorderEl as unknown as HTMLDialogElement, {
+        inertScopeRoot: modalRoot,
+        closeOnBackdropClick: false,
+        closeOnEscape: true,
+        onRequestClose: (reason) => {
+          if (reason === 'escape') {
+            this.cancelRecording();
+          }
+          return false;
+        }
+      });
+      this.recorderModal.open({ initialFocus: '[data-cl-kb-role="capture-box"]' });
+    } else {
+      const captureBox = this.host.querySelector<HTMLElement>('[data-cl-kb-role="capture-box"]');
+      if (captureBox && typeof captureBox.focus === 'function') {
+        captureBox.focus();
+      }
     }
+
+    this.attachRecorderListener();
   }
 
   private cancelRecording(): void {
     if (!this.recordingRow) return;
-    const prevRowId = this.recordingRow.rowId;
+    const prevRow = this.recordingRow;
+    const fallbackIndex = this.getFilteredRowIndex(prevRow.rowId);
     this.recordingRow = null;
     this.recordedChord = '';
     this.recordedConflicts = [];
-    this.detachRecorderListener();
+    this.teardownRecorder();
     this.opts.onRecordingChange?.(false);
-    this.renderRecorder();
-
-    const editBtn = this.host?.querySelector<HTMLElement>(
-      `[data-cl-kb-action="edit"][data-cl-kb-row-id="${CSS.escape ? CSS.escape(prevRowId) : prevRowId}"]`
-    );
-    if (editBtn && typeof editBtn.focus === 'function') {
-      editBtn.focus();
-    }
+    this.restoreRowFocus(prevRow.commandId, fallbackIndex, prevRow.rowId);
   }
 
   private confirmRecording(): void {
@@ -898,17 +971,19 @@ export class KeybindingsEditorController implements IDisposable {
       return;
     }
 
-    const nextRules = applyKeybindingRebind(latest.rules, this.recordingRow, this.recordedChord);
+    const targetRow = this.recordingRow;
+    const fallbackIndex = this.getFilteredRowIndex(targetRow.rowId);
+    const nextRules = applyKeybindingRebind(latest.rules, targetRow, this.recordedChord);
     const serialized = serializeKeybindingsJsonc(nextRules, latest.headerComment);
     this.recordingRow = null;
     this.recordedChord = '';
     this.recordedConflicts = [];
-    this.detachRecorderListener();
+    this.teardownRecorder();
     this.opts.onRecordingChange?.(false);
-    this.renderRecorder();
 
     this.opts.writeKeybindingsJsonc(serialized, nextRules);
     this.refresh();
+    this.restoreRowFocus(targetRow.commandId, fallbackIndex);
   }
 
   private handleUnbind(row: KeybindingRow): void {
@@ -918,10 +993,12 @@ export class KeybindingsEditorController implements IDisposable {
       this.renderWarningBanner();
       return;
     }
+    const fallbackIndex = this.getFilteredRowIndex(row.rowId);
     const nextRules = applyKeybindingUnbind(latest.rules, row);
     const serialized = serializeKeybindingsJsonc(nextRules, latest.headerComment);
     this.opts.writeKeybindingsJsonc(serialized, nextRules);
     this.refresh();
+    this.restoreRowFocus(row.commandId, fallbackIndex);
   }
 
   private handleReset(row: KeybindingRow): void {
@@ -931,10 +1008,12 @@ export class KeybindingsEditorController implements IDisposable {
       this.renderWarningBanner();
       return;
     }
+    const fallbackIndex = this.getFilteredRowIndex(row.rowId);
     const nextRules = applyKeybindingReset(latest.rules, row.commandId);
     const serialized = serializeKeybindingsJsonc(nextRules, latest.headerComment);
     this.opts.writeKeybindingsJsonc(serialized, nextRules);
     this.refresh();
+    this.restoreRowFocus(row.commandId, fallbackIndex);
   }
 
   private attachRecorderListener(): void {
@@ -953,55 +1032,41 @@ export class KeybindingsEditorController implements IDisposable {
         return;
       }
 
+      if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        return;
+      }
+
       const activeEl = document.activeElement as HTMLElement | null;
       const recorderEl = this.host?.querySelector<HTMLElement>('[data-cl-kb-recorder="active"]');
       const activeActionBtn =
-        activeEl && recorderEl && recorderEl.contains(activeEl)
+        activeEl &&
+        recorderEl &&
+        typeof recorderEl.contains === 'function' &&
+        recorderEl.contains(activeEl) &&
+        typeof activeEl.closest === 'function'
           ? activeEl.closest<HTMLButtonElement>('button[data-cl-kb-action]')
           : null;
       const isSpace = e.key === ' ' || e.key === 'Spacebar' || e.code === 'Space';
 
-      if (activeActionBtn && noMods && (e.key === 'Enter' || isSpace)) {
+      if (activeActionBtn) {
+        if (noMods && (e.key === 'Enter' || isSpace)) {
+          // Allow native keyboard activation of the focused recorder button
+          return;
+        }
+        // Suppress global workbench shortcuts without recording chords while a button has focus
         e.preventDefault();
         e.stopPropagation();
-        const activeAction = activeActionBtn.dataset.clKbAction;
-        if (activeAction === 'recorder-cancel') {
-          this.cancelRecording();
-        } else if (
-          activeAction === 'recorder-confirm' &&
-          !activeActionBtn.disabled &&
-          this.recordedChord
-        ) {
-          this.confirmRecording();
-        }
         return;
       }
+
+      const captureBox = this.host?.querySelector<HTMLElement>('[data-cl-kb-role="capture-box"]');
+      const captureBoxFocused = Boolean(captureBox && activeEl === captureBox);
 
       if (e.key === 'Enter' && noMods) {
         e.preventDefault();
         e.stopPropagation();
-        if (this.recordedChord) {
+        if (captureBoxFocused && this.recordedChord) {
           this.confirmRecording();
-        }
-        return;
-      }
-
-      if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        const recorderEl = this.host?.querySelector<HTMLElement>('[data-cl-kb-recorder="active"]');
-        if (recorderEl) {
-          const focusables = getFocusableElements(recorderEl);
-          if (focusables.length > 0) {
-            e.preventDefault();
-            e.stopPropagation();
-            const active = document.activeElement as HTMLElement | null;
-            const idx = active ? focusables.indexOf(active) : -1;
-            const nextIdx = e.shiftKey
-              ? idx <= 0
-                ? focusables.length - 1
-                : idx - 1
-              : (idx + 1) % focusables.length;
-            focusables[nextIdx].focus();
-          }
         }
         return;
       }
@@ -1031,9 +1096,8 @@ export class KeybindingsEditorController implements IDisposable {
         this.isMac
       );
 
-      this.renderRecorder();
-      const captureBox = this.host?.querySelector<HTMLElement>('[data-cl-kb-role="capture-box"]');
-      if (captureBox && typeof captureBox.focus === 'function') {
+      this.updateRecorderContent();
+      if (captureBox && activeEl !== captureBox && typeof captureBox.focus === 'function') {
         captureBox.focus();
       }
     };
@@ -1049,71 +1113,96 @@ export class KeybindingsEditorController implements IDisposable {
     this.recorderKeydownListener = null;
   }
 
-  private renderRecorder(): void {
+  private mountRecorderShell(row: KeybindingRow): void {
     if (!this.host) return;
     const slot = this.host.querySelector<HTMLElement>('[data-cl-kb-role="recorder-slot"]');
     if (!slot) return;
 
-    if (!this.recordingRow) {
-      slot.innerHTML = '';
-      return;
-    }
-
-    const row = this.recordingRow;
-    const badge = this.recordedChord ? formatShortcutBadge(this.recordedChord, this.isMac) : '';
-    const conflictCount = this.recordedConflicts.length;
-    const conflictHtml =
-      conflictCount > 0
-        ? `
-          <div class="cl-kb-conflicts" role="alert" data-cl-kb-role="conflicts">
-            <div class="cl-kb-conflicts__summary">
-              ${conflictCount} existing ${conflictCount === 1 ? 'command has' : 'commands have'} this keybinding:
-            </div>
-            <ul class="cl-kb-conflicts__list">
-              ${this.recordedConflicts
-                .map(
-                  (c) =>
-                    `<li><strong>${escapeHtml(c.title)}</strong> <span class="cl-kb-cmd-id">(${escapeHtml(c.commandId)})</span>${c.when ? ` <code class="cl-kb-when">${escapeHtml(c.when)}</code>` : ''}</li>`
-                )
-                .join('')}
-            </ul>
-          </div>
-        `
-        : '';
-
     slot.innerHTML = `
       <div class="cl-kb-recorder-backdrop">
-        <div class="cl-kb-recorder" role="dialog" aria-modal="true" aria-label="Record Keybinding" data-cl-kb-recorder="active">
-          <div class="cl-kb-recorder__title">Press desired key combination and then press ENTER</div>
+        <div class="cl-kb-recorder" role="dialog" aria-modal="true" aria-labelledby="cl-kb-recorder-title" data-cl-kb-recorder="active">
+          <h3 id="cl-kb-recorder-title" class="cl-kb-recorder__title">Press desired key combination and then press ENTER</h3>
           <div class="cl-kb-recorder__target">
             <span>${escapeHtml(row.title)}</span>
             <span class="cl-kb-cmd-id">${escapeHtml(row.commandId)}</span>
           </div>
-          <div class="cl-kb-recorder__capture" tabindex="0" data-cl-kb-role="capture-box" aria-live="polite">
-            ${
-              badge
-                ? `<kbd class="cl-ui-kbd cl-kb-recorder__kbd">${escapeHtml(badge)}</kbd><span class="cl-kb-recorder__raw">${escapeHtml(this.recordedChord)}</span>`
-                : `<span class="cl-kb-recorder__placeholder">Listening for key chord… (Esc to cancel)</span>`
-            }
+          <div class="cl-kb-recorder__capture" tabindex="0" role="textbox" aria-readonly="true" aria-label="Keybinding input for ${escapeHtml(row.title)}" data-cl-kb-role="capture-box">
+            <span class="cl-kb-recorder__placeholder">Listening for key chord… (Esc to cancel)</span>
           </div>
-          ${conflictHtml}
+          <div class="codelab-sr-only" role="status" aria-live="polite" aria-atomic="true" data-cl-kb-role="recorder-status"></div>
+          <div data-cl-kb-role="conflicts-slot"></div>
           <div class="cl-kb-recorder__actions">
             <button type="button" class="codelab-btn" data-cl-kb-action="recorder-cancel">Cancel (Esc)</button>
-            <button type="button" class="codelab-btn codelab-btn--primary" data-cl-kb-action="recorder-confirm"${this.recordedChord ? '' : ' disabled'}>Save Keybinding (Enter)</button>
+            <button type="button" class="codelab-btn codelab-btn--primary" data-cl-kb-action="recorder-confirm" disabled>Save Keybinding (Enter)</button>
           </div>
         </div>
       </div>
     `;
   }
 
+  private updateRecorderContent(): void {
+    if (!this.host || !this.recordingRow) return;
+    const badge = this.recordedChord ? formatShortcutBadge(this.recordedChord, this.isMac) : '';
+    const captureBox = this.host.querySelector<HTMLElement>('[data-cl-kb-role="capture-box"]');
+    if (captureBox) {
+      captureBox.innerHTML = badge
+        ? `<kbd class="cl-ui-kbd cl-kb-recorder__kbd">${escapeHtml(badge)}</kbd><span class="cl-kb-recorder__raw">${escapeHtml(this.recordedChord)}</span>`
+        : `<span class="cl-kb-recorder__placeholder">Listening for key chord… (Esc to cancel)</span>`;
+    }
+
+    const conflictCount = this.recordedConflicts.length;
+    const conflictsSlot = this.host.querySelector<HTMLElement>(
+      '[data-cl-kb-role="conflicts-slot"]'
+    );
+    if (conflictsSlot) {
+      conflictsSlot.innerHTML =
+        conflictCount > 0
+          ? `
+            <div class="cl-kb-conflicts" role="alert" data-cl-kb-role="conflicts">
+              <div class="cl-kb-conflicts__summary">
+                ${conflictCount} existing ${conflictCount === 1 ? 'command has' : 'commands have'} this keybinding:
+              </div>
+              <ul class="cl-kb-conflicts__list">
+                ${this.recordedConflicts
+                  .map(
+                    (c) =>
+                      `<li><strong>${escapeHtml(c.title)}</strong> <span class="cl-kb-cmd-id">(${escapeHtml(c.commandId)})</span>${c.when ? ` <code class="cl-kb-when">${escapeHtml(c.when)}</code>` : ''}</li>`
+                  )
+                  .join('')}
+              </ul>
+            </div>
+          `
+          : '';
+    }
+
+    const statusEl = this.host.querySelector<HTMLElement>('[data-cl-kb-role="recorder-status"]');
+    if (statusEl) {
+      if (!this.recordedChord) {
+        statusEl.textContent = '';
+      } else if (conflictCount > 0) {
+        statusEl.textContent = `Recorded ${badge} (${this.recordedChord}). ${conflictCount} existing ${conflictCount === 1 ? 'command has' : 'commands have'} this keybinding. Press Enter to save or Escape to cancel.`;
+      } else {
+        statusEl.textContent = `Recorded ${badge} (${this.recordedChord}). Press Enter to save or Escape to cancel.`;
+      }
+    }
+
+    const confirmBtn = this.host.querySelector<HTMLButtonElement>(
+      '[data-cl-kb-action="recorder-confirm"]'
+    );
+    if (confirmBtn) {
+      confirmBtn.disabled = !this.recordedChord;
+    }
+  }
+
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    if (this.recordingRow) {
-      this.recordingRow = null;
+    const wasRecording = this.recordingRow !== null;
+    this.recordingRow = null;
+    this.teardownRecorder();
+    if (wasRecording) {
       this.opts.onRecordingChange?.(false);
     }
-    this.detachRecorderListener();
     this.disposables.dispose();
     this.host = null;
   }
