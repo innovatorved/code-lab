@@ -2301,6 +2301,30 @@ async function main() {
     assert.equal(dsaWrites, 2, 'compile after clearing stdc++.h should re-seed dsa.hpp');
   });
 
+  await test('5.17 buildWasiPrintWasm remains exported and returns valid executable WASI bytes', async () => {
+    assert.equal(typeof cppExtMod.buildWasiPrintWasm, 'function');
+    assert.equal(cppExtMod.CppToolchainManager.prototype._compileVirtualFallback, undefined);
+
+    const wasmBytes = cppExtMod.buildWasiPrintWasm('exported-wasi-ok\n', 7, 'exported-wasi-err\n');
+    assert.ok(wasmBytes instanceof Uint8Array);
+    assert.ok(wasmBytes.length > 8);
+    // WebAssembly magic bytes: \0asm + version 1
+    assert.deepEqual(
+      Array.from(wasmBytes.slice(0, 8)),
+      [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]
+    );
+    assert.equal(WebAssembly.validate(wasmBytes), true);
+
+    const vfs = runtime.createVirtualFs();
+    const res = await runtime.executeWasiModule(wasmBytes, {
+      vfs,
+      args: ['exported-print']
+    });
+    assert.equal(res.exitCode, 7);
+    assert.equal(res.stdout, 'exported-wasi-ok\n');
+    assert.equal(res.stderr, 'exported-wasi-err\n');
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(
     `C++20 WASI & Language Extensions Suite Complete: ${passed} passed, ${failures.length} failed`
